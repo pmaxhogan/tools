@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { Download, RefreshCw, ScanSearch } from "lucide-vue-next";
+import { Download, RefreshCw, ScanSearch } from "@lucide/vue";
 import { ToolError, type SelectOptionSpec, type ToolMeta } from "@/tools/types";
 import { NIL, formatUuid, generate, inspect, type UuidOpts } from "@/tools/uuid/index";
 import { readFragment, writeFragment } from "@/lib/fragment";

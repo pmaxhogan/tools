@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { RefreshCw, Download } from "lucide-vue-next";
+import { RefreshCw, Download } from "@lucide/vue";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import {
   GUESSES_PER_SECOND,
@@ -352,8 +352,8 @@ onBeforeUnmount(() => {
         <p class="text-xs text-muted-foreground">
           Time to try every combination at {{ rateText }} guesses per second (an offline attack on a
           fast hash):
-          <span class="font-mono font-medium text-foreground">{{ shown.crackTime }}</span
-          >. The estimate assumes the attacker knows these settings but not the value.
+          <span class="font-mono font-medium text-foreground">{{ shown.crackTime }}</span>. The
+          estimate assumes the attacker knows these settings but not the value.
         </p>
       </div>
     </div>

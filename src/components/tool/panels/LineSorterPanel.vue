@@ -9,7 +9,7 @@ let exampleDismissed = false;
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
-import { ArrowLeftToLine, Download, Shuffle, Sparkles, X } from "lucide-vue-next";
+import { ArrowLeftToLine, Download, Shuffle, Sparkles, X } from "@lucide/vue";
 import type { ToolMeta } from "@/tools/types";
 import {
   DEFAULT_PIPELINE,

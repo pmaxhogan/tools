@@ -9,7 +9,7 @@ let exampleDismissed = false;
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { ArrowLeftRight, Download, FileIcon, Sparkles, X } from "lucide-vue-next";
+import { ArrowLeftRight, Download, FileIcon, Sparkles, X } from "@lucide/vue";
 import { ToolError, type SelectOptionSpec, type ToolMeta } from "@/tools/types";
 import {
   decodeText,

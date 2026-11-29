@@ -58,7 +58,7 @@ import {
   Sparkles,
   UnfoldVertical,
   X,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 import CopyButton from "../CopyButton.vue";
 import EmptyState from "../EmptyState.vue";
 import ErrorBanner from "../ErrorBanner.vue";

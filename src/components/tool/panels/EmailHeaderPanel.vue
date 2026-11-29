@@ -275,8 +275,11 @@ function localTime(iso: string | undefined): string {
               </div>
               <p class="mt-1 text-xs break-words text-muted-foreground">
                 <template v-if="hop.from"
-                  >from <span class="font-mono">{{ hop.from }}</span
-                  ><template v-if="hop.fromComment"> ({{ hop.fromComment }})</template>
+                  >from <span class="font-mono">{{ hop.from }}</span><template
+                    v-if="hop.fromComment"
+                  >
+                    ({{ hop.fromComment }})</template
+                  >
                 </template>
                 <template v-if="hop.protocol"> with {{ hop.protocol }}</template>
                 <template v-if="hop.iso">

@@ -46,23 +46,61 @@ the plan for all 168 tools.
 
 ## Commands
 
-- `npm test` / `npx vitest run src/tools/<slug>` — logic tests
+- `npm run test:changed` - the local test command. Runs only the tests that
+  the import graph connects to a file differing from `origin/main`: unpushed
+  commits, staged, unstaged, and untracked files all count. Arguments pass
+  through (`npm run test:changed -- --project components`). "No test files
+  found" with exit 0 means nothing you changed reaches a test, not a broken
+  config. Working out what is affected takes about 5 seconds on its own, so
+  the saving over the whole suite is mostly CPU (about a fifth), not
+  wall-clock time. When the change is confined to one tool,
+  `npx vitest run src/tools/<slug>` skips that step and finishes in under a
+  second.
+- `npm test` - the whole suite. CI runs it on every pull request and on main,
+  so there is no need to run it locally before a commit or a push.
+- `test:changed` cannot see a file a test reads from disk instead of importing
+  (a fixture, a vector file, source scanned as text). Those paths are listed in
+  `forceRerunTriggers` in `vitest.config.ts`, and a change to any of them runs
+  the whole suite. See hard rule 8.
 - `npm run build` — runs `scripts/build.mjs`: every `prepare-*.mjs` stager in
   parallel (disjoint public/ subtrees), then astro build, then
   `scripts/generate-sw.mjs` (service worker)
-- `npm run lint` — includes purity rules for `src/tools`
-- `npm run typecheck` — `astro check` then `vue-tsc`. Both are needed: astro
-  check covers `.astro` and `.ts` and silently skips `.vue`, which is most of
-  the UI. Neither runs during `npm run build`, so this is the only thing that
-  reads `tsconfig.json`'s strict settings.
-- CI (`.github/workflows/ci.yml`) runs lint, typecheck, and tests on every pull
-  request and on main. It is the only gate before the deploy, so keep it green.
+- `npm run lint` - `lint:eslint` (including the purity rules for `src/tools`),
+  `lint:format` (`prettier --check .`), `lint:spelling` and `lint:prose`, one
+  after another. A formatting failure is fixed with `npm run format`. eslint
+  and Prettier both cache per file under `node_modules/.cache`, so a second
+  run only looks at what changed.
+- `npm run typecheck` - `typecheck:astro` (`astro check`) then `typecheck:vue`
+  (`vue-tsc`). Both are needed: astro check covers `.astro` and `.ts` and
+  silently skips `.vue`, which is most of the UI. Neither runs during
+  `npm run build`, so this is the only thing that reads `tsconfig.json`'s
+  strict settings.
+- `npm run check` - what CI runs: every part of `lint` and `typecheck`, plus
+  `test` and `build`, all at the same time (`scripts/check.mjs`). About 30
+  seconds locally. CI sets `SKIP_NETWORK_PREPARE=1` for it; without that, the
+  build step fetches the models and pyodide the first time, which is slow on
+  a cold `.model-cache`. It reads the steps out of the `lint` and `typecheck`
+  scripts, so a step added to either one is in CI with no second edit. A
+  check that is not reachable from `lint`, `typecheck`, `test` or `build`
+  does not run in CI.
+- CI (`.github/workflows/ci.yml`) runs `npm run check` on every pull request
+  and on main, in one job. It is what Dependabot's auto-merge waits on, and
+  the place to read a failure. It does not hold the deploy back: Workers
+  Builds starts on the same push and never waits for it.
 - Deploy: push to main; the git-connected Cloudflare Worker "tools" builds and
-  deploys automatically (`wrangler.jsonc` is the config).
-- **Lockfile rule:** Workers Builds runs npm 10.9.2, which requires `@emnapi/*`
-  entries that npm 11 omits. After changing dependencies, regenerate the lock
-  with `npx -y npm@10.9.2 install --package-lock-only` or CI's `npm ci` fails
-  with a lockfile-sync error. Drop this once the build image ships npm 11.
+  deploys automatically (`wrangler.jsonc` is the config). The gate is inside
+  that build. Workers Builds runs `npm run build`, and when `scripts/build.mjs`
+  sees `WORKERS_CI=1` it runs the whole of `npm run check` first, so a commit
+  with a failing check fails the build and is never deployed. The live site
+  stays on the last good commit. A red "Workers Builds: tools" check on a
+  commit means exactly that; the log is in the Cloudflare dashboard.
+- **Node 26.** `.nvmrc` pins it for local work, CI and Workers Builds, and
+  `engines` says the same. astro 7.4.10 refuses anything older than 22.23.4,
+  which is why the project moved off 22. Node 26 ships npm 11, so change
+  dependencies with the project's own `npm`: there is no longer a separate
+  npm version to regenerate the lockfile with. (The old rule was to use npm
+  10.9.2 because the Node 22 build image needed `@emnapi/*` entries that an
+  early npm 11 left out. The lockfile now installs cleanly under both.)
 
 ## Project skills
 
@@ -89,3 +127,23 @@ the plan for all 168 tools.
    that disagreed, so the same file reported a different size depending on
    which tool you opened. `format.ts` is pure, so tool logic may import it
    too; `download.ts` touches the DOM, so only components may.
+8. A test that reads a file from disk (`readFileSync` on a fixture or vector
+   file, or scanning a source file as text) is invisible to
+   `npm run test:changed` unless that path matches `forceRerunTriggers` in
+   `vitest.config.ts`. Put fixtures under `public/samples/` or `mc-pipeline/`,
+   which are already listed, and nothing needs editing. Any other location
+   needs a new entry in the same change, or the test is never selected when
+   the file changes and the break only shows up in CI. Parallel tool agents do
+   not edit `vitest.config.ts`: they report the path and the orchestrator adds
+   it, the same as `registry.ts`.
+
+<!-- stack:begin (managed by the stack plugin; edit via /stack:remember or by hand, keep the markers) -->
+
+## Stack
+
+- mode: deps.dependabot-mechanism=workflow-run
+- exception: auth.web - tools.maxhogan.dev is not behind Cloudflare Access. Reason: it is a public site built for search traffic, with a public stateless curl API under /api. (2026-11-14)
+- exception: style.ascii-only - No scripts/check-ascii.mjs. Reason: the tools here handle Unicode, so 411 tracked text files legitimately contain non-ASCII (test vectors, emoji, public/data); scripts/check-prose.mjs is the dash gate and runs in npm run lint. (2026-11-14)
+- exception: test.coverage-ratchet - No coverage reporters and no ratchet. Reason: the repo ships by direct push so only Dependabot PRs could be gated, and CI is kept fast because it is the only gate before deploy. (2026-11-14)
+
+<!-- stack:end -->

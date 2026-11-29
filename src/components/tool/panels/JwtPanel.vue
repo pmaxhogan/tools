@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Check, Eye, EyeOff, Sparkles, X } from "lucide-vue-next";
+import { Check, Eye, EyeOff, Sparkles, X } from "@lucide/vue";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import {
   generateDemoKeyPair,
@@ -514,8 +514,9 @@ const STATUS_TEXT: Record<string, string> = {
           </div>
         </div>
         <p class="font-mono text-sm leading-relaxed break-all select-all">
-          <span class="text-[color:var(--primary)]">{{ signed.parts[0] }}</span
-          ><span class="text-muted-foreground">.</span
+          <span class="text-[color:var(--primary)]">{{ signed.parts[0] }}</span><span
+            class="text-muted-foreground"
+            >.</span
           ><span class="text-foreground">{{ signed.parts[1] }}</span
           ><span class="text-muted-foreground">.</span
           ><span class="text-[color:var(--positive)]">{{ signed.parts[2] }}</span>

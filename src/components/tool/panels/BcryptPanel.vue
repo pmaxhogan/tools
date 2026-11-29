@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Check, Eye, EyeOff, Sparkles, X } from "lucide-vue-next";
+import { Check, Eye, EyeOff, Sparkles, X } from "@lucide/vue";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import {
   attackEstimate,
@@ -488,8 +488,8 @@ const algorithmNote = computed(() => {
         />
         <p v-if="hashToCheck.trim() !== ''" class="text-xs text-muted-foreground" role="status">
           <template v-if="detected">
-            Detected: <span class="font-medium text-foreground">{{ detected }}</span
-            >. Its own parameters are used, so there is nothing to set.
+            Detected: <span class="font-medium text-foreground">{{ detected }}</span>. Its own
+            parameters are used, so there is nothing to set.
           </template>
           <template v-else>
             This does not start with a prefix this tool reads ($2a$, $2b$, $2y$, $argon2id$,

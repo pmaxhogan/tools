@@ -7,7 +7,7 @@
  * layout render the same chip.
  */
 import type { SelectOptionSpec } from "@/tools/types";
-import { Sparkles, X } from "lucide-vue-next";
+import { Sparkles, X } from "@lucide/vue";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 
 defineProps<{

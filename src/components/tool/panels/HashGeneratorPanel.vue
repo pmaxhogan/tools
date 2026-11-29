@@ -10,7 +10,7 @@ let exampleDismissed = false;
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, watch } from "vue";
-import { Check, Download, FileText, Sparkles, TriangleAlert, X } from "lucide-vue-next";
+import { Check, Download, FileText, Sparkles, TriangleAlert, X } from "@lucide/vue";
 import type { SelectOptionSpec, ToolMeta } from "@/tools/types";
 import {
   ALGORITHMS,

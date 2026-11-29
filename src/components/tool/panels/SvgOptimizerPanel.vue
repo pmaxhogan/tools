@@ -10,7 +10,7 @@
  * never run on this page.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { X } from "lucide-vue-next";
+import { X } from "@lucide/vue";
 import type { OptionSpec, ToolMeta } from "@/tools/types";
 import {
   SVG_PRESETS,

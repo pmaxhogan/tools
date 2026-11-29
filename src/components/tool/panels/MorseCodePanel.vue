@@ -5,7 +5,7 @@ let exampleDismissed = false;
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Download, Pause, Play, Sparkles, Square, X } from "lucide-vue-next";
+import { Download, Pause, Play, Sparkles, Square, X } from "@lucide/vue";
 import type { ToolMeta } from "@/tools/types";
 import {
   PROSIGNS,

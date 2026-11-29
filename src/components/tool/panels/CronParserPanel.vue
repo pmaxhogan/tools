@@ -9,7 +9,7 @@ let exampleDismissed = false;
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Sparkles, X } from "lucide-vue-next";
+import { Sparkles, X } from "@lucide/vue";
 import type { SelectGroup, SelectOptionSpec, ToolMeta } from "@/tools/types";
 import { isoInZone } from "@/tools/cron-parser/index";
 import {

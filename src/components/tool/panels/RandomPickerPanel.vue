@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Shuffle, Trash2 } from "lucide-vue-next";
+import { Shuffle, Trash2 } from "@lucide/vue";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import { getRng, parseDiceNotation, rollDice, shuffle } from "@/tools/random-picker/index";
 import {

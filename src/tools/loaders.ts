@@ -46,6 +46,7 @@ export const loaders: Record<string, () => Promise<unknown>> = {
   "csv-viewer": () => import("./csv-viewer/index").then((m) => m.default),
   "data-format-converter": () => import("./data-format-converter/index").then((m) => m.default),
   "decode-anything": () => import("./decode-anything/index").then((m) => m.default),
+  "dial-up-loading-gif": () => import("./dial-up-loading-gif/index").then((m) => m.default),
   "diff-checker": () => import("./diff-checker/index").then((m) => m.default),
   "discord-timestamp": () => import("./discord-timestamp/index").then((m) => m.default),
   "discord-video-compressor": () =>

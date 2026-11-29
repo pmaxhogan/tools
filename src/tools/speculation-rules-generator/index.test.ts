@@ -35,7 +35,9 @@ describe("speculation-rules-generator: generate", () => {
     }) as string;
 
     expect(JSON.parse(out)).toEqual({
-      prefetch: [{ source: "list", urls: ["/a", "/b", "https://example.com/c"], eagerness: "conservative" }],
+      prefetch: [
+        { source: "list", urls: ["/a", "/b", "https://example.com/c"], eagerness: "conservative" },
+      ],
     });
   });
 
@@ -55,13 +57,22 @@ describe("speculation-rules-generator: generate", () => {
 
   it("passes each eagerness value through unchanged", () => {
     for (const eagerness of ["conservative", "moderate", "eager", "immediate"]) {
-      const out = run("/a", { mode: "generate", action: "prefetch", eagerness, scriptTag: false }) as string;
+      const out = run("/a", {
+        mode: "generate",
+        action: "prefetch",
+        eagerness,
+        scriptTag: false,
+      }) as string;
       expect(JSON.parse(out).prefetch[0].eagerness).toBe(eagerness);
     }
   });
 
   it("wraps output in a script tag by default", () => {
-    const out = run("/a", { mode: "generate", action: "prefetch", eagerness: "moderate" }) as string;
+    const out = run("/a", {
+      mode: "generate",
+      action: "prefetch",
+      eagerness: "moderate",
+    }) as string;
     expect(out).toMatch(/^<script type="speculationrules">/);
     expect(out.trim()).toMatch(/<\/script>$/);
   });
@@ -92,7 +103,7 @@ describe("speculation-rules-generator: generate", () => {
   });
 
   it("throws empty-input for blank input", () => {
-    expect(() => run("", { mode: "generate" })).toThrowError(ToolError);
+    expect(() => run("", { mode: "generate" })).toThrow(ToolError);
     try {
       run("   \n  ", { mode: "generate" });
     } catch (e) {
@@ -101,7 +112,7 @@ describe("speculation-rules-generator: generate", () => {
   });
 
   it("throws no-urls when input has no usable lines", () => {
-    expect(() => run("not\nnot   ", { mode: "generate" })).toThrowError(ToolError);
+    expect(() => run("not\nnot   ", { mode: "generate" })).toThrow(ToolError);
     try {
       run("not", { mode: "generate" });
     } catch (e) {
@@ -168,7 +179,7 @@ describe("speculation-rules-generator: validate", () => {
   });
 
   it("throws empty-input for blank input", () => {
-    expect(() => run("", { mode: "validate" })).toThrowError(ToolError);
+    expect(() => run("", { mode: "validate" })).toThrow(ToolError);
     try {
       run("  ", { mode: "validate" });
     } catch (e) {

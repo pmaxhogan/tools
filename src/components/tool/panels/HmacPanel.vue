@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { Check, Eye, EyeOff, Sparkles, X } from "lucide-vue-next";
+import { Check, Eye, EyeOff, Sparkles, X } from "@lucide/vue";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import { run as runHmac, type HmacResult } from "@/tools/hmac-generator/index";
 import { readFragment, writeFragment } from "@/lib/fragment";

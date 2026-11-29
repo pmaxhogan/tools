@@ -8,7 +8,7 @@ let exampleDismissed = false;
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Sparkles, X } from "lucide-vue-next";
+import { Sparkles, X } from "@lucide/vue";
 import type { ToolMeta } from "@/tools/types";
 import { countTokens } from "@/tools/character-counter/index";
 import {
@@ -558,10 +558,10 @@ const frequencyCsv = computed(() =>
           {{ overflow.label }}: the shaded part does not fit.
         </p>
         <p class="max-h-48 overflow-y-auto break-words whitespace-pre-wrap">
-          <span>{{ overflow.within }}</span
-          ><span class="rounded-[4px] bg-destructive/15 text-destructive">{{
-            overflow.overflow
-          }}</span>
+          <span>{{ overflow.within }}</span><span
+            class="rounded-[4px] bg-destructive/15 text-destructive"
+            >{{ overflow.overflow }}</span
+          >
         </p>
       </div>
     </section>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Check, Eye, EyeOff, ShieldAlert, ShieldCheck, Sparkles, X } from "lucide-vue-next";
+import { Check, Eye, EyeOff, ShieldAlert, ShieldCheck, Sparkles, X } from "@lucide/vue";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import { decodeJwt, run as runCheck, type JwtResult } from "@/tools/jwt-vulnerability-check/index";
 import { explainClaims, type ExplainedClaim } from "@/tools/jwt-vulnerability-check/claims";
@@ -344,8 +344,9 @@ const TONE_CLASS: Record<string, string> = {
         class="rounded-[10px] bg-secondary p-3 font-mono text-xs leading-relaxed break-all shadow-[var(--sh-inset)]"
         aria-label="The token, split into header, payload and signature"
       >
-        <span class="text-[color:var(--primary)]">{{ parts[0] }}</span
-        ><span class="text-muted-foreground">.</span
+        <span class="text-[color:var(--primary)]">{{ parts[0] }}</span><span
+          class="text-muted-foreground"
+          >.</span
         ><span class="text-foreground">{{ parts[1] }}</span
         ><span class="text-muted-foreground">.</span
         ><span class="text-[color:var(--positive)]">{{ parts[2] }}</span>

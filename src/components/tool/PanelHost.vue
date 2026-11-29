@@ -59,6 +59,7 @@ const panels: Record<string, Component> = {
   "css-anchor-positioning-builder": defineAsyncComponent(
     () => import("./panels/AnchorBuilderPanel.vue"),
   ),
+  "dial-up-loading-gif": defineAsyncComponent(() => import("./panels/DialUpGifPanel.vue")),
   "discord-video-compressor": defineAsyncComponent(
     () => import("./panels/DiscordCompressorPanel.vue"),
   ),
@@ -216,9 +217,7 @@ const panels: Record<string, Component> = {
   "json-formatter": defineAsyncComponent(() => import("./panels/JsonFormatterPanel.vue")),
   "csv-viewer": defineAsyncComponent(() => import("./panels/CsvViewerPanel.vue")),
   "hash-generator": defineAsyncComponent(() => import("./panels/HashGeneratorPanel.vue")),
-  "password-generator": defineAsyncComponent(
-    () => import("./panels/PasswordGeneratorPanel.vue"),
-  ),
+  "password-generator": defineAsyncComponent(() => import("./panels/PasswordGeneratorPanel.vue")),
   "uuid-generator": defineAsyncComponent(() => import("./panels/UuidGeneratorPanel.vue")),
   "data-format-converter": defineAsyncComponent(
     () => import("./panels/DataFormatConverterPanel.vue"),
@@ -233,15 +232,11 @@ const panels: Record<string, Component> = {
   "line-sorter": defineAsyncComponent(() => import("./panels/LineSorterPanel.vue")),
   "timezone-planner": defineAsyncComponent(() => import("./panels/TimezonePlannerPanel.vue")),
   "discord-timestamp": defineAsyncComponent(() => import("./panels/DiscordTimestampPanel.vue")),
-  "duration-calculator": defineAsyncComponent(
-    () => import("./panels/DurationCalculatorPanel.vue"),
-  ),
+  "duration-calculator": defineAsyncComponent(() => import("./panels/DurationCalculatorPanel.vue")),
   "character-counter": defineAsyncComponent(() => import("./panels/CharacterCounterPanel.vue")),
   "base-converter": defineAsyncComponent(() => import("./panels/BaseConverterPanel.vue")),
   "morse-code-translator": defineAsyncComponent(() => import("./panels/MorseCodePanel.vue")),
-  "fake-data-generator": defineAsyncComponent(
-    () => import("./panels/FakeDataGeneratorPanel.vue"),
-  ),
+  "fake-data-generator": defineAsyncComponent(() => import("./panels/FakeDataGeneratorPanel.vue")),
   "placeholder-image": defineAsyncComponent(() => import("./panels/PlaceholderImagePanel.vue")),
   "random-picker": defineAsyncComponent(() => import("./panels/RandomPickerPanel.vue")),
   "lorem-ipsum-generator": defineAsyncComponent(() => import("./panels/LoremIpsumPanel.vue")),

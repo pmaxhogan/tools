@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
-import { Copy, Download, Sparkles, X } from "lucide-vue-next";
+import { Copy, Download, Sparkles, X } from "@lucide/vue";
 import { fetchSampleFile } from "@/lib/sample-file";
 import type { ToolMeta } from "@/tools/types";
 import {

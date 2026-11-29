@@ -18,7 +18,7 @@ import {
   Sparkles,
   Undo2,
   X,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 import type { ToolMeta } from "@/tools/types";
 import {
   TRACKING_PARAMS,

@@ -39,10 +39,12 @@ Nothing is logged, nothing is stored.
 ```
 npm install
 npm run dev        # dev server
-npm test           # vitest suite for all tool logic
+npm run test:changed  # only the tests affected by what differs from origin/main
+npm test           # the whole vitest suite (CI runs this on every push)
 npm run build      # static build + service worker generation
-npm run lint       # eslint, including purity rules for src/tools
+npm run lint       # eslint (purity rules for src/tools), prettier --check, spelling, prose
 npm run typecheck  # astro check (.astro, .ts) + vue-tsc (.vue)
+npm run check      # everything CI runs (lint, typecheck, test, build), all at once
 ```
 
 Adding a tool: see `.claude/tool-authoring.md` for the logic contract and

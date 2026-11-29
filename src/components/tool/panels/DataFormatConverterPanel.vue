@@ -10,7 +10,7 @@
  * State uses the generic shell's fragment format, so older shared links load.
  */
 import { computed, ref } from "vue";
-import { ArrowLeftRight } from "lucide-vue-next";
+import { ArrowLeftRight } from "@lucide/vue";
 import { ToolError, type OptionSpec, type ToolMeta } from "@/tools/types";
 import {
   convertDocument,

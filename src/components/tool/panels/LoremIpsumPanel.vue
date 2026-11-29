@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Download, RefreshCw } from "lucide-vue-next";
+import { Download, RefreshCw } from "@lucide/vue";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import { countText, run } from "@/tools/lorem-ipsum-generator/index";
 import { readFragment, writeFragment } from "@/lib/fragment";

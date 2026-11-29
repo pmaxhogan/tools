@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { ArrowDown, ArrowUp, Download, Plus, RefreshCw, Trash2 } from "lucide-vue-next";
+import { ArrowDown, ArrowUp, Download, Plus, RefreshCw, Trash2 } from "@lucide/vue";
 import { ToolError, type SelectOptionSpec, type ToolMeta } from "@/tools/types";
 import {
   EXPORT_FORMATS,

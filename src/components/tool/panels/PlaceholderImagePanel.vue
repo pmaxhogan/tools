@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { Download, ImageIcon, Link2, Lock, LockOpen } from "lucide-vue-next";
+import { Download, ImageIcon, Link2, Lock, LockOpen } from "@lucide/vue";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import {
   SIZE_PRESETS,

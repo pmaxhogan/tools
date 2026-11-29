@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef, watch } from "vue";
-import { FileText, Sparkles, X } from "lucide-vue-next";
+import { FileText, Sparkles, X } from "@lucide/vue";
 import { fetchSampleFile } from "@/lib/sample-file";
 import { ToolError, type SelectOptionSpec, type ToolMeta } from "@/tools/types";
 import { formatBytes } from "@/lib/format";

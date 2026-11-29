@@ -12,7 +12,12 @@ import {
 } from "./index";
 import { ToolError } from "../types";
 
-function ev(type: "keydown" | "keyup", code: string, key: string, timestamp: number): RolloverEvent {
+function ev(
+  type: "keydown" | "keyup",
+  code: string,
+  key: string,
+  timestamp: number,
+): RolloverEvent {
   return { type, code, key, timestamp };
 }
 
@@ -174,7 +179,7 @@ describe("run", () => {
   });
 
   it("throws bad-json for malformed JSON", () => {
-    expect(() => run("{not valid json", {})).toThrowError(ToolError);
+    expect(() => run("{not valid json", {})).toThrow(ToolError);
     try {
       run("{not valid json", {});
     } catch (e) {

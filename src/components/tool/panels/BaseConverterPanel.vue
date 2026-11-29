@@ -5,7 +5,7 @@ let exampleDismissed = false;
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { Sparkles, X } from "lucide-vue-next";
+import { Sparkles, X } from "@lucide/vue";
 import type { ToolMeta } from "@/tools/types";
 import {
   BASES,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { ArrowDown, ArrowUp, X } from "lucide-vue-next";
+import { ArrowDown, ArrowUp, X } from "@lucide/vue";
 import type { ToolMeta } from "@/tools/types";
 import { fieldsIn, offsetLabel, offsetOf, type Zone } from "@/tools/timezone-planner/index";
 import {

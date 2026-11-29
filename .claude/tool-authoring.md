@@ -47,7 +47,17 @@ files.
 - Minimum: happy path + two edge cases + every `ToolError` branch you wrote.
 - Tests must be deterministic (use the seed option for random tools; never
   depend on wall-clock time without injecting it).
-- Verify with: `npx vitest run src/tools/<url-slug>` — must be green before you finish.
+- Verify with: `npx vitest run src/tools/<url-slug>` - must be green before you finish.
+  That is the whole local requirement for a single tool. If you touched anything
+  outside the tool's directory, run `npm run test:changed` instead; it runs every
+  test affected by what differs from `origin/main`. The full suite is CI's job.
+- If a test reads a file with `readFileSync` (a binary sample, a vector file),
+  keep that file under `public/samples/` or `mc-pipeline/`. `test:changed`
+  follows imports only, and those two directories are already listed in
+  `forceRerunTriggers` in `vitest.config.ts`, so a change there reruns
+  everything. A file read from anywhere else needs a new entry in that list.
+  Do not edit `vitest.config.ts` yourself: name the path in your final report
+  and the orchestrator adds it.
 
 ## Rules for meta.ts
 
@@ -181,7 +191,8 @@ needs, extend the component (and its spec) rather than forking the markup.
 All four live in `src/components/tool/` and are imported by path, e.g.
 `import FileDrop from "@/components/tool/FileDrop.vue"`. Each ships a
 `<Name>.spec.ts` next to it that runs in the `components` vitest project
-(`npx vitest run --project components`).
+(`npx vitest run --project components`, or `npm run test:changed` to run only
+the specs your edit can reach).
 
 ### FileDrop.vue
 

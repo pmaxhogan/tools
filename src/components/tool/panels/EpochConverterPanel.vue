@@ -9,7 +9,7 @@ let exampleDismissed = false;
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Pause, Play, Sparkles, X } from "lucide-vue-next";
+import { Pause, Play, Sparkles, X } from "@lucide/vue";
 import { ToolError, type SelectOptionSpec, type ToolMeta } from "@/tools/types";
 import {
   UNIT_LABELS,

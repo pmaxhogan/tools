@@ -51,7 +51,7 @@ import {
 } from "@/lib/carry-input";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { ArrowLeftRight, ChevronRight, RefreshCw, Sparkles, Undo2, X } from "lucide-vue-next";
+import { ArrowLeftRight, ChevronRight, RefreshCw, Sparkles, Undo2, X } from "@lucide/vue";
 import ExampleChip from "./ExampleChip.vue";
 import FieldsForm from "./FieldsForm.vue";
 import FileDrop from "./FileDrop.vue";

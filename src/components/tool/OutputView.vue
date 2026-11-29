@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, ref, watch } from "vue";
-import { Braces, Download, Maximize2, Minimize2, Search, WrapText, X } from "lucide-vue-next";
+import { Braces, Download, Maximize2, Minimize2, Search, WrapText, X } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import CopyButton from "./CopyButton.vue";
 import KeyValueGrid from "./KeyValueGrid.vue";

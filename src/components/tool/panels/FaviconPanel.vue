@@ -6,7 +6,7 @@ import { readFragment, writeFragment } from "@/lib/fragment";
 import { downloadBlob } from "@/lib/download";
 import { Button } from "@/components/ui/button";
 import { fetchSampleFile } from "@/lib/sample-file";
-import { Sparkles } from "lucide-vue-next";
+import { Sparkles } from "@lucide/vue";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";

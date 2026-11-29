@@ -14,7 +14,7 @@
  */
 import { computed } from "vue";
 import type { ToolInputSpec } from "@/tools/types";
-import { X } from "lucide-vue-next";
+import { X } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import FileDrop from "./FileDrop.vue";

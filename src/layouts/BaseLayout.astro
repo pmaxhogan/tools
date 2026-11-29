@@ -165,13 +165,13 @@ const og = ogImage ? new URL(ogImage, site).href : undefined;
     </script>
   </head>
   <body class="min-h-dvh bg-background font-sans text-foreground antialiased">
-    {
-      /* First tab stop on every page: without it a keyboard user walks the
+    {/* First tab stop on every page: without it a keyboard user walks the
          whole tool list (several hundred links) before reaching the page. A
          plain in-page anchor, so it needs no script and survives view
-         transitions because each page renders its own. */
-    }
-    <a href={skip.href} class="skip-link">{skip.label}</a>
+         transitions because each page renders its own. */}
+    <a href={skip.href} class="skip-link">
+      {skip.label}
+    </a>
     <div class="flex">
       <Sidebar />
       <div class="min-w-0 flex-1">
@@ -264,21 +264,17 @@ const og = ogImage ? new URL(ogImage, site).href : undefined;
         sync();
       })();
     </script>
-    {
-      /* No `tools` prop: the palette adopts the list the sidebar island already
-         carries (window.__toolIndex), so it is not serialized into the page twice. */
-    }
+    {/* No `tools` prop: the palette adopts the list the sidebar island already
+         carries (window.__toolIndex), so it is not serialized into the page twice. */}
     <CommandPalette client:idle />
-    {
-      /*
-       * One toast renderer for the whole site. Every island imports the same
-       * `@/lib/toast` module chunk, so a CopyButton deep inside a lazily
-       * hydrated panel writes to the very store this island reads (see the
-       * comment in src/lib/toast.ts). `transition:persist` keeps the island and
-       * its timers alive across a ClientRouter navigation, the same way the
-       * header theme state is re-applied rather than rebuilt on every swap.
-       */
-    }
+    {/*
+     * One toast renderer for the whole site. Every island imports the same
+     * `@/lib/toast` module chunk, so a CopyButton deep inside a lazily
+     * hydrated panel writes to the very store this island reads (see the
+     * comment in src/lib/toast.ts). `transition:persist` keeps the island and
+     * its timers alive across a ClientRouter navigation, the same way the
+     * header theme state is re-applied rather than rebuilt on every swap.
+     */}
     <Toaster client:idle transition:persist="toaster" />
     <script>
       if (import.meta.env.PROD && "serviceWorker" in navigator) {

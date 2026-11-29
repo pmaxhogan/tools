@@ -9,7 +9,7 @@ let exampleDismissed = false;
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ArrowUpToLine, Sparkles, X } from "lucide-vue-next";
+import { ArrowUpToLine, Sparkles, X } from "@lucide/vue";
 import type { ToolMeta } from "@/tools/types";
 import { convertAll, wordsOf, type CaseOptions, type CaseRow } from "@/tools/case-converter/index";
 import { readFragment, writeFragment } from "@/lib/fragment";

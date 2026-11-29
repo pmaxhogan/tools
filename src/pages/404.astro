@@ -4,7 +4,7 @@ import SiteHeader from "@/components/SiteHeader.astro";
 import HomeGrid from "@/components/HomeGrid.vue";
 import { iconFor } from "@/lib/tool-icons";
 import { tools } from "@/tools/registry";
-import type { LucideIcon } from "lucide-vue-next";
+import type { LucideIcon } from "@lucide/vue";
 
 /**
  * The not found page. The worker serves this body with a 404 status for any
@@ -59,22 +59,22 @@ const popular = POPULAR.flatMap((slug) => {
         Search below, or start from one of these.
       </p>
       <ul class="mt-6 flex flex-wrap justify-center gap-2">
-        {
-          popular.map(({ slug, name, Icon }) => (
-            <li>
-              <a
-                href={`/${slug}`}
-                class="inline-flex items-center gap-2 rounded-full border bg-card px-3 py-1.5 text-sm shadow-[var(--sh-sm)] transition-colors hover:border-[color:var(--primary)] hover:text-primary"
-              >
-                <Icon class="size-4" stroke-width={2} aria-hidden="true" />
-                {name}
-              </a>
-            </li>
-          ))
-        }
+        {popular.map(({ slug, name, Icon }) => (
+          <li>
+            <a
+              href={`/${slug}`}
+              class="inline-flex items-center gap-2 rounded-full border bg-card px-3 py-1.5 text-sm shadow-[var(--sh-sm)] transition-colors hover:border-[color:var(--primary)] hover:text-primary"
+            >
+              <Icon class="size-4" stroke-width={2} aria-hidden="true" />
+              {name}
+            </a>
+          </li>
+        ))}
       </ul>
       <p class="mt-6 text-sm">
-        <a href="/" class="text-primary underline-offset-2 hover:underline">Back to all tools</a>
+        <a href="/" class="text-primary underline-offset-2 hover:underline">
+          Back to all tools
+        </a>
       </p>
     </section>
 

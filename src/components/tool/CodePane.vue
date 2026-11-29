@@ -15,7 +15,7 @@
  * with the text, which is worse than no numbers at all.
  */
 import { computed, nextTick, ref, useId, useSlots } from "vue";
-import { Sparkles, X } from "lucide-vue-next";
+import { Sparkles, X } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import { downloadText } from "@/lib/download";
 import { formatBytes } from "@/lib/format";

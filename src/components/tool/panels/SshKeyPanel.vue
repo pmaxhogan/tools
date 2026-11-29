@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
-import { Download, KeyRound, RefreshCw } from "lucide-vue-next";
+import { Download, KeyRound, RefreshCw } from "@lucide/vue";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import { generateBundle, type SshKeyBundle } from "@/tools/ssh-key-generator/index";
 import { readFragment, writeFragment } from "@/lib/fragment";

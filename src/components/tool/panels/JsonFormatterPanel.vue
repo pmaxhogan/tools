@@ -30,7 +30,7 @@ import {
   Undo2,
   Wrench,
   X,
-} from "lucide-vue-next";
+} from "@lucide/vue";
 import { ToolError, type SelectOptionSpec, type ToolMeta } from "@/tools/types";
 import {
   formatLossless,
@@ -1449,8 +1449,7 @@ onBeforeUnmount(() => {
                     class="shrink-0 pr-3 pl-3 text-right text-muted-foreground/70 select-none tabular-nums"
                     :style="{ width: `calc(${gutterChars}ch + 1.5rem)` }"
                     aria-hidden="true"
-                    >{{ row.lineNumber || "" }}</span
-                  ><span class="pr-3"
+                    >{{ row.lineNumber || "" }}</span><span class="pr-3"
                     ><span
                       v-for="(token, i) in row.tokens"
                       :key="i"

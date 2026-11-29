@@ -5,7 +5,7 @@ let exampleDismissed = false;
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { Sparkles, X } from "lucide-vue-next";
+import { Sparkles, X } from "@lucide/vue";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import { run } from "@/tools/subnet-calculator/index";
 import {
