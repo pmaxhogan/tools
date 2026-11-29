@@ -146,7 +146,11 @@ function hasMagic(bytes: Uint8Array): boolean {
 }
 
 function emptyInput(): ToolError {
-  return new ToolError("empty-input", "Provide a .wasm module.", "Drop a .wasm file.");
+  return new ToolError(
+    "empty-input",
+    "Add a .wasm module to inspect it.",
+    "Drop a .wasm file, or use Try a sample.",
+  );
 }
 
 function notWasm(): ToolError {

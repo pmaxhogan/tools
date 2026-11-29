@@ -66,6 +66,7 @@ const jsonLd = {
   path={`/${meta.slug}`}
   jsonLd={jsonLd}
   ogImage={`/og/${meta.slug}.png`}
+  skipTo={{ href: "#tool", label: "Skip to tool" }}
 >
   <SiteHeader />
   <div class="border-b border-[color:var(--brand-hairline)] bg-[image:var(--brand-band)]">
@@ -102,8 +103,13 @@ const jsonLd = {
       <p class="mt-2 max-w-[68ch] text-muted-foreground">{meta.description}</p>
     </div>
   </div>
-  <main class="mx-auto max-w-3xl px-4 py-8 lg:max-w-5xl xl:max-w-6xl">
-    <div>
+  <main id="main-content" class="mx-auto max-w-3xl px-4 py-8 lg:max-w-5xl xl:max-w-6xl">
+    {
+      /* The skip link's target. tabindex="-1" lets the browser move focus here
+         (so the next Tab lands on the tool's first control) without adding a
+         tab stop of its own. */
+    }
+    <div id="tool" tabindex="-1" class="skip-target">
       <slot />
     </div>
 

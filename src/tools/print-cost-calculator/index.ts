@@ -44,7 +44,11 @@ export const MATERIALS: Record<string, MaterialInfo> = {
   pla: { label: "PLA", density: 1.24, synonyms: ["polylactic acid"] },
   petg: { label: "PETG", density: 1.27, synonyms: ["polyethylene terephthalate glycol"] },
   abs: { label: "ABS", density: 1.04, synonyms: ["acrylonitrile butadiene styrene"] },
-  tpu: { label: "TPU", density: 1.21, synonyms: ["thermoplastic polyurethane", "flexible filament"] },
+  tpu: {
+    label: "TPU",
+    density: 1.21,
+    synonyms: ["thermoplastic polyurethane", "flexible filament"],
+  },
   asa: { label: "ASA", density: 1.07, synonyms: ["acrylonitrile styrene acrylate"] },
   nylon: { label: "Nylon", density: 1.14, synonyms: ["polyamide", "pa"] },
   pc: { label: "PC", density: 1.2, synonyms: ["polycarbonate"] },
@@ -63,7 +67,8 @@ export const CURRENCY_SYMBOLS: Record<string, string> = {
 /** Density in g/cm3 for a material id, resolving "custom" to the user-supplied density. */
 export function materialDensity(material: string, customDensity: number): number {
   const info = MATERIALS[material];
-  if (!info) throw new ToolError("bad-option", "Unknown material.", "Pick a material from the list.");
+  if (!info)
+    throw new ToolError("bad-option", "Unknown material.", "Pick a material from the list.");
   return material === "custom" ? customDensity : info.density;
 }
 
@@ -142,7 +147,8 @@ export function priceBreakdown(
 
   const postProcessingCost = opts.postProcessingCost;
 
-  const subtotal = materialCost + electricityCost + machineWearCost + laborCost + postProcessingCost;
+  const subtotal =
+    materialCost + electricityCost + machineWearCost + laborCost + postProcessingCost;
 
   const failureMultiplier = 1 / (1 - opts.failureRatePercent / 100);
   const withFailure = subtotal * failureMultiplier;
@@ -208,7 +214,8 @@ export function parseSlicerSummary(text: string): ParsedSlicerSummary {
     const { hours, minutes } = decomposeMinutes(totalMinutes);
     result.hours = hours;
     result.minutes = minutes;
-    remaining = remaining.slice(0, timeMatch.index) + remaining.slice(timeMatch.index + timeMatch[0].length);
+    remaining =
+      remaining.slice(0, timeMatch.index) + remaining.slice(timeMatch.index + timeMatch[0].length);
   } else {
     const secMatch = remaining.match(/TIME\s*:\s*(\d+(?:\.\d+)?)/i);
     if (secMatch && typeof secMatch.index === "number") {
@@ -216,7 +223,23 @@ export function parseSlicerSummary(text: string): ParsedSlicerSummary {
       const { hours, minutes } = decomposeMinutes(totalSeconds / 60);
       result.hours = hours;
       result.minutes = minutes;
-      remaining = remaining.slice(0, secMatch.index) + remaining.slice(secMatch.index + secMatch[0].length);
+      remaining =
+        remaining.slice(0, secMatch.index) + remaining.slice(secMatch.index + secMatch[0].length);
+    }
+  }
+
+  if (result.hours === undefined && result.minutes === undefined) {
+    // A time with only one part: "3h", "45 min", "time=2.5h".
+    const hoursOnly = remaining.match(/(\d+(?:\.\d+)?)\s*h(?:ours?|rs?)?\b/i);
+    const minutesOnly = remaining.match(/(\d+(?:\.\d+)?)\s*min(?:utes?)?\b/i);
+    const single = hoursOnly ?? minutesOnly;
+    if (single && typeof single.index === "number") {
+      const value = parseFloat(single[1]);
+      const { hours, minutes } = decomposeMinutes(hoursOnly ? value * 60 : value);
+      result.hours = hours;
+      result.minutes = minutes;
+      remaining =
+        remaining.slice(0, single.index) + remaining.slice(single.index + single[0].length);
     }
   }
 
@@ -226,6 +249,12 @@ export function parseSlicerSummary(text: string): ParsedSlicerSummary {
     result.grams = parseFloat(gramsBracket[1]);
   } else if (gramsSimple) {
     result.grams = parseFloat(gramsSimple[1]);
+  } else {
+    // Hand typed shorthand: "25g", "25 grams", "grams=100", "weight: 30".
+    const gramsKeyed = remaining.match(/\b(?:grams?|g|weight|mass)\s*[=:]\s*(\d+(?:\.\d+)?)/i);
+    const gramsBare = remaining.match(/(?:^|[\s,;])(\d+(?:\.\d+)?)\s*(?:g|grams?)\b/i);
+    const typed = gramsKeyed ?? gramsBare;
+    if (typed) result.grams = parseFloat(typed[1]);
   }
 
   if (result.grams === undefined) {
@@ -233,7 +262,8 @@ export function parseSlicerSummary(text: string): ParsedSlicerSummary {
       /filament\s+used\s*(?:\[\s*m\s*\])?\s*[:=]?\s*(\d+(?:\.\d+)?)\s*m\b/i,
     );
     const metersBare = remaining.trim().match(/^(\d+(?:\.\d+)?)\s*m$/i);
-    const metersMatch = metersLabeled || metersBare;
+    const metersKeyed = remaining.match(/\b(?:met(?:er|re)s?|length)\s*[=:]\s*(\d+(?:\.\d+)?)/i);
+    const metersMatch = metersLabeled || metersBare || metersKeyed;
     if (metersMatch) {
       result.meters = parseFloat(metersMatch[1]);
     }
@@ -242,12 +272,7 @@ export function parseSlicerSummary(text: string): ParsedSlicerSummary {
   return result;
 }
 
-function assertRange(
-  value: number,
-  min: number,
-  max: number,
-  label: string,
-): void {
+function assertRange(value: number, min: number, max: number, label: string): void {
   if (!Number.isFinite(value) || value < min || value > max) {
     throw new ToolError(
       "bad-option",
@@ -278,25 +303,28 @@ export function run(input: string, opts: PrintCostOpts): PrintCostResult {
 
   const symbol = CURRENCY_SYMBOLS[opts.currency];
   if (!symbol)
-    throw new ToolError(
-      "bad-option",
-      "Unknown currency.",
-      "Pick USD, EUR, GBP, CAD, or AUD.",
-    );
+    throw new ToolError("bad-option", "Unknown currency.", "Pick USD, EUR, GBP, CAD, or AUD.");
 
   const density = materialDensity(opts.material, opts.customDensity);
   const materialLabel = MATERIALS[opts.material]?.label ?? "Custom";
 
   const trimmedInput = (input ?? "").trim();
   let parsed: ParsedSlicerSummary = {};
+  // Quick entry must never be able to switch the form off: text it cannot
+  // read is reported in a note row and the fields are used as they stand.
+  let quickEntryNote: string | undefined;
   if (trimmedInput !== "") {
     parsed = parseSlicerSummary(trimmedInput);
     if (Object.keys(parsed).length === 0) {
-      throw new ToolError(
-        "bad-paste",
-        "Could not find a filament weight, length, or print time in the pasted text.",
-        "Paste the slicer summary or set grams.",
-      );
+      quickEntryNote =
+        'Could not find a filament weight, length, or print time in the Quick entry text, so the fields above were used. It reads lines like "filament used [g] = 24.6", "25 g", "12.3 m" and "3h 12m".';
+    } else {
+      const used: string[] = [];
+      if (parsed.grams !== undefined) used.push(`${parsed.grams} g of filament`);
+      else if (parsed.meters !== undefined) used.push(`${parsed.meters} m of filament`);
+      if (parsed.hours !== undefined || parsed.minutes !== undefined)
+        used.push(`a print time of ${parsed.hours ?? 0}h ${parsed.minutes ?? 0}m`);
+      quickEntryNote = `Read ${used.join(" and ")} from the Quick entry text, which overrides the matching fields above. Clear the Quick entry box to use the fields instead.`;
     }
   }
 
@@ -364,7 +392,9 @@ export function run(input: string, opts: PrintCostOpts): PrintCostResult {
 
   const hoursLabel = `${Math.floor(totalHours)}h ${Math.round((totalHours - Math.floor(totalHours)) * 60)}m`;
 
-  return {
+  const result: PrintCostResult = {
+    Total: formatMoney(total, symbol),
+    Quote: `${formatMoney(total, symbol)} for ${grams.toFixed(1)} g of ${materialLabel}, about ${hoursLabel} print time`,
     "Filament amount": filamentAmount,
     "Material cost": `${formatMoney(materialCost, symbol)} (${grams.toFixed(2)} g x ${symbol}${pricePerGram.toFixed(4)}/g)`,
     "Electricity cost": `${formatMoney(electricityCost, symbol)} (${kwh.toFixed(3)} kWh x ${symbol}${opts.kwhPrice.toFixed(2)}/kWh)`,
@@ -374,10 +404,10 @@ export function run(input: string, opts: PrintCostOpts): PrintCostResult {
     Subtotal: formatMoney(subtotal, symbol),
     "Failure allowance": `${formatMoney(failureAllowance, symbol)} (${opts.failureRatePercent}% failure rate)`,
     Markup: `${formatMoney(markup, symbol)} (${opts.markupPercent}% markup)`,
-    Total: formatMoney(total, symbol),
     "Total per gram": `${symbol}${totalPerGram.toFixed(4)}/g`,
-    Quote: `${formatMoney(total, symbol)} for ${grams.toFixed(1)} g of ${materialLabel}, about ${hoursLabel} print time`,
   };
+  if (quickEntryNote) result["Quick entry"] = quickEntryNote;
+  return result;
 }
 
 export default { run } satisfies ToolLogic<string, PrintCostResult, PrintCostOpts>;

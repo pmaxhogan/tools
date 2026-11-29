@@ -31,6 +31,8 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "application/json",
+  inputStyle: "line",
+  inputPlaceholder: "JFK, KJFK, or JFK to LAX",
   examples: [
     { label: "Single airport", input: "ORD" },
     { label: "Distance and bearing", input: "ORD to LHR" },

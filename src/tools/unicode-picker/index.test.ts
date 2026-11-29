@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_RESULTS, run, search } from "./index";
+import { codepointFromQuery, MAX_RESULTS, run, search } from "./index";
 import { CATEGORIES, ENTRIES } from "./data";
 import { meta } from "./meta";
 import { ToolError } from "../types";
@@ -123,5 +123,35 @@ describe("unicode-picker", () => {
 
   it("defaults a missing category to all", () => {
     expect(Object.keys(run("euro sign", {} as { category: string }))).toContain("€");
+  });
+});
+
+describe("code point and entity search", () => {
+  const arrow = String.fromCodePoint(0x2192);
+
+  it("reads the common ways to write a code point", () => {
+    for (const q of ["U+2192", "u+2192", "u2192", "0x2192", "2192", "&#x2192;", "&#8594;"]) {
+      expect(codepointFromQuery(q), q).toBe("U+2192");
+    }
+    expect(codepointFromQuery("U+A9")).toBe("U+00A9");
+    expect(codepointFromQuery("arrow")).toBe(null);
+    expect(codepointFromQuery("a9")).toBe(null);
+    expect(codepointFromQuery("U+110000")).toBe(null);
+  });
+
+  it("finds a character by its code point", () => {
+    for (const q of ["U+2192", "2192", "&#x2192;", "&#8594;"]) {
+      expect(search(q, "all")[0]?.char, q).toBe(arrow);
+    }
+  });
+
+  it("finds a character by its named entity", () => {
+    expect(search("&rarr;", "all")[0]?.char).toBe(arrow);
+    expect(search("rarr", "all")[0]?.char).toBe(arrow);
+  });
+
+  it("still respects the category filter", () => {
+    const other = CATEGORIES.find((c) => c.id !== "arrows")!.id;
+    expect(search("U+2192", other).some((e) => e.char === arrow)).toBe(false);
   });
 });

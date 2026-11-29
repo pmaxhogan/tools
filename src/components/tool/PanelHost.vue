@@ -11,7 +11,6 @@ import { KEYBOARD_FIRST_TOOLS, installToolShortcuts } from "@/lib/shortcuts";
 import { RECENT_TOOLS_KEY, rememberRecent } from "@/lib/recent-tools";
 import { readList, writeList } from "@/lib/prefs";
 import type { ToolMeta } from "@/tools/types";
-import ToolShell from "./ToolShell.vue";
 import CapabilityGate from "./CapabilityGate.vue";
 import PopoutButton from "./PopoutButton.vue";
 import ShareLinkButton from "./ShareLinkButton.vue";
@@ -26,6 +25,13 @@ import ShortcutSheet from "./ShortcutSheet.vue";
  * carries `data-popout-root` so PopoutButton can float the whole panel in a
  * Document Picture-in-Picture window.
  */
+/**
+ * The generic shell is lazy too. It imports the tool registry (every tool's
+ * meta and page copy, over 1 MB of script) to reach the logic loaders, and a
+ * static import here made every bespoke panel page download that for nothing.
+ */
+const ToolShell = defineAsyncComponent(() => import("./ToolShell.vue"));
+
 const panels: Record<string, Component> = {
   "audio-data-codec": defineAsyncComponent(() => import("./panels/AudioDataPanel.vue")),
   "audio-spectrogram": defineAsyncComponent(() => import("./panels/SpectrogramPanel.vue")),
@@ -206,6 +212,41 @@ const panels: Record<string, Component> = {
   "reaction-time-test": defineAsyncComponent(() => import("./panels/ReactionTimePanel.vue")),
   "sudoku-generator-solver": defineAsyncComponent(() => import("./panels/SudokuPanel.vue")),
   "moon-phase-calculator": defineAsyncComponent(() => import("./panels/MoonPhasePanel.vue")),
+  "diff-checker": defineAsyncComponent(() => import("./panels/DiffCheckerPanel.vue")),
+  "json-formatter": defineAsyncComponent(() => import("./panels/JsonFormatterPanel.vue")),
+  "csv-viewer": defineAsyncComponent(() => import("./panels/CsvViewerPanel.vue")),
+  "hash-generator": defineAsyncComponent(() => import("./panels/HashGeneratorPanel.vue")),
+  "password-generator": defineAsyncComponent(
+    () => import("./panels/PasswordGeneratorPanel.vue"),
+  ),
+  "uuid-generator": defineAsyncComponent(() => import("./panels/UuidGeneratorPanel.vue")),
+  "data-format-converter": defineAsyncComponent(
+    () => import("./panels/DataFormatConverterPanel.vue"),
+  ),
+  "sql-formatter": defineAsyncComponent(() => import("./panels/SqlFormatterPanel.vue")),
+  "json-to-typescript": defineAsyncComponent(() => import("./panels/JsonToTypescriptPanel.vue")),
+  "html-to-markdown": defineAsyncComponent(() => import("./panels/HtmlToMarkdownPanel.vue")),
+  "epoch-converter": defineAsyncComponent(() => import("./panels/EpochConverterPanel.vue")),
+  "cron-parser": defineAsyncComponent(() => import("./panels/CronParserPanel.vue")),
+  "escape-unescape": defineAsyncComponent(() => import("./panels/EscapeUnescapePanel.vue")),
+  "case-converter": defineAsyncComponent(() => import("./panels/CaseConverterPanel.vue")),
+  "line-sorter": defineAsyncComponent(() => import("./panels/LineSorterPanel.vue")),
+  "timezone-planner": defineAsyncComponent(() => import("./panels/TimezonePlannerPanel.vue")),
+  "discord-timestamp": defineAsyncComponent(() => import("./panels/DiscordTimestampPanel.vue")),
+  "duration-calculator": defineAsyncComponent(
+    () => import("./panels/DurationCalculatorPanel.vue"),
+  ),
+  "character-counter": defineAsyncComponent(() => import("./panels/CharacterCounterPanel.vue")),
+  "base-converter": defineAsyncComponent(() => import("./panels/BaseConverterPanel.vue")),
+  "morse-code-translator": defineAsyncComponent(() => import("./panels/MorseCodePanel.vue")),
+  "fake-data-generator": defineAsyncComponent(
+    () => import("./panels/FakeDataGeneratorPanel.vue"),
+  ),
+  "placeholder-image": defineAsyncComponent(() => import("./panels/PlaceholderImagePanel.vue")),
+  "random-picker": defineAsyncComponent(() => import("./panels/RandomPickerPanel.vue")),
+  "lorem-ipsum-generator": defineAsyncComponent(() => import("./panels/LoremIpsumPanel.vue")),
+  "url-parser": defineAsyncComponent(() => import("./panels/UrlParserPanel.vue")),
+  "subnet-calculator": defineAsyncComponent(() => import("./panels/SubnetCalculatorPanel.vue")),
 };
 
 const props = defineProps<{ meta: ToolMeta }>();
@@ -251,7 +292,13 @@ onBeforeUnmount(() => {
     <ShareLinkButton />
     <PopoutButton />
   </div>
-  <div data-popout-root>
+  <!--
+    data-reserve-pane (global.css) holds most of the first viewport for the
+    generic shell, whose output well only appears once the tool has run after
+    hydration. Without it that growth shoves the related tools and page copy
+    down while they are on screen. Bespoke panels render at their settled size.
+  -->
+  <div data-popout-root :data-reserve-pane="isBespoke ? undefined : ''">
     <CapabilityGate v-if="meta.requires?.length" :requires="meta.requires">
       <component :is="panel" :meta="meta" />
     </CapabilityGate>

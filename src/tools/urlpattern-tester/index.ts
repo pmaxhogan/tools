@@ -65,6 +65,45 @@ function describePattern(pattern: URLPattern): string {
 }
 
 /**
+ * Say which components of a URL the pattern rejected. Each component of a
+ * URLPattern matches on its own, so testing them one at a time against a
+ * pattern that constrains only that component names the culprits exactly.
+ * Returns "" when the URL cannot be parsed or nothing can be singled out.
+ */
+function explainMismatch(pattern: URLPattern, url: string, baseURL: string): string {
+  let parsed: URL;
+  try {
+    parsed = baseURL ? new URL(url, baseURL) : new URL(url);
+  } catch {
+    return "This is not a full URL, so there is nothing for the pattern to match. Add a scheme and host, or fill in the Base URL option.";
+  }
+  const actual: Record<(typeof COMPONENTS)[number], string> = {
+    protocol: parsed.protocol.replace(/:$/, ""),
+    username: parsed.username,
+    password: parsed.password,
+    hostname: parsed.hostname,
+    port: parsed.port,
+    pathname: parsed.pathname,
+    search: parsed.search.replace(/^\?/, ""),
+    hash: parsed.hash.replace(/^#/, ""),
+  };
+  const failed: string[] = [];
+  for (const component of COMPONENTS) {
+    const expected = pattern[component];
+    if (!expected || expected === "*") continue;
+    try {
+      const single = new URLPattern({ [component]: expected });
+      if (!single.test({ [component]: actual[component] })) {
+        failed.push(`${component}: expected ${expected}, got ${actual[component] || "(empty)"}`);
+      }
+    } catch {
+      // A component that cannot be probed alone is simply not named.
+    }
+  }
+  return failed.join("\n");
+}
+
+/**
  * A stand-in base for the probe below. Nothing ever fetches it, and RFC 2606
  * reserves .invalid so it can never resolve to a real host.
  */
@@ -94,7 +133,7 @@ function isAbsoluteURL(value: string): boolean {
 function createPattern(source: string, baseURL: string): URLPattern {
   try {
     return baseURL ? new URLPattern(source, baseURL) : new URLPattern(source);
-  } catch (err) {
+  } catch {
     /**
      * The cause is established by retrying rather than by reading the error
      * text, because neither implementation's message can be trusted. Node's
@@ -118,10 +157,11 @@ function createPattern(source: string, baseURL: string): URLPattern {
         "Give the Base URL option a full absolute URL, for example https://example.com.",
       );
     }
-    const message = err instanceof Error ? err.message : String(err);
+    // The engine's own text ("Failed to construct 'URLPattern': ...") is an
+    // implementation detail and differs per browser, so it is not shown.
     throw new ToolError(
       "bad-pattern",
-      message,
+      `"${source}" is not a valid URLPattern.`,
       "Check the URLPattern syntax. Named groups are :name, wildcards are *.",
     );
   }
@@ -161,14 +201,13 @@ export function run(input: string, opts: UrlpatternTesterOpts): UrlpatternTester
     return { matched, result };
   }
 
+  // The verdict leads. The URL and base are the visitor's own input, still on
+  // screen in their fields, so they are not echoed back as rows.
   const out: UrlpatternTesterResult = {};
-  out["Pattern"] = describePattern(pattern);
-  if (baseURL) out["Base URL"] = baseURL;
 
   if (urls.length === 1) {
     const url = urls[0];
     const { matched, result } = testOne(url);
-    out["URL"] = url;
     out["Match"] = matched ? "yes" : "no";
 
     if (result) {
@@ -178,9 +217,15 @@ export function run(input: string, opts: UrlpatternTesterOpts): UrlpatternTester
       } else {
         for (const [key, value] of rows) out[key] = value;
       }
+    } else {
+      const why = explainMismatch(pattern, url, baseURL);
+      if (why) out["Why not"] = why;
     }
+    out["Pattern"] = describePattern(pattern);
     return out;
   }
+
+  out["Pattern"] = describePattern(pattern);
 
   let matches = 0;
   const rows: Array<[string, string]> = [];

@@ -266,7 +266,8 @@ function parseInput(raw: string): Fields {
       else if (["length", "len", "l", "distance"].includes(key))
         fields.lengthM = parseDistanceM(val);
       else if (["power", "p", "txpower"].includes(key)) {
-        const wMatch = val.match(/^([\d.]+)w$/i);
+        // A bare number in the power box means watts.
+        const wMatch = val.match(/^([\d.]+)w?$/i);
         const dbmMatch = val.match(/^([\d.+-]+)dbm$/i);
         if (wMatch) fields.inputPowerW = Number(wMatch[1]);
         else if (dbmMatch) fields.inputPowerW = Math.pow(10, (Number(dbmMatch[1]) - 30) / 10);
@@ -351,6 +352,13 @@ export function run(input: string, opts: CoaxCableLossOpts): CoaxCableLossResult
   const inputPowerW = fields.inputPowerW;
   if (inputPowerW !== undefined) assertPositive("power", inputPowerW);
 
+  // The bundled spec sheet points run from 30 MHz to 5.8 GHz. Outside that the
+  // figure is an extrapolation of the curve, which is worth saying out loud.
+  const rangeWarning =
+    freqMHz < 30 || freqMHz > 5800
+      ? `${freqMHz < 30 ? "Below" : "Above"} the published data (30 MHz to 5.8 GHz). The loss shown is extrapolated from the curve and is only a rough guide${freqMHz > 5800 ? "; most of these cables are not rated this high" : ""}.`
+      : "";
+
   const out: CoaxCableLossResult = {};
   out["Frequency"] = `${freqMHz.toFixed(3)} MHz`;
   out["Length"] = `${fields.lengthM.toFixed(2)} m (${lengthFt.toFixed(1)} ft)`;
@@ -367,9 +375,11 @@ export function run(input: string, opts: CoaxCableLossOpts): CoaxCableLossResult
         r.outputPowerW !== undefined
           ? `, ${r.outputPowerW.toFixed(3)} W delivered (${r.percentLost.toFixed(1)}% lost)`
           : "";
+      const chosen = spec === CABLES[opts.cable || "rg8x"] ? " (your selected cable)" : "";
       out[spec.label] =
-        `${r.lossDb.toFixed(2)} dB total (${r.dbPer100ft.toFixed(2)} dB/100ft)${powerPart}`;
+        `${r.lossDb.toFixed(2)} dB total (${r.dbPer100ft.toFixed(2)} dB/100ft)${powerPart}${chosen}`;
     }
+    if (rangeWarning) out["Frequency range"] = rangeWarning;
     out["Note"] =
       "Sorted from lowest to highest loss for this length and frequency. Attenuation figures are log-log interpolated from published manufacturer spec sheets and assume a well matched 50 ohm load; a mismatched load adds extra loss beyond these numbers.";
     return out;
@@ -384,6 +394,7 @@ export function run(input: string, opts: CoaxCableLossOpts): CoaxCableLossResult
   out["Total loss over this length"] = `${r.lossDb.toFixed(2)} dB`;
   out["Percent of power lost"] = `${r.percentLost.toFixed(2)}%`;
   out["Percent of power delivered"] = `${(100 - r.percentLost).toFixed(2)}%`;
+  if (rangeWarning) out["Frequency range"] = rangeWarning;
   if (inputPowerW !== undefined && r.outputPowerW !== undefined) {
     out["Input power"] = `${inputPowerW.toFixed(3)} W`;
     out["Power delivered to the load"] = `${r.outputPowerW.toFixed(3)} W`;

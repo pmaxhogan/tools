@@ -109,3 +109,30 @@ describe("country-code-lookup", () => {
     expect(wikipediaUrl(us)).toBe("https://en.wikipedia.org/wiki/United_States");
   });
 });
+
+describe("aliases and shared codes", () => {
+  it("reads UK as the United Kingdom, not Ukraine", () => {
+    expect(findCountry("UK")[0]?.country.iso2).toBe("GB");
+    expect(findCountry("uk")[0]?.country.iso2).toBe("GB");
+    expect(findCountry("Ukraine")[0]?.country.iso2).toBe("UA");
+  });
+
+  it("knows informal and native names", () => {
+    expect(findCountry("Deutschland")[0]?.country.iso2).toBe("DE");
+    expect(findCountry("Holland")[0]?.country.iso2).toBe("NL");
+    expect(findCountry("Espa" + String.fromCodePoint(0xf1) + "a")[0]?.country.iso2).toBe("ES");
+  });
+
+  it("counts every country that shares a calling code", () => {
+    try {
+      run("+1");
+      expect.unreachable();
+    } catch (err) {
+      const e = err as ToolError;
+      expect(e.code).toBe("ambiguous");
+      expect(e.message).toMatch(/matches \d+ countries/);
+      // The rest of the North American plan dials +1 plus an area code.
+      expect(e.fix).toMatch(/Another \d+ countries use longer codes starting with \+1/);
+    }
+  });
+});

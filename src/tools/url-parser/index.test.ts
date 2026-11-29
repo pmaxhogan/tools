@@ -60,3 +60,22 @@ describe("url-parser", () => {
     }
   });
 });
+
+describe("things that are not URLs, and empty rows", () => {
+  it("refuses text with spaces instead of inventing a host", () => {
+    expect(() => run("not a url", {})).toThrowError(/Could not parse/);
+  });
+
+  it("still assumes https for a bare domain with a path", () => {
+    expect(run("example.com/a path", {})["Host"]).toBe("example.com");
+  });
+
+  it("leaves out rows that would be empty", () => {
+    const mail = run("mailto:a@b.co", {});
+    expect("Host" in mail).toBe(false);
+    expect("Origin" in mail).toBe(false);
+    const plain = run("https://example.com/a?b=1", {});
+    expect("Fragment" in plain).toBe(false);
+    expect("Decoded URL" in plain).toBe(false);
+  });
+});

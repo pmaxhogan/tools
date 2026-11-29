@@ -13,10 +13,10 @@ import { ToolError, type ToolLogic } from "../types";
  *  3. `applyReplacement` runs the replacement string through the engine so the
  *     preview uses the same $1 and $<name> rules the user's own code will.
  *
- * Two hard caps keep a pathological pattern from locking the tab. The test
- * text is capped at 100 KB and enumeration stops at 5,000 matches. Neither is
- * a defense against catastrophic backtracking in the general case, which is
- * why the FAQ says so plainly rather than promising a guarantee.
+ * Two hard caps bound the ordinary cost: the test text is capped at 100 KB
+ * and enumeration stops at 5,000 matches. Neither is a defense against
+ * catastrophic backtracking, so the page runs `evaluateRegex` in a worker it
+ * terminates after EVALUATION_TIMEOUT_MS (see src/lib/regex-worker.ts).
  */
 
 /** Test text longer than this is refused, so one paste cannot lock the tab. */
@@ -253,6 +253,60 @@ export function applyReplacement(regex: RegExp, text: string, replacement: strin
   const runner = new RegExp(regex.source, regex.flags);
   runner.lastIndex = 0;
   return text.replace(runner, replacement);
+}
+
+/* ------------------------------------------------------------------ *
+ * one evaluation, as plain data                                       *
+ * ------------------------------------------------------------------ */
+
+/** What one evaluation is asked to do. Plain strings, so it crosses a worker boundary. */
+export interface RegexEvaluationRequest {
+  pattern: string;
+  flags: string;
+  text: string;
+  replacement: string;
+}
+
+/**
+ * The outcome of one evaluation as plain data: no RegExp, no Error instance,
+ * nothing a structured clone would drop. The page runs evaluations in a
+ * worker it can terminate, because the JavaScript regex engine cannot be
+ * interrupted from the thread it runs on.
+ */
+export type RegexEvaluation =
+  | {
+      ok: true;
+      matches: RegexMatch[];
+      truncated: boolean;
+      /** The replace preview, or null when no replacement was given. */
+      replaced: string | null;
+    }
+  | { ok: false; message: string; fix?: string };
+
+/** How long the page lets one evaluation run before it gives up on it. */
+export const EVALUATION_TIMEOUT_MS = 1_500;
+
+/** What the page shows when an evaluation had to be stopped. */
+export const TIMEOUT_EVALUATION: RegexEvaluation = {
+  ok: false,
+  message: "This pattern took too long on this text, so it was stopped.",
+  fix: "It is probably backtracking catastrophically: a repeated group that itself repeats, such as (a+)+, can take exponential time when the match fails. Make the inner part unambiguous, or anchor the pattern.",
+};
+
+/** Build, match and replace in one call. Never throws. */
+export function evaluateRegex(request: RegexEvaluationRequest): RegexEvaluation {
+  try {
+    const regex = buildRegex(request.pattern, request.flags);
+    const set = findMatches(regex, request.text);
+    const replaced =
+      request.replacement === ""
+        ? null
+        : applyReplacement(regex, request.text, request.replacement);
+    return { ok: true, matches: set.matches, truncated: set.truncated, replaced };
+  } catch (e) {
+    if (e instanceof ToolError) return { ok: false, message: e.message, fix: e.fix };
+    return { ok: false, message: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 /* ------------------------------------------------------------------ *

@@ -83,12 +83,36 @@ describe("path-loss-link-budget: errors", () => {
     expect(() => run("915MHz", optsFor())).toThrow(ToolError);
   });
 
-  it("throws when a link budget is missing the sensitivity", () => {
-    expect(() => run("915MHz 5km txpower=20dBm", optsFor())).toThrow(ToolError);
+  it("shows a partial budget and names what is missing, instead of throwing or dropping it", () => {
+    const noSens = run("915MHz 5km txpower=20dBm", optsFor());
+    expect(noSens["EIRP"]).toBe("20.00 dBm");
+    expect(noSens["Received power"]).toBeDefined();
+    expect(noSens["Fade margin"]).toBeUndefined();
+    expect(noSens["Link budget"]).toMatch(/sensitivity/);
+
+    const noPower = run("915MHz 5km sensitivity=-100dBm", optsFor());
+    expect(noPower["EIRP"]).toBeUndefined();
+    expect(noPower["Link budget"]).toMatch(/transmit power/);
+
+    // Audit 2026-11-28: a lone gain used to return FSPL rows with no message.
+    expect(run("915MHz 5km txgain=6dBi", optsFor())["Link budget"]).toMatch(/transmit power/);
   });
 
-  it("throws when a link budget is missing the transmit power", () => {
-    expect(() => run("915MHz 5km sensitivity=-100dBm", optsFor())).toThrow(ToolError);
+  it("rejects an unknown key instead of ignoring it", () => {
+    expect(() => run("915MHz 5km txpwr=20", optsFor())).toThrow(ToolError);
+  });
+
+  it("accepts the short aliases tx and sens, and a dBi suffix on gains", () => {
+    const out = run("915MHz 5km tx=20dBm txgain=3dBi rxgain=3dBi sens=-120", optsFor());
+    // FSPL(915 MHz, 5 km) = 105.66 dB; 20 + 3 - 105.66 + 3 = -79.66 dBm.
+    expect(out["Free space path loss"]).toBe("105.66 dB");
+    expect(out["Received power"]).toBe("-79.66 dBm");
+    expect(out["Fade margin"]).toBe("40.34 dB");
+  });
+
+  it("prints the frequency without trailing noise", () => {
+    expect(run("5.8GHz 10km", optsFor())["Frequency"]).toBe("5.8 GHz");
+    expect(run("915MHz 5km", optsFor())["Frequency"]).toBe("915 MHz");
   });
 
   it("throws on an unparseable frequency or distance", () => {

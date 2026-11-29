@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { run, type SvgoOpts } from "./index";
+import { describeParseError, run, type SvgoOpts } from "./index";
 import { ToolError } from "../types";
 
 const DEFAULTS: SvgoOpts = {
@@ -25,7 +25,11 @@ describe("svg-optimizer", () => {
     const after = Number(out.After.match(/^([\d,]+)/)?.[1].replace(/,/g, ""));
     expect(after).toBeLessThan(before);
     expect(out.Saved).toMatch(/%\)$/);
-    expect(out.Passes).toBe("Multipass (on)");
+    // The pass setting is the visitor's own switch, so it is not echoed back.
+    expect(out.Passes).toBeUndefined();
+    expect(describeParseError("<input>:1:18: Unquoted attribute value")).toBe(
+      "The SVG could not be parsed at line 1, column 18: Unquoted attribute value.",
+    );
   });
 
   it("keepViewBox true preserves viewBox, false removes it", () => {

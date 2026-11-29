@@ -31,6 +31,7 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "application/json",
+  primaryOutput: ["Output"],
   options: [
     {
       kind: "select",
@@ -69,6 +70,7 @@ export const meta: ToolMeta = {
     {
       kind: "text",
       id: "key",
+      visibleWhen: { option: "cipher", equals: ["caesar", "vigenere", "affine", "railfence"] },
       label: "Shift / key",
       default: "3",
       placeholder: 'Caesar and rail fence: a number. Vigenere: a word. Affine: "a,b" like "5,8".',
@@ -76,6 +78,7 @@ export const meta: ToolMeta = {
     {
       kind: "boolean",
       id: "bruteForce",
+      visibleWhen: { option: "cipher", equals: "caesar" },
       label: "Brute force all 26 Caesar shifts",
       default: false,
     },

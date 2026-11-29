@@ -115,9 +115,7 @@ export function calendarToJd(moment: CalendarMoment, calendar: CalendarSystem): 
     const a = Math.floor(y / 100);
     b = 2 - a + Math.floor(a / 4);
   }
-  return (
-    Math.floor(365.25 * (y + 4716)) + Math.floor(30.6001 * (m + 1)) + moment.day + b - 1524.5
-  );
+  return Math.floor(365.25 * (y + 4716)) + Math.floor(30.6001 * (m + 1)) + moment.day + b - 1524.5;
 }
 
 /**
@@ -218,15 +216,11 @@ export function deltaTSeconds(decimalYear: number): number {
   if (y < -500) return -20 + 32 * u * u;
   if (y < 500) {
     const t = y / 100;
-    return poly(t, [
-      10583.6, -1014.41, 33.78311, -5.952053, -0.1798452, 0.022174192, 0.0090316521,
-    ]);
+    return poly(t, [10583.6, -1014.41, 33.78311, -5.952053, -0.1798452, 0.022174192, 0.0090316521]);
   }
   if (y < 1600) {
     const t = (y - 1000) / 100;
-    return poly(t, [
-      1574.2, -556.01, 71.23472, 0.319781, -0.8503463, -0.005050998, 0.0083572073,
-    ]);
+    return poly(t, [1574.2, -556.01, 71.23472, 0.319781, -0.8503463, -0.005050998, 0.0083572073]);
   }
   if (y < 1700) {
     const t = y - 1600;
@@ -238,10 +232,13 @@ export function deltaTSeconds(decimalYear: number): number {
   }
   if (y < 1860) {
     const t = y - 1800;
-    return poly(t, [
-      13.72, -0.332447, 0.0068612, 0.0041116, -0.00037436, 0.0000121272, -0.0000001699,
-      0.000000000875,
-    ]);
+    return poly(
+      t,
+      [
+        13.72, -0.332447, 0.0068612, 0.0041116, -0.00037436, 0.0000121272, -0.0000001699,
+        0.000000000875,
+      ],
+    );
   }
   if (y < 1900) {
     const t = y - 1860;
@@ -493,14 +490,22 @@ function parseCalendarText(text: string, calendarOption: CalendarChoice): Parsed
 
   const dayFraction = dayValue + (hour * 3600 + minute * 60 + second) / SECONDS_PER_DAY;
   const calendar = resolveInputCalendar(year, month, Math.floor(dayValue), calendarOption);
+  const leap =
+    calendar === "gregorian"
+      ? (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+      : year % 4 === 0;
+  const monthLength = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!;
+  if (Math.floor(dayValue) > monthLength) {
+    throw new ToolError(
+      "bad-day",
+      `${year}-${String(month).padStart(2, "0")} has ${monthLength} days, so day ${Math.floor(dayValue)} does not exist.`,
+      `Use a day from 01 to ${monthLength}.`,
+    );
+  }
   const jd = calendarToJd({ year, month, day: dayFraction }, calendar) - offsetMinutes / 1440;
 
   const offsetNote =
-    offsetMinutes === 0
-      ? m[7]
-        ? ", UTC"
-        : ", read as UTC"
-      : `, offset ${m[7]} converted to UTC`;
+    offsetMinutes === 0 ? (m[7] ? ", UTC" : ", read as UTC") : `, offset ${m[7]} converted to UTC`;
   return {
     jd,
     reading: `calendar date in the ${calendar === "gregorian" ? "Gregorian" : "Julian"} calendar${offsetNote}`,
@@ -538,7 +543,11 @@ function parseValue(raw: string, calendarOption: CalendarChoice): ParsedValue {
   const at = AT_RE.exec(text);
   if (at) {
     const unix = requireFinite(at[1], Number(at[1]), "a Unix time");
-    return { jd: JD_UNIX_EPOCH + unix / SECONDS_PER_DAY, reading: "Unix time in seconds", fromCalendar: false };
+    return {
+      jd: JD_UNIX_EPOCH + unix / SECONDS_PER_DAY,
+      reading: "Unix time in seconds",
+      fromCalendar: false,
+    };
   }
 
   const prefixed = PREFIXED_RE.exec(text);
@@ -549,13 +558,21 @@ function parseValue(raw: string, calendarOption: CalendarChoice): ParsedValue {
       return { jd: value + MJD_OFFSET, reading: "Modified Julian Date", fromCalendar: false };
     }
     if (keyword.startsWith("tjd") || keyword.startsWith("truncated")) {
-      return { jd: value + JD_TRUNCATED_ZERO, reading: "Truncated Julian Date", fromCalendar: false };
+      return {
+        jd: value + JD_TRUNCATED_ZERO,
+        reading: "Truncated Julian Date",
+        fromCalendar: false,
+      };
     }
     if (keyword === "rd" || keyword.startsWith("rata")) {
       return { jd: value + JD_RATA_DIE_ZERO, reading: "Rata Die day number", fromCalendar: false };
     }
     if (keyword === "excel") {
-      return { jd: value + JD_EXCEL_ZERO, reading: "Excel 1900 serial number", fromCalendar: false };
+      return {
+        jd: value + JD_EXCEL_ZERO,
+        reading: "Excel 1900 serial number",
+        fromCalendar: false,
+      };
     }
     if (keyword.startsWith("jd") || keyword.startsWith("julian")) {
       return { jd: value, reading: "Julian Date", fromCalendar: false };
@@ -565,6 +582,38 @@ function parseValue(raw: string, calendarOption: CalendarChoice): ParsedValue {
       reading: "Unix time in seconds",
       fromCalendar: false,
     };
+  }
+
+  // A four digit whole number is a year and an eight digit one is a compact
+  // YYYYMMDD date far more often than either is a day count, and US style
+  // month/day/year is what a date picker or a spreadsheet hands people.
+  const yearOnly = /^(\d{4})$/.exec(text);
+  if (yearOnly) {
+    const parsed = parseCalendarText(`${yearOnly[1]}-01-01`, calendarOption);
+    return {
+      ...parsed,
+      reading: `a bare year, so read as January 1 of that year (write "JD ${yearOnly[1]}" for the Julian Date), a ${parsed.reading}`,
+    };
+  }
+  const compact = /^(\d{4})(\d{2})(\d{2})$/.exec(text);
+  if (
+    compact &&
+    Number(compact[2]) >= 1 &&
+    Number(compact[2]) <= 12 &&
+    Number(compact[3]) >= 1 &&
+    Number(compact[3]) <= 31
+  ) {
+    const parsed = parseCalendarText(`${compact[1]}-${compact[2]}-${compact[3]}`, calendarOption);
+    return {
+      ...parsed,
+      reading: `a compact YYYYMMDD date (write "unix ${text}" for Unix seconds), a ${parsed.reading}`,
+    };
+  }
+  const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(.*)$/.exec(text);
+  if (us) {
+    const iso = `${us[3]}-${us[1]!.padStart(2, "0")}-${us[2]!.padStart(2, "0")}${us[4]}`;
+    const parsed = parseCalendarText(iso, calendarOption);
+    return { ...parsed, reading: `month/day/year, a ${parsed.reading}` };
   }
 
   const bare = BARE_RE.exec(text);
@@ -702,7 +751,14 @@ export function run(input: string, opts: JulianDateOpts = {}): JulianDateResult 
   const gregorian = jdToCalendar(jd, "gregorian");
   const julian = jdToCalendar(jd, "julian");
   const inUse = historicalCalendar(jd);
-  const primary = calendarOption === "auto" ? (inUse === "julian" ? julian : gregorian) : calendarOption === "julian" ? julian : gregorian;
+  const primary =
+    calendarOption === "auto"
+      ? inUse === "julian"
+        ? julian
+        : gregorian
+      : calendarOption === "julian"
+        ? julian
+        : gregorian;
   const primaryName = calendarOption === "auto" ? inUse : calendarOption;
 
   const mjd = jd - MJD_OFFSET;
@@ -737,8 +793,7 @@ export function run(input: string, opts: JulianDateOpts = {}): JulianDateResult 
       `${degreesToHms(lst)} at longitude ${signed(longitude, 4)} degrees east`;
   }
 
-  out["Delta T (TT minus UT)"] =
-    `${fixed(dt, 1)} seconds, from the Espenak and Meeus polynomials`;
+  out["Delta T (TT minus UT)"] = `${fixed(dt, 1)} seconds, from the Espenak and Meeus polynomials`;
   out["Julian Ephemeris Day (TT)"] = fixed(jd + dt / SECONDS_PER_DAY, 8);
 
   if (detail === "full") {
@@ -749,9 +804,7 @@ export function run(input: string, opts: JulianDateOpts = {}): JulianDateResult 
       month: gregorian.month,
       day: Math.floor(gregorian.day),
     };
-    const gap = Math.round(
-      calendarToJd(sameYmd, "julian") - calendarToJd(sameYmd, "gregorian"),
-    );
+    const gap = Math.round(calendarToJd(sameYmd, "julian") - calendarToJd(sameYmd, "gregorian"));
     out["Calendar difference"] =
       `${Math.abs(gap)} days: the Julian calendar date runs that far ${gap >= 0 ? "behind" : "ahead of"} the Gregorian one at this Julian Date`;
     out["Truncated Julian Date (TJD)"] = fixed(jd - JD_TRUNCATED_ZERO, 6);

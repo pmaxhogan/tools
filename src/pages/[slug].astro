@@ -13,8 +13,19 @@ interface Props {
 }
 
 const { meta } = Astro.props;
+
+// Island props are serialized into the page as an HTML attribute. The page
+// copy, FAQ and search words are already in this page as real markup (and in
+// the JSON-LD), and no panel reads them, so the island gets a meta without
+// them rather than a second, escaped copy of several kilobytes per page.
+const panelMeta: ToolMeta = {
+  ...meta,
+  keywords: [],
+  searchTerms: undefined,
+  copy: { what: "", how: "", why: "", faq: [] },
+};
 ---
 
 <ToolPage meta={meta}>
-  <PanelHost client:load meta={meta} />
+  <PanelHost client:load meta={panelMeta} />
 </ToolPage>

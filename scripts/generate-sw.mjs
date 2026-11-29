@@ -1,17 +1,40 @@
 /**
  * Generates dist/sw.js after `astro build`.
  *
- * Precaches every built page and asset so tools work offline after first
- * load (PROJECT.md definition of done). Runtime strategy:
+ * Precaches the site SHELL only: the home page, the fonts, the icons, and the
+ * JavaScript and CSS that the home page and every tool page load before any
+ * tool specific code. Everything else is cached at runtime, the first time a
+ * visitor actually opens it, so a tool works offline once it has been used.
+ *
+ * It used to precache every built page and every chunk under 2 MB. With ~290
+ * pages that was a 280 MB download (932 URLs) fired at every first time
+ * visitor from whichever page they landed on, which is the opposite of what
+ * the site promises. Offline is now "what you have opened", not "everything".
+ *
+ * Runtime strategy:
+ *  - HTML (real navigations AND the fetches Astro's ClientRouter makes for a
+ *    view transition): network-first with cache fallback. The router's fetches
+ *    are not `mode: navigate`, and they used to fall through to cache-first,
+ *    which served the previous deploy's pages for as long as the old cache
+ *    lived.
  *  - /_astro/* and /fonts/* are content-hashed or immutable: cache-first
- *  - navigations: network-first with cache fallback
- *  - /api/*: never cached (stateless server calls)
+ *  - other small same-origin files: stale-while-revalidate
+ *  - engines, models, datasets, samples: never touched here (their own tool
+ *    pages manage them), and /api/* is never cached (stateless server calls)
+ *  - a "warm" message from a page that loaded before this worker controlled
+ *    it, listing what that page already fetched, so the first visit is
+ *    available offline too.
  */
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, posix, relative, sep } from "node:path";
 
-const dist = new URL("../dist/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+// SW_DIST points the generator at a build somewhere else (a scratch build used
+// to test the worker without touching the real dist). Unset in the real build.
+const dist =
+  process.env.SW_DIST ??
+  new URL("../dist/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const distRoot = join(dist, ".");
 
 function walk(dir) {
   return readdirSync(dir).flatMap((name) => {
@@ -20,33 +43,95 @@ function walk(dir) {
   });
 }
 
-// Anything above this size is fetched on demand, never precached. The
-// ffmpeg core chunks alone are ~30 MB; precaching them would force every
-// first-time visitor to download the media engine from the homepage.
-const PRECACHE_MAX_BYTES = 2 * 1024 * 1024;
+/** A shell chunk larger than this is a bundling mistake, not something to push at every visitor. */
+const SHELL_CHUNK_MAX_BYTES = 400 * 1024;
 
-const files = walk(dist)
-  .filter((f) => statSync(f).size <= PRECACHE_MAX_BYTES)
-  .map((f) => "/" + relative(dist, f).split(sep).join("/"))
-  .filter((f) => !f.startsWith("/og/")) // OG images are for crawlers, not offline use
-  .filter((f) => !f.endsWith(".wasm")) // engines download on demand, never on first visit
-  // model weights, OCR data, and the pyodide runtime are opt-in downloads on their tool pages
-  .filter(
-    (f) => !f.startsWith("/models/") && !f.startsWith("/tesseract/") && !f.startsWith("/pyodide/"),
-  )
-  // example inputs load on demand from the tool page that offers them
-  .filter((f) => !f.startsWith("/samples/") && !f.startsWith("/data/") && !f.startsWith("/wawoff2/"))
-  .map((f) => f.replace(/\/index\.html$/, "/").replace(/^\/index\.html$/, "/"));
+/** Path prefixes whose files are large, on-demand payloads owned by their tool pages. */
+const HEAVY_PREFIXES = [
+  "/models/",
+  "/tesseract/",
+  "/pyodide/",
+  "/ffmpeg/",
+  "/wawoff2/",
+  "/samples/",
+  "/data/",
+  "/og/",
+];
+
+/**
+ * The /_astro/ files a page needs before any tool specific code: everything
+ * its HTML names (stylesheets, scripts, island component and renderer URLs),
+ * plus whatever those modules import STATICALLY. Dynamic imports are the lazy
+ * boundary (a tool's logic, a bespoke panel), so they are not followed.
+ */
+function shellAssets(htmlFile) {
+  const seen = new Set();
+  if (!existsSync(htmlFile)) return seen;
+  const queue = [...readFileSync(htmlFile, "utf8").matchAll(/\/_astro\/[A-Za-z0-9._@-]+/g)].map(
+    (m) => m[0],
+  );
+  while (queue.length) {
+    const url = queue.pop();
+    if (seen.has(url)) continue;
+    const file = join(dist, url);
+    if (!existsSync(file) || statSync(file).size > SHELL_CHUNK_MAX_BYTES) continue;
+    seen.add(url);
+    if (!/\.m?js$/.test(url)) continue;
+    const code = readFileSync(file, "utf8");
+    // `import x from"./a.js"`, `import"./a.js"`, `export*from"./a.js"`.
+    // `import("./a.js")` has a paren before the quote and is skipped on purpose.
+    for (const m of code.matchAll(/(?:\bfrom|\bimport)\s*["'](\.{1,2}\/[^"']+)["']/g)) {
+      queue.push(posix.join(posix.dirname(url), m[1]));
+    }
+  }
+  return seen;
+}
+
+const allFiles = walk(dist);
+const toUrl = (f) => "/" + relative(dist, f).split(sep).join("/");
+
+// One generic tool page stands in for all of them: they share one layout and
+// one island host, and its tool specific chunks sit behind dynamic imports.
+const shell = new Set([
+  ...shellAssets(join(dist, "index.html")),
+  ...shellAssets(join(dist, "json-formatter", "index.html")),
+]);
+
+/** Small root level files: icons, manifest, logo. Never HTML, never the worker itself. */
+const rootStatics = allFiles
+  .filter((f) => dirname(f) === distRoot)
+  .map(toUrl)
+  .filter((u) => /\.(png|svg|ico|webmanifest)$/.test(u));
+
+const fonts = allFiles.map(toUrl).filter((u) => u.startsWith("/fonts/"));
+
+const files = [...new Set(["/", ...shell, ...fonts, ...rootStatics])].toSorted();
+const precacheBytes = files.reduce((sum, u) => {
+  const f = u === "/" ? join(dist, "index.html") : join(dist, u);
+  return sum + (existsSync(f) ? statSync(f).size : 0);
+}, 0);
+
+/** Every /_astro/ file in this build, so the worker can tell a dead chunk from a live one. */
+const liveAssets = allFiles.map(toUrl).filter((u) => u.startsWith("/_astro/"));
 
 const hash = createHash("sha256");
 for (const f of files.toSorted()) hash.update(f);
 // Content-derived version so unchanged deploys do not churn caches.
-for (const f of walk(dist).toSorted()) hash.update(readFileSync(f));
+for (const f of allFiles.toSorted()) hash.update(readFileSync(f));
 const version = hash.digest("hex").slice(0, 12);
 
 const sw = `/* generated by scripts/generate-sw.mjs */
 const VERSION = 'v-${version}';
 const PRECACHE = ${JSON.stringify(files, null, 0)};
+
+// Everything a visitor opens beyond the shell lands here. It outlives a
+// deploy on purpose: a tool opened last week still works offline today, with
+// the page and chunks it was opened with, until it is next opened online.
+const RUNTIME = 'runtime-v1';
+// Past this many entries, chunks no current page can reference are dropped.
+const RUNTIME_PRUNE_AT = 600;
+const LIVE_ASSETS = new Set(${JSON.stringify(liveAssets, null, 0)});
+const HEAVY_PREFIXES = ${JSON.stringify(HEAVY_PREFIXES, null, 0)};
 
 // Web Share Target (POST) parks the shared payload here for one read by the
 // /share page. It is a temporary hand-off slot, never a persistent store, and
@@ -60,14 +145,31 @@ self.addEventListener('install', (e) => {
   );
 });
 
+async function pruneRuntime() {
+  const cache = await caches.open(RUNTIME);
+  const keys = await cache.keys();
+  if (keys.length <= RUNTIME_PRUNE_AT) return;
+  await Promise.all(
+    keys
+      .filter((req) => {
+        const path = new URL(req.url).pathname;
+        return path.startsWith('/_astro/') && !LIVE_ASSETS.has(path);
+      })
+      .map((req) => cache.delete(req))
+  );
+}
+
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
       .then((keys) =>
         Promise.all(
-          keys.filter((k) => k !== VERSION && k !== SHARE_CACHE).map((k) => caches.delete(k))
+          keys
+            .filter((k) => k !== VERSION && k !== RUNTIME && k !== SHARE_CACHE)
+            .map((k) => caches.delete(k))
         )
       )
+      .then(pruneRuntime)
       .then(() => self.clients.claim())
   );
 });
@@ -111,6 +213,85 @@ async function handleShare(request) {
   return Response.redirect('/share', 303);
 }
 
+function isHeavy(path) {
+  return path.endsWith('.wasm') || HEAVY_PREFIXES.some((p) => path.startsWith(p));
+}
+
+function isHtml(request, url) {
+  if (request.mode === 'navigate') return true;
+  // Astro's ClientRouter fetches the next page with a plain fetch(): not a
+  // navigation as far as the browser is concerned, and with no Accept header
+  // to go by. Every page on this site is an extensionless path (/, /slug,
+  // /category/slug) and every other file has an extension, so the path says it.
+  if (request.destination !== '') return false;
+  const last = url.pathname.split('/').pop();
+  return !last.includes('.');
+}
+
+// Stores a response under the given key. The host answers /slug with a redirect to
+// /slug/, and a response that followed a redirect cannot be replayed to a real
+// navigation (the browser refuses it), so those are rebuilt as plain responses
+// and filed under the final URL as well as the one that was asked for.
+async function store(cache, key, response) {
+  if (!response.redirected) return cache.put(key, response);
+  const body = await response.blob();
+  const init = { status: 200, headers: response.headers };
+  await cache.put(key, new Response(body, init));
+  await cache.put(response.url, new Response(body, init));
+}
+
+function put(request, response) {
+  // Only whole, successful, same-origin answers: never a 404 page, a partial
+  // range, or an opaque redirect.
+  if (!response || response.status !== 200 || response.type !== 'basic') return;
+  const copy = response.clone();
+  caches.open(RUNTIME).then((c) => store(c, request, copy)).catch(() => {});
+}
+
+// A page may have been stored as /slug and asked for as /slug/, or the other
+// way round, depending on whether a link or the address bar got there first.
+async function cachedPage(request) {
+  const path = new URL(request.url).pathname;
+  const alt = path.endsWith('/') ? path.slice(0, -1) : path + '/';
+  return (
+    (await caches.match(request, { ignoreSearch: true })) ||
+    (alt && (await caches.match(alt))) ||
+    caches.match('/')
+  );
+}
+
+function networkFirst(request) {
+  return fetch(request)
+    .then((res) => {
+      put(request, res);
+      return res;
+    })
+    .catch(() => cachedPage(request));
+}
+
+function cacheFirst(request) {
+  return caches.match(request).then(
+    (hit) =>
+      hit ||
+      fetch(request).then((res) => {
+        put(request, res);
+        return res;
+      })
+  );
+}
+
+function staleWhileRevalidate(request) {
+  return caches.match(request).then((hit) => {
+    const fresh = fetch(request).then((res) => {
+      put(request, res);
+      return res;
+    });
+    if (!hit) return fresh;
+    fresh.catch(() => {});
+    return hit;
+  });
+}
+
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method === 'POST' && url.origin === location.origin && url.pathname === '/share') {
@@ -118,39 +299,57 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname.startsWith('/api/') || url.pathname === '/sw.js') return;
+  // Engines, models and datasets: their tool pages fetch and store them on
+  // their own terms. A range request cannot be answered from a whole entry.
+  if (isHeavy(url.pathname) || e.request.headers.has('range')) return;
 
+  if (isHtml(e.request, url)) {
+    e.respondWith(networkFirst(e.request));
+    return;
+  }
   if (url.pathname.startsWith('/_astro/') || url.pathname.startsWith('/fonts/')) {
-    e.respondWith(
-      caches.match(e.request).then(
-        (hit) =>
-          hit ||
-          fetch(e.request).then((res) => {
-            const copy = res.clone();
-            caches.open(VERSION).then((c) => c.put(e.request, copy));
-            return res;
-          })
-      )
-    );
+    e.respondWith(cacheFirst(e.request));
     return;
   }
+  e.respondWith(staleWhileRevalidate(e.request));
+});
 
-  if (e.request.mode === 'navigate') {
-    e.respondWith(
-      fetch(e.request)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(VERSION).then((c) => c.put(e.request, copy));
-          return res;
-        })
-        .catch(() => caches.match(e.request).then((hit) => hit || caches.match('/')))
-    );
-    return;
-  }
-
-  e.respondWith(caches.match(e.request).then((hit) => hit || fetch(e.request)));
+// A page that loaded before this worker took control fetched everything
+// without it, so none of that is in a cache yet. The page sends the list of
+// what it loaded and the worker stores it (mostly from the HTTP cache, so this
+// is rarely a second download). Same-origin GETs only, heavy payloads skipped.
+self.addEventListener('message', (e) => {
+  const data = e.data;
+  if (!data || data.type !== 'warm' || !Array.isArray(data.urls)) return;
+  e.waitUntil(
+    (async () => {
+      const cache = await caches.open(RUNTIME);
+      for (const raw of data.urls.slice(0, 200)) {
+        let url;
+        try {
+          url = new URL(raw, location.origin);
+        } catch (err) {
+          continue;
+        }
+        if (url.origin !== location.origin) continue;
+        if (url.pathname.startsWith('/api/') || url.pathname === '/sw.js') continue;
+        if (isHeavy(url.pathname)) continue;
+        url.hash = '';
+        if (await caches.match(url.href)) continue;
+        try {
+          const res = await fetch(url.href);
+          if (res.status === 200 && res.type === 'basic') await store(cache, url.href, res);
+        } catch (err) {
+          // Offline or blocked: nothing to warm, and nothing to report.
+        }
+      }
+    })()
+  );
 });
 `;
 
 writeFileSync(join(dist, "sw.js"), sw);
-console.log(`sw.js generated: ${files.length} precached URLs, version v-${version}`);
+console.log(
+  `sw.js generated: ${files.length} precached URLs (${(precacheBytes / 1024).toFixed(0)} KiB), version v-${version}`,
+);

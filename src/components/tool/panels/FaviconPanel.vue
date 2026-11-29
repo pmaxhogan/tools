@@ -5,6 +5,8 @@ import { buildIco, buildLinkTags, buildManifest } from "@/tools/favicon-generato
 import { readFragment, writeFragment } from "@/lib/fragment";
 import { downloadBlob } from "@/lib/download";
 import { Button } from "@/components/ui/button";
+import { fetchSampleFile } from "@/lib/sample-file";
+import { Sparkles } from "lucide-vue-next";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -385,6 +387,12 @@ async function loadFile(file: File) {
   await generate();
 }
 
+/** Loads a bundled sample so a first visit can try the tool without hunting for a file. */
+async function loadSample(): Promise<void> {
+  const file = await fetchSampleFile("sample.png", "image/png");
+  if (file) onFiles([file]);
+}
+
 function onFiles(files: File[]) {
   const file = files[0];
   if (file) loadFile(file);
@@ -502,6 +510,10 @@ onUnmounted(() => {
           >
           <div class="flex items-center gap-1">
             <Button v-if="hasSource" variant="ghost" size="sm" @click="reset"> Clear </Button>
+            <Button v-if="!hasSource" variant="ghost" size="sm" @click.stop="loadSample">
+              <Sparkles class="size-3.5" aria-hidden="true" />
+              Load sample
+            </Button>
             <Button variant="ghost" size="sm" @click="open"> Open image </Button>
           </div>
         </div>

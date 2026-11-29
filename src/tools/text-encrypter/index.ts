@@ -206,7 +206,7 @@ function pickIterations(raw: unknown): number {
   if (!Number.isInteger(n) || n < MIN_ITERATIONS || n > MAX_ITERATIONS) {
     throw new ToolError(
       "bad-option",
-      `The option "iterations" must be a whole number from ${MIN_ITERATIONS} to ${MAX_ITERATIONS}.`,
+      `PBKDF2 iterations must be a whole number from ${MIN_ITERATIONS} to ${MAX_ITERATIONS}.`,
       `Leave it at the default of ${DEFAULT_ITERATIONS}, which is the current recommended floor for PBKDF2 with SHA-256.`,
     );
   }
@@ -389,7 +389,7 @@ export async function run(input: string, opts: TextEncrypterOpts): Promise<TextE
     throw new ToolError(
       "empty-password",
       "There is no passphrase to encrypt or decrypt with.",
-      "Type the passphrase into the Password option. Text below a line of three dashes in the message box still works, which is how this tool took the passphrase before the option existed.",
+      "Type the passphrase into the Password field.",
     );
   }
 
@@ -398,7 +398,7 @@ export async function run(input: string, opts: TextEncrypterOpts): Promise<TextE
   if (mode === "decrypt") return decrypt(payload, password);
   throw new ToolError(
     "bad-option",
-    `The option "mode" does not recognize "${mode}".`,
+    `The Mode option does not recognize "${mode}".`,
     "Choose Encrypt or Decrypt.",
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { run } from "./index";
+import { convertAll, run, wordsOf, type CaseRow } from "./index";
 import { ToolError } from "../types";
 
 describe("case-converter", () => {
@@ -57,5 +57,90 @@ describe("case-converter", () => {
       expect((e as ToolError).code).toBe("empty-input");
       expect((e as ToolError).fix).toBeTruthy();
     }
+  });
+});
+
+describe("convertAll", () => {
+  const get = (rows: CaseRow[], id: string) => rows.find((r) => r.id === id)!.value;
+
+  it("produces every identifier case from one phrase", () => {
+    const rows = convertAll("hello big world");
+    expect(get(rows, "camel")).toBe("helloBigWorld");
+    expect(get(rows, "pascal")).toBe("HelloBigWorld");
+    expect(get(rows, "snake")).toBe("hello_big_world");
+    expect(get(rows, "constant")).toBe("HELLO_BIG_WORLD");
+    expect(get(rows, "kebab")).toBe("hello-big-world");
+    expect(get(rows, "train")).toBe("Hello-Big-World");
+    expect(get(rows, "cobol")).toBe("HELLO-BIG-WORLD");
+    expect(get(rows, "dot")).toBe("hello.big.world");
+    expect(get(rows, "path")).toBe("hello/big/world");
+    expect(get(rows, "flat")).toBe("hellobigworld");
+    expect(get(rows, "slug")).toBe("hello-big-world");
+  });
+
+  it("keeps punctuation in the text cases", () => {
+    const rows = convertAll("hello, world! it's the end of an era.");
+    expect(get(rows, "title")).toBe("Hello, World! It's the End of an Era.");
+    expect(get(rows, "sentence")).toBe("Hello, world! It's the end of an era.");
+    expect(get(rows, "capitalized")).toBe("Hello, World! It's The End Of An Era.");
+    expect(get(rows, "upper")).toBe("HELLO, WORLD! IT'S THE END OF AN ERA.");
+    expect(get(rows, "lower")).toBe("hello, world! it's the end of an era.");
+  });
+
+  it("alternates and inverts letters only", () => {
+    const rows = convertAll("Hi there 42");
+    expect(get(rows, "alternating")).toBe("hI tHeRe 42");
+    expect(get(rows, "inverse")).toBe("hI THERE 42");
+  });
+
+  it("treats acronyms as words by default and keeps them on request", () => {
+    expect(get(convertAll("parseHTTPResponse"), "camel")).toBe("parseHttpResponse");
+    expect(get(convertAll("parseHTTPResponse"), "pascal")).toBe("ParseHttpResponse");
+    const kept = convertAll("parseHTTPResponse", { acronyms: "upper" });
+    expect(get(kept, "camel")).toBe("parseHTTPResponse");
+    expect(get(kept, "pascal")).toBe("ParseHTTPResponse");
+    expect(get(kept, "train")).toBe("Parse-HTTP-Response");
+    expect(get(convertAll("HTTP request", { acronyms: "upper" }), "camel")).toBe("httpRequest");
+  });
+
+  it("splits digits from letters only when asked", () => {
+    expect(wordsOf("parseHTTPResponse2xx")).toEqual(["parse", "HTTP", "Response2xx"]);
+    expect(wordsOf("parseHTTPResponse2xx", true)).toEqual(["parse", "HTTP", "Response", "2", "xx"]);
+    expect(get(convertAll("response2xx"), "snake")).toBe("response2xx");
+    expect(get(convertAll("response2xx", { splitDigits: true }), "snake")).toBe("response_2_xx");
+  });
+
+  it("keeps an acronym in title case when the text is mixed case", () => {
+    expect(get(convertAll("the NASA launch of a rocket"), "title")).toBe(
+      "The NASA Launch of a Rocket",
+    );
+    expect(get(convertAll("THE BIG LAUNCH"), "title")).toBe("The Big Launch");
+  });
+
+  it("converts per line, or the whole input as one phrase", () => {
+    expect(get(convertAll("first name\nlast name"), "camel")).toBe("firstName\nlastName");
+    expect(get(convertAll("first name\nlast name", { perLine: false }), "camel")).toBe(
+      "firstNameLastName",
+    );
+  });
+
+  it("returns empty values for empty input instead of throwing", () => {
+    const rows = convertAll("");
+    expect(rows.length).toBeGreaterThan(15);
+    expect(rows.every((r) => r.value === "")).toBe(true);
+  });
+
+  it("folds diacritics in the slug only", () => {
+    const text =
+      "Cr" +
+      String.fromCodePoint(0xe8) +
+      "me Br" +
+      String.fromCodePoint(0xfb) +
+      "l" +
+      String.fromCodePoint(0xe9) +
+      "e";
+    const rows = convertAll(text);
+    expect(get(rows, "slug")).toBe("creme-brulee");
+    expect(get(rows, "upper")).toBe(text.toUpperCase());
   });
 });

@@ -5,6 +5,9 @@ import {
   buildRegex,
   captureGroupNames,
   describeFlags,
+  evaluateRegex,
+  EVALUATION_TIMEOUT_MS,
+  TIMEOUT_EVALUATION,
   explainPattern,
   findMatches,
   MAX_MATCHES,
@@ -282,5 +285,47 @@ describe("run", () => {
     } catch (e) {
       expect((e as ToolError).code).toBe("empty-pattern");
     }
+  });
+});
+
+describe("evaluateRegex", () => {
+  it("returns matches and the replace preview as plain data", () => {
+    const out = evaluateRegex({ pattern: "(a)(b)?", flags: "g", text: "ab a", replacement: "x" });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.matches.map((m) => m.value)).toEqual(["ab", "a"]);
+    expect(out.replaced).toBe("x x");
+    expect(out.truncated).toBe(false);
+    // Must survive a structured clone, since it crosses a worker boundary.
+    expect(structuredClone(out)).toEqual(out);
+  });
+
+  it("leaves the preview null without a replacement", () => {
+    const out = evaluateRegex({ pattern: "a", flags: "g", text: "a", replacement: "" });
+    expect(out.ok && out.replaced).toBe(null);
+  });
+
+  it("reports a bad pattern as data instead of throwing", () => {
+    const out = evaluateRegex({ pattern: "(", flags: "g", text: "a", replacement: "" });
+    expect(out.ok).toBe(false);
+    if (out.ok) return;
+    expect(out.message.length).toBeGreaterThan(0);
+  });
+
+  it("reports an oversized text as data", () => {
+    const out = evaluateRegex({
+      pattern: "a",
+      flags: "g",
+      text: "a".repeat(MAX_TEST_TEXT + 1),
+      replacement: "",
+    });
+    expect(out.ok).toBe(false);
+  });
+
+  it("ships a timeout result with a fix hint", () => {
+    expect(TIMEOUT_EVALUATION.ok).toBe(false);
+    if (TIMEOUT_EVALUATION.ok) return;
+    expect(TIMEOUT_EVALUATION.fix).toContain("(a+)+");
+    expect(EVALUATION_TIMEOUT_MS).toBeLessThanOrEqual(2000);
   });
 });

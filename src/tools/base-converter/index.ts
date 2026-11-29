@@ -103,7 +103,9 @@ function parse(raw: string, inputBaseOpt: string): Parsed {
       throw new ToolError(
         "invalid-digit",
         `Character '${ch}' at position ${position} is not valid for base ${base}.`,
-        `Use only digits ${maxDigitDescription(base)} for base ${base}.`,
+        prefixLen === 0 && base === 10 && /^[0-9a-f]+$/i.test(digits)
+          ? `If this is hexadecimal, write it as 0x${digits} or set the input base to 16.`
+          : `Use only digits ${maxDigitDescription(base)} for base ${base}.`,
       );
     }
     value = value * bigBase + BigInt(v);

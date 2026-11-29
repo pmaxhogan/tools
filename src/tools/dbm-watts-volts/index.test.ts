@@ -94,3 +94,32 @@ describe("dbm-watts-volts: errors and reference table", () => {
     expect(out["Reference impedance"]).toBe("50 ohm");
   });
 });
+
+describe("dbm-watts-volts: keyed form and audit regressions (2026-11-28)", () => {
+  it("reads the keyed form the labeled fields write", () => {
+    expect(run("dbm=30", optsFor())["Power"]).toBe("1.000 W");
+    expect(run("w=100m", optsFor())["dBm"]).toBe("20.000 dBm");
+    expect(run("w=100mW", optsFor())["dBm"]).toBe("20.000 dBm");
+    expect(run("vrms=0.1", optsFor())["Vrms"]).toMatch(/^100\.0 mV/);
+    expect(run("vpp=10V", optsFor())["Vpp"]).toMatch(/^10\.00 V/);
+    expect(run("dbuv=107", optsFor())["dBuV"]).toBe("107.00 dBuV");
+  });
+
+  it("refuses two values at once and unknown keys", () => {
+    expect(() => run("dbm=30 w=1", optsFor())).toThrow(ToolError);
+    expect(() => run("amps=3", optsFor())).toThrow(ToolError);
+  });
+
+  it("steps up a prefix on a boundary instead of printing 1000.0 n", () => {
+    // -30 dBm is exactly 1 uW; 1 uV rms likewise.
+    expect(run("-30dBm", optsFor())["Power"]).toBe("1.000 uW");
+    expect(run("1uVrms", optsFor())["Vrms"]).toMatch(/^1\.000 uV/);
+    expect(run("0dBm", optsFor())["Power"]).toBe("1.000 mW");
+  });
+
+  it("puts each reference table row on its own line", () => {
+    const table = run("0dBm", optsFor())["Reference table"];
+    expect(table.split("\n").length).toBe(11);
+    expect(table).not.toContain(" | ");
+  });
+});

@@ -135,6 +135,11 @@ export interface TickTimeOpts {
 export type TickTimeResult = Record<string, string>;
 
 function fmtNum(n: number): string {
+  // Three decimals, but never fewer than three significant figures: 100 ticks
+  // is 0.00139 hours, which three fixed decimals rounded to a misleading 0.001.
+  if (n !== 0 && Math.abs(n) < 0.1) {
+    return Number(n.toPrecision(3)).toLocaleString("en-US", { maximumSignificantDigits: 3 });
+  }
   const rounded = Math.round(n * 1000) / 1000;
   return rounded.toLocaleString("en-US", { maximumFractionDigits: 3 });
 }

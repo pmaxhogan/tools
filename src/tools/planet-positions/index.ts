@@ -1225,6 +1225,9 @@ export function run(input: string, opts: PlanetOpts = {}): PlanetResult {
   const out: PlanetResult = {};
 
   out.Moment = `${stamp(zone, momentMs)} ${zone === "UTC" ? "UTC" : `${zone} (${offsetLabel(offsetOf(zone, momentMs))})`}, ${momentSource}`;
+  if (location && !parsed.zone && !location.zone)
+    out["Time zone"] =
+      'Times are in UTC, because a coordinate pair carries no time zone. Add a line such as "tz America/Chicago" to read them in local time.';
   out.Location = location
     ? location.label
     : "No place given, so this is only where the bodies are on the sky, with no altitude, azimuth or rise and set times.";

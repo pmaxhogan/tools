@@ -24,13 +24,29 @@ interface OptimizeResult {
   error?: string;
 }
 
+/**
+ * SVGO reports a parse failure as "<input>:1:18: Unquoted attribute value".
+ * The "<input>" file name is its own internal label and the position is
+ * easier to act on spelled out, so the message is rebuilt in plain words.
+ */
+export function describeParseError(raw: string): string {
+  const first = raw.split("\n")[0].trim();
+  const located = /^(?:SvgoParserError:\s*)?<[^>]*>:(\d+):(\d+):\s*(.+)$/.exec(first);
+  if (!located) {
+    return first.replace(/^(?:SvgoParserError|Error):\s*/, "") || "The SVG could not be parsed.";
+  }
+  const [, line, column, reason] = located;
+  return `The SVG could not be parsed at line ${line}, column ${column}: ${reason.replace(/\.$/, "")}.`;
+}
+
 function byteLength(s: string): number {
   return new TextEncoder().encode(s).length;
 }
 
 function formatBytes(n: number): string {
   const size = formatByteSize(n, { maxUnit: "MB", precision: 1, largePrecision: 1, clamp: false });
-  return `${formatByteCount(n)} (${size})`;
+  // Below one kilobyte the two forms are the same number ("626 bytes (626 B)").
+  return n < 1024 ? formatByteCount(n) : `${formatByteCount(n)} (${size})`;
 }
 
 function formatSaved(before: number, after: number): string {
@@ -83,7 +99,7 @@ export function run(input: string, opts: SvgoOpts): SvgoResult {
     const message = e instanceof Error ? e.message : String(e);
     throw new ToolError(
       "invalid-svg",
-      message.split("\n")[0],
+      describeParseError(message),
       "Check for unclosed tags or a missing xmlns attribute.",
     );
   }
@@ -91,7 +107,7 @@ export function run(input: string, opts: SvgoOpts): SvgoResult {
   if (result.error != null) {
     throw new ToolError(
       "invalid-svg",
-      String(result.error).split("\n")[0],
+      describeParseError(String(result.error)),
       "Check for unclosed tags or a missing xmlns attribute.",
     );
   }
@@ -105,7 +121,6 @@ export function run(input: string, opts: SvgoOpts): SvgoResult {
     Before: formatBytes(beforeBytes),
     After: formatBytes(afterBytes),
     Saved: formatSaved(beforeBytes, afterBytes),
-    Passes: opts.multipass ? "Multipass (on)" : "Single pass (off)",
   };
 }
 

@@ -259,8 +259,28 @@ export function splitPairQuery(raw: string): [string, string] | undefined {
     .filter(Boolean);
   if (lines.length === 2) return [lines[0]!, lines[1]!];
   if (lines.length === 1) {
-    const m = /^(.+?)\s+to\s+(.+)$/i.exec(lines[0]!);
+    const line = lines[0]!;
+    const m = /^(.+?)\s+to\s+(.+)$/i.exec(line);
     if (m) return [m[1]!.trim(), m[2]!.trim()];
+    // "ORD to" or "to LHR": a route with one end missing. Saying so beats
+    // fuzzy matching the whole phrase against airport names.
+    if (/^(?:.+\s+to|to\s+.+)$/i.test(line)) {
+      throw new ToolError(
+        "incomplete-route",
+        `"${line}" names only one end of a route.`,
+        'Give both airports, like "ORD to LHR", or drop the word "to" to look up one airport.',
+      );
+    }
+    // Two bare codes with an arrow, dash, slash, or just a space between them
+    // ("JFK-LAX", "JFK > LAX", "KJFK EGLL"). Only codes qualify, so a hyphenated
+    // airport or city name is still looked up as one name.
+    const codes = /^([A-Za-z]{3,4})\s*(?:-+>?|=+>|>|\/|,|\s)\s*([A-Za-z]{3,4})$/.exec(line);
+    if (codes) {
+      const spaced = /^[A-Za-z]{3,4}\s+[A-Za-z]{3,4}$/.test(line);
+      // Two words separated only by a space are a route only when both are
+      // written as codes, in capitals: "San Jose" stays a city name.
+      if (!spaced || line === line.toUpperCase()) return [codes[1]!, codes[2]!];
+    }
   }
   if (lines.length > 2) return [lines[0]!, lines[1]!];
   return undefined;

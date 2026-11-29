@@ -182,3 +182,32 @@ describe("led-resistor-calculator: error branches", () => {
     }
   });
 });
+
+describe("led-resistor-calculator: audit regressions (2026-11-28)", () => {
+  it("uses a typed vf even when a color preset is selected", () => {
+    // Was: vf ignored under the red preset, so 3 LEDs were sized at 2.0 V each.
+    const out = run("vin=12 vf=3.2 series=3", { color: "red" });
+    expect(out["LED forward voltage"]).toMatch(/^3\.20 V \(entered value/);
+    expect(out["Total forward voltage (series)"]).toBe("9.60 V (3.20 V x 3 LEDs in series)");
+    // (12 - 9.6) / 0.02 = 120 ohm.
+    expect(out["Exact resistor value"]).toBe("120 ohm");
+  });
+
+  it("still uses the preset when no vf is typed", () => {
+    expect(run("vin=9", { color: "red" })["Exact resistor value"]).toBe("350 ohm");
+  });
+
+  it("refuses a supply below the typed forward voltage under a preset", () => {
+    expect(() => run("vin=3 vf=3.2 if=20mA", { color: "red" })).toThrow(ToolError);
+  });
+
+  it("flags a current that was probably meant in milliamps", () => {
+    expect(run("vin=12 if=20", { color: "red" })["Current check"]).toMatch(/20mA/);
+    expect(run("vin=12 if=20mA", { color: "red" })["Current check"]).toBeUndefined();
+  });
+
+  it("rejects an unknown suffix and accepts uppercase prefixes", () => {
+    expect(() => run("vin=9 if=20x", { color: "red" })).toThrow(ToolError);
+    expect(run("vin=9 if=20MA", { color: "red" })["Forward current"]).toBeDefined();
+  });
+});

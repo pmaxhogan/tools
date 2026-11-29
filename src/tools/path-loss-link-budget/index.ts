@@ -106,7 +106,7 @@ function parseDbm(raw: string, label: string): number {
 function parseDb(raw: string, label: string, fallback = 0): number {
   const s = (raw ?? "").trim();
   if (!s) return fallback;
-  const num = Number(s.replace(/db i?$/i, "").trim());
+  const num = Number(s.replace(/dbi?$/i, "").trim());
   if (!Number.isFinite(num)) {
     throw new ToolError(
       "bad-value",
@@ -152,6 +152,29 @@ function formatDistance(m: number, unit: DistUnit): string {
 /** Joins a number and a unit word written as two tokens ("915 MHz" -> "915MHz") before tokenizing. */
 const NUMBER_UNIT_JOIN = /(\d+(?:\.\d+)?)\s+(GHz|MHz|kHz|Hz|km|mi|ft|m)\b/gi;
 
+/** Every link budget key and alias, mapped to its canonical name. Anything else is an error. */
+const BUDGET_KEYS: Record<string, string> = {
+  txpower: "txpower",
+  power: "txpower",
+  tx: "txpower",
+  txgain: "txgain",
+  tgain: "txgain",
+  rxgain: "rxgain",
+  rgain: "rxgain",
+  cableloss: "cableloss",
+  loss: "cableloss",
+  sensitivity: "sensitivity",
+  sens: "sensitivity",
+  rxsens: "sensitivity",
+};
+
+/** Frequency without eight digits of noise: "5.8 GHz", "915 MHz", "146.52 MHz". */
+function formatFrequency(freqHz: number): string {
+  if (freqHz >= 1e9) return `${Number((freqHz / 1e9).toFixed(6))} GHz`;
+  if (freqHz >= 1e6) return `${Number((freqHz / 1e6).toFixed(6))} MHz`;
+  return `${Number((freqHz / 1e3).toFixed(6))} kHz`;
+}
+
 /** Parse "freq=915MHz distance=5km txpower=30dBm ..." style input, plus bare frequency+distance tokens. */
 function parseInput(raw: string): { freqHz: number; distM: number; extra: Record<string, string> } {
   const s = (raw ?? "").trim();
@@ -179,8 +202,14 @@ function parseInput(raw: string): { freqHz: number; distM: number; extra: Record
         freqHz = parseFrequencyHz(val);
       } else if (["distance", "dist", "d", "range"].includes(key)) {
         distM = parseDistanceM(val);
+      } else if (key in BUDGET_KEYS) {
+        extra[BUDGET_KEYS[key]] = val;
       } else {
-        extra[key] = val;
+        throw new ToolError(
+          "bad-token",
+          `Unrecognized key "${key}" in "${token}".`,
+          "Use freq, distance, txpower, txgain, rxgain, cableloss, or sensitivity.",
+        );
       }
       continue;
     }
@@ -217,11 +246,10 @@ export function run(input: string, opts: PathLossOpts): PathLossResult {
   assertPositive("distance", distM);
 
   const unit = DISPLAY_UNITS[opts.distanceUnit] ?? DISPLAY_UNITS.km;
-  const freqMHz = freqHz / 1e6;
   const loss = fsplDb(distM, freqHz);
 
   const out: PathLossResult = {};
-  out["Frequency"] = `${freqMHz.toFixed(4)} MHz`;
+  out["Frequency"] = formatFrequency(freqHz);
   out["Distance"] = formatDistance(distM, unit);
   out["Free space path loss"] = `${loss.toFixed(2)} dB`;
   out["FSPL at 1 km"] = `${fsplDb(1000, freqHz).toFixed(2)} dB`;
@@ -230,35 +258,24 @@ export function run(input: string, opts: PathLossOpts): PathLossResult {
   out["Note"] =
     "Free space path loss assumes an unobstructed line of sight with no ground reflection, terrain, or foliage. Real links, especially near ground level, often see extra loss from the two ray ground reflection model described in ITU-R P.525; treat this figure as a best case.";
 
-  const hasBudgetInputs = "txpower" in extra || "power" in extra || "sensitivity" in extra;
-  if (!hasBudgetInputs) return out;
+  if (Object.keys(extra).length === 0) return out;
 
-  const txPowerRaw = extra.txpower ?? extra.power;
-  if (txPowerRaw === undefined) {
-    throw new ToolError(
-      "missing-values",
-      "A link budget needs a transmit power (txpower) as well as a receiver sensitivity.",
-      "Add txpower=20dBm and sensitivity=-100dBm to the input.",
-    );
-  }
-  if (extra.sensitivity === undefined) {
-    throw new ToolError(
-      "missing-values",
-      "A link budget needs a receiver sensitivity (sensitivity) as well as a transmit power.",
-      "Add sensitivity=-100dBm to the input.",
-    );
+  // A partial budget is never dropped silently: every row that can be worked
+  // out from what was given is shown, and the "Link budget" row names what is
+  // still missing for the rest.
+  const txGainDb = parseDb(extra.txgain, "transmit antenna gain");
+  const rxGainDb = parseDb(extra.rxgain, "receive antenna gain");
+  const cableLossDb = parseDb(extra.cableloss, "cable loss");
+
+  if (extra.txpower === undefined) {
+    out["Link budget"] =
+      "Add a transmit power to get EIRP and received power. The gains and losses alone cannot give a level.";
+    return out;
   }
 
-  const txPowerDbm = parseDbm(txPowerRaw, "transmit power");
-  const txGainDb = parseDb(extra.txgain ?? extra.tgain, "transmit antenna gain");
-  const rxGainDb = parseDb(extra.rxgain ?? extra.rgain, "receive antenna gain");
-  const cableLossDb = parseDb(extra.cableloss ?? extra.loss, "cable loss");
-  const sensitivityDbm = parseDbm(extra.sensitivity, "receiver sensitivity");
-
+  const txPowerDbm = parseDbm(extra.txpower, "transmit power");
   const eirpDbm = txPowerDbm + txGainDb - cableLossDb;
   const rxPowerDbm = eirpDbm - loss + rxGainDb;
-  const fadeMarginDb = rxPowerDbm - sensitivityDbm;
-  const passes = fadeMarginDb >= 0;
 
   out["TX power"] = `${txPowerDbm.toFixed(2)} dBm`;
   out["TX antenna gain"] = `${txGainDb.toFixed(2)} dBi`;
@@ -266,6 +283,17 @@ export function run(input: string, opts: PathLossOpts): PathLossResult {
   out["EIRP"] = `${eirpDbm.toFixed(2)} dBm`;
   out["RX antenna gain"] = `${rxGainDb.toFixed(2)} dBi`;
   out["Received power"] = `${rxPowerDbm.toFixed(2)} dBm`;
+
+  if (extra.sensitivity === undefined) {
+    out["Link budget"] =
+      "Add the receiver sensitivity to get the fade margin and a pass or fail verdict.";
+    return out;
+  }
+
+  const sensitivityDbm = parseDbm(extra.sensitivity, "receiver sensitivity");
+  const fadeMarginDb = rxPowerDbm - sensitivityDbm;
+  const passes = fadeMarginDb >= 0;
+
   out["Receiver sensitivity"] = `${sensitivityDbm.toFixed(2)} dBm`;
   out["Fade margin"] = `${fadeMarginDb.toFixed(2)} dB`;
   out["Link"] = passes

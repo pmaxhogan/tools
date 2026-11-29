@@ -248,3 +248,29 @@ describe("ics-inspector: public/samples/sample.ics (the meta.ts example)", () =>
     expect(out["Google Calendar link (event 1)"]).toContain("calendar.google.com");
   });
 });
+
+describe("calendar name", () => {
+  const lines = (name: string[]) =>
+    ics([
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//Test//EN",
+      ...name,
+      "BEGIN:VEVENT",
+      "UID:1@test",
+      "DTSTART:20250806T230000Z",
+      "SUMMARY:Team Sync",
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ]);
+
+  it("does not pass the PRODID off as the calendar name", () => {
+    const out = run(lines([]), {});
+    expect(out["Calendar name"]).toBe("Untitled calendar");
+    expect(out["Produced by"]).toBe("-//Test//EN");
+  });
+
+  it("uses X-WR-CALNAME when the file has one", () => {
+    expect(run(lines(["X-WR-CALNAME:Work"]), {})["Calendar name"]).toBe("Work");
+  });
+});

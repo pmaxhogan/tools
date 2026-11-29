@@ -16,7 +16,6 @@ describe("semver-range-tester", () => {
   it("reports satisfying and failing versions with counts", () => {
     const out = run("1.2.3\n1.9.9\n2.0.0", { range: "^1.2.3" });
 
-    expect(out["Range"]).toBe("^1.2.3");
     expect(out["Parsed range"]).toBe(">=1.2.3 <2.0.0-0");
     expect(out["In plain English"]).toBe("1.2.3 or newer, but below 2.0.0");
     expect(out["Satisfies"]).toBe("2 of 3\n1.2.3\n1.9.9");
@@ -284,12 +283,20 @@ describe("semver-range-tester", () => {
 
     it("names the line that is not a valid version", () => {
       try {
-        run("1.0.0\n1.2\n2.0.0", { range: "*" });
+        run("1.2", { range: "*" });
         throw new Error("expected a ToolError");
       } catch (err) {
         expect((err as ToolError).code).toBe("bad-version");
         expect((err as ToolError).message).toContain('"1.2"');
       }
+    });
+
+    it("flags a bad line and still tests the rest", () => {
+      const out = run("1.0.0\nnot-a-version\n2.0.0", { range: "^1.0.0" });
+      expect(out["Satisfies"]).toBe("1 of 2\n1.0.0");
+      expect(out["Does not satisfy"]).toBe("1 of 2\n2.0.0");
+      expect(out["Not valid semver"]).toContain("not-a-version");
+      expect(Object.keys(out)[0]).toBe("Satisfies");
     });
 
     it("rejects leading zeros in a version", () => {

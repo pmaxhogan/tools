@@ -141,9 +141,65 @@ const KEY_ALIASES: Record<string, keyof BufferFields> = {
   volume: "volume",
 };
 
+/**
+ * Scale factors for the unit suffixes an amount or a volume may carry. The
+ * base units are mol/L, mol and L, so "10 mM" is 0.01 and "500 mL" is 0.5.
+ * Keys are matched exactly first (so "mM" and "M" stay distinct) and then
+ * without regard to case for the spellings that have no prefix clash.
+ */
+const UNIT_FACTORS: Record<string, number> = {
+  M: 1,
+  mM: 1e-3,
+  uM: 1e-6,
+  nM: 1e-9,
+  mol: 1,
+  mmol: 1e-3,
+  umol: 1e-6,
+  nmol: 1e-9,
+  "mol/L": 1,
+  "mmol/L": 1e-3,
+  "umol/L": 1e-6,
+  molar: 1,
+  millimolar: 1e-3,
+  micromolar: 1e-6,
+  L: 1,
+  mL: 1e-3,
+  uL: 1e-6,
+};
+
+/** The two code points people type for micro, written without a literal so the file stays ASCII. */
+const MICRO_SIGN = String.fromCharCode(0xb5);
+const GREEK_MU = String.fromCharCode(0x3bc);
+const UNIT_SUFFIX = /^(.*?[0-9.])\s*([A-Za-z][A-Za-z/]*)$/;
+
+const UNIT_FACTORS_LOWER: Record<string, number> = Object.fromEntries(
+  Object.entries(UNIT_FACTORS).map(([unit, factor]) => [unit.toLowerCase(), factor]),
+);
+
+/** A bare lower case "m" has always been read as molar here, so it still is. */
+function unitFactor(unit: string): number | undefined {
+  const normal = unit.split(MICRO_SIGN).join("u").split(GREEK_MU).join("u");
+  if (normal === "m") return 1;
+  return UNIT_FACTORS[normal] ?? UNIT_FACTORS_LOWER[normal.toLowerCase()];
+}
+
 function numberOf(raw: string, field: string): number {
-  const cleaned = raw.trim().replace(/\s*(?:M|mM|mol|mol\/L|molar|mmol|mL|L)$/i, "");
-  const n = Number(cleaned);
+  const trimmed = raw.trim();
+  const m = UNIT_SUFFIX.exec(trimmed.split(MICRO_SIGN).join("u").split(GREEK_MU).join("u"));
+  let cleaned = trimmed;
+  let factor = 1;
+  if (m && !/^[-+]?[0-9.]+e$/i.test(m[1]! + m[2]!)) {
+    const known = unitFactor(m[2]!);
+    if (known === undefined)
+      throw new ToolError(
+        "unknown-unit",
+        `"${m[2]}" in ${field} is not a unit this tool knows.`,
+        "Use M, mM or uM for a concentration, mol or mmol for an amount, and L or mL for a volume, or leave the unit off.",
+      );
+    cleaned = m[1]!;
+    factor = known;
+  }
+  const n = Number(cleaned) * factor;
   if (!Number.isFinite(n))
     throw new ToolError(
       "bad-number",
@@ -194,7 +250,17 @@ export function parseFields(raw: string): BufferFields {
       fields.pKa = -Math.log10(ka);
       continue;
     }
-    fields[field] = numberOf(value, pair[1]!);
+    // pH and pKa are plain numbers, so a unit there is an error, not a scale.
+    if (field === "pKa" || field === "targetPh") {
+      const plain = Number(value);
+      if (value === "" || !Number.isFinite(plain))
+        throw new ToolError(
+          "bad-number",
+          `"${value}" in ${pair[1]} is not a number.`,
+          "pH and pKa are plain numbers with no unit, such as 4.76.",
+        );
+      fields[field] = plain;
+    } else fields[field] = numberOf(value, pair[1]!);
   }
   return fields;
 }
@@ -228,7 +294,15 @@ export function solveBuffer(input: string, opts?: Partial<BufferOpts>): BufferRe
   const fields = parseFields(input);
   const presetId = String(opts?.buffer ?? "none");
   const preset = BUFFER_BY_ID[presetId];
-  const mode = String(opts?.mode ?? "ph") === "ratio" ? "ratio" : "ph";
+  // The mode option is a starting point, not a trap: a target pH with no pair
+  // of amounts can only mean the recipe direction, and a pair of amounts with
+  // no target can only mean the forward one, whatever the select says.
+  const hasPair =
+    (fields.acid !== undefined && fields.base !== undefined) ||
+    (fields.total !== undefined && (fields.acid !== undefined || fields.base !== undefined));
+  let mode: "ph" | "ratio" = String(opts?.mode ?? "ph") === "ratio" ? "ratio" : "ph";
+  if (mode === "ph" && fields.targetPh !== undefined && !hasPair) mode = "ratio";
+  else if (mode === "ratio" && fields.targetPh === undefined && hasPair) mode = "ph";
   const rawStep = Number(opts?.step ?? 1);
   const rawTemp = Number(opts?.temperature ?? 25);
   const temperature = Number.isFinite(rawTemp) ? rawTemp : 25;
@@ -361,14 +435,16 @@ export function run(input: string, opts?: Partial<BufferOpts>): Record<string, s
       out["pKa at 25 C"] = r.presetPka.toFixed(3);
     if (r.preset.note) out["Buffer note"] = r.preset.note;
   }
-  out["pKa used"] = `${r.pKa.toFixed(3)} (${r.source === "preset" ? "from the preset" : "as you typed it"})`;
+  out["pKa used"] =
+    `${r.pKa.toFixed(3)} (${r.source === "preset" ? "from the preset" : "as you typed it"})`;
   out["Ka"] = fmt(10 ** -r.pKa, d);
   out["pH"] = r.ph.toFixed(Math.max(2, d));
   out["Conjugate base [A-]"] = fmt(r.base, d);
   out["Weak acid [HA]"] = fmt(r.acid, d);
   out["Base to acid ratio"] = `${fmt(r.ratio, d)} to 1`;
   out["Total buffer"] = fmt(r.total, d);
-  out["Useful range"] = `pH ${(r.pKa - 1).toFixed(2)} to ${(r.pKa + 1).toFixed(2)} (pKa plus or minus one)`;
+  out["Useful range"] =
+    `pH ${(r.pKa - 1).toFixed(2)} to ${(r.pKa + 1).toFixed(2)} (pKa plus or minus one)`;
   out["Range check"] = r.inUsefulRange
     ? "Inside the useful range, so the buffer resists change well here."
     : "Outside the useful range: one component is more than ten times the other, so this mixture buffers weakly at this pH.";

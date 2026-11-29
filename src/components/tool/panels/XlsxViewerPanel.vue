@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Download,
   Search,
+  Sparkles,
   X,
 } from "lucide-vue-next";
 import { ToolError, type ToolMeta } from "@/tools/types";
@@ -18,6 +19,7 @@ import EmptyState from "../EmptyState.vue";
 import ErrorBanner from "../ErrorBanner.vue";
 import FileDrop from "../FileDrop.vue";
 import { Button } from "@/components/ui/button";
+import { fetchSampleFile } from "@/lib/sample-file";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -147,6 +149,15 @@ async function openFile(file: File) {
 }
 
 /** Drop, picker, keyboard, clipboard paste, and the carry chip all land here. */
+/** Loads a bundled sample so a first visit can try the tool without hunting for a file. */
+async function loadSample(): Promise<void> {
+  const file = await fetchSampleFile(
+    "sample.xlsx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  );
+  if (file) onFiles([file]);
+}
+
 function onFiles(files: File[]) {
   const file = files[0];
   if (file) void openFile(file);
@@ -378,6 +389,12 @@ function markdownText(): string {
             </button>
           </span>
         </div>
+      </template>
+      <template v-if="!workbook" #actions>
+        <Button variant="ghost" size="sm" @click.stop="loadSample">
+          <Sparkles class="size-3.5" aria-hidden="true" />
+          Load sample
+        </Button>
       </template>
     </FileDrop>
 

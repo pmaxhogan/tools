@@ -215,3 +215,74 @@ const EXPANSIONS: ReadonlyMap<string, readonly string[]> = new Map(Object.entrie
 export function expandToken(token: string): readonly string[] {
   return EXPANSIONS.get(token) ?? EMPTY;
 }
+
+/**
+ * Curated intents: queries where the right answer is a matter of what people
+ * mean, which no amount of text matching recovers. "resize" has to mean the
+ * image resizer, not the CSS calculator whose keywords happen to say "resize";
+ * "timestamp" has to mean the general converter before the Discord one.
+ *
+ * Each key is one or more lowercase words, and it applies when EVERY word of
+ * it is a whole token of the query, in any order ("png jpg" covers "convert
+ * png to jpg" and "jpg to png"). The listed slugs are then ranked first, in
+ * this order, ahead of whatever the text match found. A slug that is not in
+ * the list being searched (a category page, a renamed tool) is skipped, and
+ * search.test.ts fails if a slug here stops existing in the registry.
+ *
+ * Keep this short. It is for general purpose tools losing to niche ones on a
+ * generic query, not a second keyword list: a tool that simply lacks a word
+ * should get that word in its own meta.
+ */
+export const SEARCH_INTENTS: Readonly<Record<string, readonly string[]>> = {
+  resize: ["image-toolbox"],
+  resizer: ["image-toolbox"],
+  crop: ["image-toolbox"],
+  "compress image": ["image-toolbox", "svg-optimizer"],
+  "compress photo": ["image-toolbox"],
+  "compress picture": ["image-toolbox"],
+  "convert image": ["image-toolbox"],
+  "png jpg": ["image-toolbox"],
+  "png jpeg": ["image-toolbox"],
+  "png webp": ["image-toolbox"],
+  "jpg webp": ["image-toolbox"],
+  "jpeg webp": ["image-toolbox"],
+  timestamp: ["epoch-converter", "discord-timestamp"],
+  yaml: ["data-format-converter"],
+  toml: ["data-format-converter"],
+  "url encode": ["escape-unescape", "url-parser"],
+  "url decode": ["escape-unescape", "url-parser"],
+  urlencode: ["escape-unescape", "url-parser"],
+  urldecode: ["escape-unescape", "url-parser"],
+  ip: ["subnet-calculator", "dns-lookup"],
+  markdown: ["html-to-markdown", "markdown-table-editor", "document-converter"],
+  ohm: ["ohms-law-calculator", "resistor-color-code-calculator"],
+  ohms: ["ohms-law-calculator", "resistor-color-code-calculator"],
+};
+
+interface Intent {
+  words: readonly string[];
+  slugs: readonly string[];
+}
+
+const INTENTS: readonly Intent[] = Object.entries(SEARCH_INTENTS).map(([key, slugs]) => ({
+  words: key.split(" "),
+  slugs,
+}));
+
+/**
+ * The slugs curated for a query, best first, given its lowercase tokens. When
+ * several intents apply, the one naming the most words wins the top slots
+ * ("compress image" before a bare "compress" would), and no slug repeats.
+ */
+export function intentSlugs(tokens: readonly string[]): string[] {
+  if (tokens.length === 0) return [];
+  const present = new Set(tokens);
+  const matched = INTENTS.filter((intent) => intent.words.every((word) => present.has(word)));
+  if (matched.length === 0) return [];
+  matched.sort((a, b) => b.words.length - a.words.length);
+  const out: string[] = [];
+  for (const intent of matched) {
+    for (const slug of intent.slugs) if (!out.includes(slug)) out.push(slug);
+  }
+  return out;
+}

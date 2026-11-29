@@ -39,7 +39,10 @@ function parse(raw: string): { url: URL; note?: string } {
     // fall through to retry
   }
 
-  if (!raw.includes("://")) {
+  // A bare domain gets https:// assumed, but only if it could be one. The URL
+  // parser will happily percent-encode "not a url" into a host, which used to
+  // come back as a confident breakdown of something that was never a URL.
+  if (!raw.includes("://") && !/\s/.test(raw.split(/[/?#]/)[0] ?? "")) {
     try {
       const url = new URL(`https://${raw}`);
       return { url, note: `No scheme in input: assumed "https://".` };
@@ -79,7 +82,9 @@ export function run(input: string, _opts: UrlParserOpts): UrlParserResult {
   if (note) out["Note"] = note;
 
   out["Scheme"] = url.protocol;
-  out["Host"] = url.hostname;
+  // Rows with nothing in them are left out: a mailto: link has no host, and
+  // most URLs have no fragment.
+  if (url.hostname) out["Host"] = url.hostname;
 
   if (url.username || url.password) {
     out["Warning"] =
@@ -105,9 +110,11 @@ export function run(input: string, _opts: UrlParserOpts): UrlParserResult {
     out[label] = value;
   }
 
-  out["Fragment"] = url.hash ? safeDecode(url.hash.slice(1)) : "";
-  out["Origin"] = url.origin;
-  out["Decoded URL"] = safeDecode(url.href);
+  if (url.hash) out["Fragment"] = safeDecode(url.hash.slice(1));
+  if (url.origin && url.origin !== "null") out["Origin"] = url.origin;
+  const decoded = safeDecode(url.href);
+  // Only worth a row when decoding changed something.
+  if (decoded !== url.href) out["Decoded URL"] = decoded;
 
   return out;
 }

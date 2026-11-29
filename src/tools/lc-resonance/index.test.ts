@@ -113,3 +113,33 @@ describe("lc-resonance: errors", () => {
     expect(() => run("L=10furlongs C=100pF", {} as never)).toThrow(ToolError);
   });
 });
+
+describe("lc-resonance: audit regressions (2026-11-28)", () => {
+  const optsNone = {} as never;
+
+  it("accepts a prefix with no unit letter, since the key names the quantity", () => {
+    // f = 1 / (2 pi sqrt(10e-6 x 100e-12)) = 5.033 MHz
+    const full = run("L=10uH C=100pF", optsNone);
+    const short = run("L=10u C=100p", optsNone);
+    expect(short).toEqual(full);
+    expect(parseCapacitanceF("100p")).toBeCloseTo(100e-12, 20);
+    expect(parseInductanceH("10u")).toBeCloseTo(10e-6, 12);
+    expect(parseFrequencyHz("7.1m")).toBe(7.1e6);
+    expect(parseFrequencyHz("7100000")).toBe(7.1e6);
+  });
+
+  it("says a zero value must be positive rather than complaining about units", () => {
+    try {
+      run("L=0 C=100pF", optsNone);
+      throw new Error("expected throw");
+    } catch (e) {
+      expect(e).toBeInstanceOf(ToolError);
+      expect((e as ToolError).code).toBe("impossible");
+    }
+  });
+
+  it("does not print 1000.0 n on a prefix boundary", () => {
+    const out = run("L=10mH C=1uF", optsNone);
+    expect(Object.values(out).join(" ")).not.toMatch(/1000\.0 [pnum]/);
+  });
+});

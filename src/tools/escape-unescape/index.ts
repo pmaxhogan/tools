@@ -736,6 +736,32 @@ function hexBytesUnescape(str: string): string {
   );
 }
 
+function hexPlainEscape(str: string): string {
+  const bytes = strToBytes(str);
+  const parts: string[] = [];
+  for (const b of bytes) parts.push(b.toString(16).padStart(2, "0"));
+  return parts.join(" ");
+}
+
+function hexPlainUnescape(str: string): string {
+  const clean = str.replace(/0x/gi, "").replace(/[\s,:;-]+/g, "");
+  if (!/^[0-9a-fA-F]*$/.test(clean) || clean.length % 2 !== 0) {
+    throw new ToolError(
+      "invalid-hex",
+      "The text is not a whole number of hex bytes.",
+      "Hex uses 0-9 and a-f, two digits per byte. Spaces, commas, colons and 0x prefixes are ignored.",
+    );
+  }
+  const bytes = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  return bytesToStr(
+    bytes,
+    "invalid-hex-utf8",
+    "The decoded bytes are not valid UTF-8.",
+    "Check that the hex represents text and not binary data.",
+  );
+}
+
 function octalBytesEscape(str: string): string {
   const bytes = strToBytes(str);
   let out = "";
@@ -1739,6 +1765,7 @@ const FORMATS: Record<string, { escape: (s: string) => string; unescape: (s: str
     whitespace: { escape: whitespaceEscape, unescape: whitespaceUnescape },
     "hex-bytes": { escape: hexBytesEscape, unescape: hexBytesUnescape },
     "octal-bytes": { escape: octalBytesEscape, unescape: octalBytesUnescape },
+    hex: { escape: hexPlainEscape, unescape: hexPlainUnescape },
     shell: { escape: shellEscape, unescape: shellUnescape },
     "shell-double": { escape: shellDoubleEscape, unescape: shellDoubleUnescape },
     batch: { escape: batchEscape, unescape: batchUnescape },

@@ -158,6 +158,33 @@ describe("run: the meta.ts examples", () => {
     expect(out).toContain("Description=My Node app");
   });
 
+  it("builds the first example from the ExecStart field itself", () => {
+    const out = run("", {
+      ...DEFAULT_OPTS,
+      exec: "/usr/bin/node /srv/app/server.js",
+      description: "My Node app",
+      user: "app",
+      workingDir: "/srv/app",
+      environment: "NODE_ENV=production",
+    });
+    expect(out).toContain("ExecStart=/usr/bin/node /srv/app/server.js");
+    expect(out).toContain("User=app");
+    expect(out).toContain("Environment=NODE_ENV=production");
+  });
+
+  it("rejects values systemd would refuse instead of writing them out", () => {
+    expect(() => run("", { ...DEFAULT_OPTS, restartSec: -5 })).toThrowError(/RestartSec/);
+    expect(() => run("", { ...DEFAULT_OPTS, user: "my user" })).toThrowError(/User "my user"/);
+    expect(() => run("", { ...DEFAULT_OPTS, workingDir: "srv/app" })).toThrowError(/absolute path/);
+    expect(() => run("", { ...DEFAULT_OPTS, environment: "just words" })).toThrowError(/KEY=value/);
+  });
+
+  it("takes several environment lines and quotes a value with a space", () => {
+    const out = run("", { ...DEFAULT_OPTS, environment: "A=1\nGREETING=hello world\n" });
+    expect(out).toContain("Environment=A=1");
+    expect(out).toContain('Environment="GREETING=hello world"');
+  });
+
   it("builds a oneshot backup service with a 3am timer", () => {
     const out = run("", {
       ...DEFAULT_OPTS,

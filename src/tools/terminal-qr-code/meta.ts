@@ -28,6 +28,8 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "text/plain",
+  outputStyle: "art",
+  inputPlaceholder: "https://example.com",
   options: [
     {
       kind: "select",

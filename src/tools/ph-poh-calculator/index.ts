@@ -127,19 +127,33 @@ function numberOf(raw: string, field: string): number {
 
 /** Read the free-form name=value input. */
 export function parseFields(raw: string): PhFields {
-  const text = (raw ?? "").trim();
-  if (!text)
+  const rawText = (raw ?? "").trim();
+  if (!rawText)
     throw new ToolError(
       "empty-input",
       "No value to work from.",
       'Give one of pH, pOH, [H+] or [OH-], or a concentration with an acid constant, such as "C=0.1, Ka=1.8e-5".',
+    );
+  // Bracket notation is how the quantities are written everywhere, including
+  // in this tool's own mode label, so "[H+]=1e-3" has to read. A name followed
+  // by a space and a number ("pH 3.5") is taken as that pair too.
+  const text = rawText
+    .replace(/\[\s*H3O\s*\+?\s*\]/gi, "H")
+    .replace(/\[\s*H\s*\+?\s*\]/gi, "H")
+    .replace(/\[\s*OH\s*-?\s*\]/gi, "OH")
+    .replace(
+      /(^|[,;\n]\s*)(pH|pOH|pKa|pKb|Ka|Kb|H|OH|C)\s+(?=[-+]?[0-9.])/gi,
+      (_all, lead: string, name: string) => `${lead}${name}=`,
     );
   const PAIR =
     /([A-Za-z][A-Za-z0-9_+-]*)\s*[=:]\s*([^,;\n]*?)(?=[,;\n]|\s+[A-Za-z][A-Za-z0-9_+-]*\s*[=:]|$)/g;
   const pairs = [...text.matchAll(PAIR)];
   if (!pairs.length) {
     // A bare number is read as a pH, which is what a single figure usually is.
+    // One written in scientific notation is a concentration, though: nobody
+    // writes a pH as 1e-7, and reading it as one gives pH 0.0000001.
     const bare = Number(text);
+    if (Number.isFinite(bare) && /e/i.test(text) && bare > 0) return { h: bare };
     if (Number.isFinite(bare)) return { ph: bare };
     throw new ToolError(
       "bad-input",

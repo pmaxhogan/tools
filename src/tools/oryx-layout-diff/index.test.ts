@@ -5,12 +5,14 @@ import {
   parseKeymap,
   positionLabel,
   run,
+  splitInput,
   splitTopLevel,
   stripComments,
   SEPARATOR,
   type OryxOpts,
 } from "./index";
 import { MOONLANDER_POSITIONS } from "./data";
+import { meta } from "./meta";
 
 /* ------------------------------------------------------------------ *
  * Fixtures: two small but real Moonlander keymap.c files
@@ -491,5 +493,32 @@ describe("run errors", () => {
 
   it("throws on an unknown format", () => {
     expect(() => run(both, opts({ format: "html" }))).toThrowError(/Unknown format/);
+  });
+});
+
+describe("two separate texts", () => {
+  const example = meta.examples?.[0];
+  const OPTS = { showUnchanged: false, format: "report" };
+
+  it("ships an example with one keymap.c per pane", () => {
+    expect(example?.inputs).toHaveLength(2);
+  });
+
+  it("diffs [a, b] the same as the separator form", () => {
+    const [a = "", b = ""] = example?.inputs ?? [];
+    const paired = run([a, b], OPTS);
+    expect(paired).toBe(run(`${a}\n${SEPARATOR}\n${b}`, OPTS));
+    expect(paired).toContain("BASE: 3");
+  });
+
+  it("reports the empty side by box", () => {
+    const [a = ""] = example?.inputs ?? [];
+    expect(() => run([a, ""], OPTS)).toThrowError(/side B/);
+    expect(() => run(["", ""], OPTS)).toThrowError(/Nothing to compare/);
+  });
+
+  it("splitInput cuts the legacy string and never throws", () => {
+    expect(splitInput(`one\n${SEPARATOR}\ntwo`)).toEqual(["one", "two"]);
+    expect(splitInput("just one")).toEqual(["just one", ""]);
   });
 });

@@ -85,3 +85,21 @@ describe("number-to-words", () => {
     expect(() => run("   ", defaultOpts)).toThrow(ToolError);
   });
 });
+
+describe("audit regressions", () => {
+  it("accepts thousands separators", () => {
+    const out = run("1,234,567.89", { ...defaultOpts });
+    expect(out.Output).toBe(run("1234567.89", { ...defaultOpts }).Output);
+    expect(run("1 000 000", { ...defaultOpts }).Output).toBe("one million");
+  });
+
+  it("expands scientific notation exactly", () => {
+    expect(run("1e21", { ...defaultOpts }).Output).toBe("one sextillion");
+    expect(run("2.5e3", { ...defaultOpts }).Output).toBe("two thousand five hundred");
+  });
+
+  it("does not echo the input back as a row", () => {
+    expect(run("12", { ...defaultOpts }).Input).toBeUndefined();
+    expect(Object.keys(run("12", { ...defaultOpts }))[0]).toBe("Output");
+  });
+});

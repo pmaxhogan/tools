@@ -4,14 +4,24 @@
  * into request logs.
  *
  * Format: #i=<input>&<optionId>=<value>  (URLSearchParams-encoded)
+ *
+ * A tool with several input panes (`ToolMeta.inputs`) writes one key per
+ * pane instead: #i.0=<first>&i.1=<second>. Option ids never contain a dot, so
+ * the two cannot collide. A link from before the panes existed still carries
+ * the single `i`, and the shell splits that with the tool's own `splitInput`.
  */
 import type { OptionSpec } from "../tools/types";
 
 /** Inputs larger than this are not written to the URL. */
 const MAX_FRAGMENT_INPUT = 2000;
 
+/** Key prefix for the panes of a multi input tool: "i.0", "i.1", ... */
+const PANE_KEY = /^i\.(\d+)$/;
+
 export interface FragmentState {
   input?: string;
+  /** One text per pane, for tools that declare `ToolMeta.inputs`. */
+  inputs?: string[];
   opts: Record<string, string>;
 }
 
@@ -82,16 +92,31 @@ export function readFragment(): FragmentState {
   const params = new URLSearchParams(hash);
   const opts: Record<string, string> = {};
   let input: string | undefined;
+  let inputs: string[] | undefined;
   for (const [k, v] of params) {
+    const pane = PANE_KEY.exec(k);
     if (k === "i") input = v;
+    else if (pane) (inputs ??= [])[Number(pane[1])] = v;
     else opts[k] = v;
   }
-  return { input, opts };
+  // A link may carry only the second pane, which leaves a hole in the array.
+  if (inputs) inputs = Array.from(inputs, (value) => value ?? "");
+  return inputs ? { input, inputs, opts } : { input, opts };
 }
 
 export function writeFragment(state: FragmentState): void {
   const params = new URLSearchParams();
   if (state.input && state.input.length <= MAX_FRAGMENT_INPUT) params.set("i", state.input);
+  // All panes or none: half of a comparison in a shared link would mislead.
+  const panes = state.inputs ?? [];
+  if (
+    panes.some(Boolean) &&
+    panes.reduce((sum, pane) => sum + pane.length, 0) <= MAX_FRAGMENT_INPUT * 2
+  ) {
+    panes.forEach((pane, index) => {
+      if (pane) params.set(`i.${index}`, pane);
+    });
+  }
   for (const [k, v] of Object.entries(state.opts)) params.set(k, v);
   const next = params.toString();
   // replaceState keeps back-button behavior sane while typing.

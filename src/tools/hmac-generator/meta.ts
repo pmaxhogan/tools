@@ -142,7 +142,8 @@ export const meta: ToolMeta = {
     {
       kind: "text",
       id: "expected",
-      label: "Expected MAC (verify mode)",
+      visibleWhen: { option: "mode", equals: "verify" },
+      label: "Expected MAC",
       default: "",
       placeholder: "hex or base64 digest to compare against",
     },

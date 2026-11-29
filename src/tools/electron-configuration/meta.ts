@@ -29,6 +29,8 @@ export const meta: ToolMeta = {
     "iron three plus configuration",
   ],
   input: "text/plain",
+  inputStyle: "line",
+  inputPlaceholder: "Fe, Fe3+, O2-, copper or 29",
   output: "application/json",
   options: [
     {
@@ -59,7 +61,7 @@ export const meta: ToolMeta = {
   ],
   http: { method: "GET", contentType: "application/json" },
   copy: {
-    what: "Gives the full and noble gas shorthand electron configuration for any element or monatomic ion, along with an orbital box diagram drawn with up and down arrows, the valence electron count, the block, period and group, the number of unpaired electrons, and whether the species is paramagnetic or diamagnetic. The twenty elements whose measured ground state breaks the Aufbau order, chromium and copper through to curium, are carried in an explicit table and flagged in the result rather than predicted wrongly.",
+    what: "Gives the full and noble gas shorthand electron configuration for any element or monatomic ion, along with an orbital box diagram drawn with up and down arrows, the valence electron count, the block, period and group, the number of unpaired electrons, and whether the species is paramagnetic or diamagnetic. The nineteen elements whose measured ground state breaks the Aufbau order, chromium and copper through to curium, are carried in an explicit table and flagged in the result rather than predicted wrongly.",
     how: "Type a symbol, a full name, or an atomic number: Fe, iron and 26 all work. Add a charge for an ion, written either way round as Fe3+ or Fe^3+, and O2- or Cl- for anions. Switch the subshell order if your course writes 4s before 3d, and turn off the orbital diagram when you only want the configuration line.",
     why: "Configuration pages elsewhere apply plain Aufbau to every element, which gets chromium, copper, palladium and the lanthanides wrong, and most of them cannot do ions at all. This one carries the measured exceptions, removes electrons from the highest shell first so Fe3+ comes out as [Ar] 3d5 rather than [Ar] 3d3 4s2, and draws the Hund's rule box diagram alongside. It runs entirely in your browser, so your inputs never leave your device.",
     faq: [

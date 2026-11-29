@@ -333,6 +333,9 @@ function matchStructured(s: string): HashCandidate[] | null {
 /** Rough charset classification, used both to describe input and to pick the fallback path. */
 function charsetOf(s: string): string {
   if (/^[0-9a-fA-F]+$/.test(s)) return "hex";
+  // A plain word fits the base64 alphabet too, but calling "hello" base64 is
+  // misleading: real base64 of any length mixes case, digits or padding.
+  if (/^[a-z]+$/.test(s) || /^[A-Z]+$/.test(s)) return "letters only";
   if (/^[A-Za-z0-9+/]+={0,2}$/.test(s)) return "base64";
   if (/^[A-Za-z0-9_-]+$/.test(s)) return "base64url";
   return "mixed";
@@ -397,7 +400,8 @@ function formatCandidate(c: HashCandidate, showHashcat: boolean): string {
   let line = `${c.name} (${c.confidence})`;
   if (showHashcat) {
     if (c.hashcat !== undefined) line += ` [hashcat -m ${c.hashcat}]`;
-    else if (c.name === "Argon2") line += " [no hashcat mode: unsupported historically]";
+    else if (c.name === "Argon2")
+      line += " [hashcat: supported from version 7, run hashcat --help for the mode]";
   }
   return line;
 }

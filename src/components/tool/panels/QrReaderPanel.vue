@@ -168,7 +168,17 @@ let lastUploadHits: ScanHit[] = [];
 
 async function runDeepOn(image: RawImage, known: ScanHit[]) {
   const eng = await loadDeepEngine();
-  if (!eng) return;
+  if (!eng) {
+    // The deep engine could not be loaded, so only the standard scan ran.
+    // Say exactly that instead of leaving an empty result with no message.
+    if (!results.value.length) {
+      error.value = {
+        message: "No QR code was found by the standard scan, and the deep scan could not load.",
+        fix: "Check your connection and try again, or use a shot where the code is larger and sharper.",
+      };
+    }
+    return;
+  }
   const hadResults = results.value.length > 0;
   busyMessage.value = hadResults
     ? "Deep scan is checking for more codes…"

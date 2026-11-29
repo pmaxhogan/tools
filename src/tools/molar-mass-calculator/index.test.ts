@@ -103,9 +103,8 @@ describe("molarMass", () => {
 
   it("weighs a hydrate including its water", () => {
     const mass = molarMass("CuSO4.5H2O");
-    // PubChem publishes rounded weights (Cu 63.55, S 32.07), which land this
-    // 0.006 above the commonly published 249.685 for the pentahydrate.
-    expect(mass).toBeCloseTo(249.691, 3);
+    // IUPAC abridged weights: 63.546 + 32.06 + 9 x 15.999 + 10 x 1.008.
+    expect(mass).toBeCloseTo(249.677, 3);
     expect(Math.abs(mass - 249.685)).toBeLessThan(0.02);
     // The anhydrous salt plus five waters has to equal the hydrate.
     expect(molarMass("CuSO4") + 5 * molarMass("H2O")).toBeCloseTo(mass, 6);
@@ -155,7 +154,7 @@ describe("run", () => {
     const out = run("CuSO4.5H2O", { decimals: 3 });
     expect(out["Formula"]).toBe("CuSO4.5H2O");
     expect(out["Hill formula"]).toBe("CuH10O9S");
-    expect(out["Molar mass"]).toBe("249.691 g/mol");
+    expect(out["Molar mass"]).toBe("249.677 g/mol");
     expect(out["Total atoms"]).toBe("21");
     expect(out["Atom counts"]).toBe("Cu 1, H 10, O 9, S 1");
     expect(out["Percent composition"]!.startsWith("O ")).toBe(true);
@@ -241,5 +240,25 @@ describe("errors", () => {
   it("rejects a stray character and a misplaced dot", () => {
     expect(codeOf(() => parseFormula("H2O!"))).toBe("unexpected-character");
     expect(codeOf(() => parseFormula("Ca(O.H)2"))).toBe("misplaced-separator");
+  });
+});
+
+describe("atomic weights (audit regression)", () => {
+  it("uses IUPAC abridged weights rather than four figure roundings", () => {
+    expect(molarMass("Cu")).toBeCloseTo(63.546, 3);
+    expect(molarMass("S")).toBeCloseTo(32.06, 3);
+    expect(molarMass("Ca")).toBeCloseTo(40.078, 3);
+    expect(molarMass("Fe2")).toBeCloseTo(111.69, 3);
+    expect(molarMass("NaCl")).toBeCloseTo(58.44, 2);
+  });
+
+  it("tells a lower case formula to capitalize its symbols", () => {
+    try {
+      molarMass("h2o");
+      throw new Error("expected a ToolError");
+    } catch (e) {
+      expect(e).toBeInstanceOf(ToolError);
+      expect((e as ToolError).fix).toMatch(/capital letter/);
+    }
   });
 });

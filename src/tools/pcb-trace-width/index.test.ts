@@ -20,13 +20,13 @@ function getCode(fn: () => unknown): string {
 describe("pcb-trace-width: width-for-current mode", () => {
   it("computes required width for 3A at the default 10C rise, external, 1oz", () => {
     const out = widthFor("current=3");
-    expect(out["Required width (mil)"]).toBe("50.11 mil");
-    expect(out["Required width (mm)"]).toBe("1.2727 mm");
-    expect(out["Cross-section area"]).toBe("69.0 mil2");
+    expect(out["Required width (mil)"]).toBe("53.82 mil");
+    expect(out["Required width (mm)"]).toBe("1.3670 mm");
+    expect(out["Cross-section area"]).toBe("74.2 mil2");
     expect(out["Copper thickness"]).toBe("1 oz (1.378 mil)");
     expect(out["Layer"]).toBe("external");
     expect(out["Temperature rise used"]).toBe("10 C (default)");
-    expect(out["Resistance per length"]).toBe("387 mohm/m (9.83 mohm/in)");
+    expect(out["Resistance per length"]).toBe("360 mohm/m (9.15 mohm/in)");
   });
 
   it("does not mark temperature rise as default when given explicitly", () => {
@@ -47,7 +47,7 @@ describe("pcb-trace-width: width-for-current mode", () => {
     expect(out["Table: 0.5 A"]).toBeDefined();
     expect(out["Table: 1 A"]).toBeDefined();
     expect(out["Table: 10 A"]).toBeDefined();
-    expect(out["Table: 3 A"]).toMatch(/^50\.1 mil/);
+    expect(out["Table: 3 A"]).toMatch(/^53.8 mil/);
   });
 
   it("requires more width for an internal trace than an external trace at the same current", () => {
@@ -61,9 +61,9 @@ describe("pcb-trace-width: width-for-current mode", () => {
   it("adds resistance, voltage drop, and power loss rows when a length is given", () => {
     const out = widthFor("current=3 length=0.1m");
     expect(out["Trace length"]).toBe("0.1000 m (0.328 ft)");
-    expect(out["Total resistance"]).toBe("38.7 mohm");
-    expect(out["Voltage drop"]).toBe("116 mV");
-    expect(out["Power loss"]).toBe("348 mW");
+    expect(out["Total resistance"]).toBe("36.0 mohm");
+    expect(out["Voltage drop"]).toBe("108 mV");
+    expect(out["Power loss"]).toBe("324 mW");
   });
 
   it("omits length rows when no length is given", () => {
@@ -114,7 +114,7 @@ describe("pcb-trace-width: width-for-current mode", () => {
 describe("pcb-trace-width: current-for-width mode", () => {
   it("computes max current for a 20 mil trace at the default 10C rise, external, 1oz", () => {
     const out = currentFor("width=20mil");
-    expect(out["Maximum current"]).toBe("1.617 A");
+    expect(out["Maximum current"]).toBe("1.464 A");
     expect(out["Width used"]).toBe("20.00 mil (0.5080 mm)");
     expect(out["Cross-section area"]).toBe("27.6 mil2");
     expect(out["Temperature rise used"]).toBe("10 C (default)");
@@ -185,5 +185,49 @@ describe("pcb-trace-width: shared parsing", () => {
     expect(
       getCode(() => run("current=3", { mode: "sideways", layer: "external", copperWeight: "1" })),
     ).toBe("bad-option");
+  });
+});
+
+describe("pcb-trace-width: IPC-2221 regression (audit 2026-11-28)", () => {
+  it("sizes an internal 3 A trace at about 140 mil, not thousands", () => {
+    // IPC-2221: A = (I / (k * dT^0.44))^(1/0.725), k = 0.024 internal.
+    // (3 / (0.024 * 10^0.44))^(1/0.725) = 193.0 mil2; / 1.378 mil = 140.1 mil.
+    const out = widthFor("current=3", "internal");
+    const width = Number(out["Required width (mil)"].replace(" mil", ""));
+    expect(width).toBeGreaterThan(139);
+    expect(width).toBeLessThan(141.5);
+    expect(out["Cross-section area"]).toMatch(/^19[23]\.\d mil2$/);
+  });
+
+  it("matches the IPC-2221 external figure of 74.2 mil2 for 3 A at 10 C", () => {
+    expect(widthFor("current=3")["Cross-section area"]).toBe("74.2 mil2");
+  });
+
+  it("round trips width and current through both directions", () => {
+    const amps = Number(
+      currentFor("width=140.1mil", "internal")["Maximum current"].replace(" A", ""),
+    );
+    expect(amps).toBeCloseTo(3, 1);
+  });
+
+  it("follows the keys when the mode option disagrees with them", () => {
+    expect(widthFor("width=20mil")["Maximum current"]).toBe("1.464 A");
+    expect(currentFor("current=3")["Required width (mil)"]).toBe("53.82 mil");
+  });
+
+  it("accepts mm, mil, and in for the trace length", () => {
+    expect(widthFor("current=3 length=50mm")["Trace length"]).toMatch(/^0\.0500 m/);
+    expect(widthFor("current=3 length=2in")["Trace length"]).toMatch(/^0\.0508 m/);
+    expect(widthFor("current=3 length=1000mil")["Trace length"]).toMatch(/^0\.0254 m/);
+  });
+
+  it("reads bare 3A and 20mil tokens", () => {
+    expect(widthFor("3A")["Required width (mil)"]).toBe("53.82 mil");
+    expect(currentFor("20mil")["Maximum current"]).toBe("1.464 A");
+  });
+
+  it("rejects an unknown suffix instead of discarding it", () => {
+    expect(getCode(() => widthFor("current=3X"))).toBe("bad-token");
+    expect(getCode(() => widthFor("current=3 temprise=10Q"))).toBe("bad-token");
   });
 });

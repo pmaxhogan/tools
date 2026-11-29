@@ -43,14 +43,44 @@ export const meta: ToolMeta = {
       ],
     },
   ],
+  fields: [
+    {
+      key: "dbm",
+      label: "Power in dBm",
+      placeholder: "30",
+      unit: "dBm",
+      hint: "Fill in any one box. The rest are worked out from it.",
+    },
+    { key: "dbw", label: "Power in dBW", placeholder: "0", unit: "dBW" },
+    {
+      key: "w",
+      label: "Power in watts",
+      placeholder: "100m",
+      unit: "W",
+      hint: "Prefixes work: 100m is 100 mW, 5u is 5 uW.",
+      aliases: ["watts", "power"],
+    },
+    {
+      key: "vrms",
+      label: "RMS voltage",
+      placeholder: "0.1",
+      unit: "V",
+      hint: "Prefixes work: 10m is 10 mV.",
+      aliases: ["v", "volts"],
+    },
+    { key: "vpp", label: "Peak to peak voltage", placeholder: "10", unit: "V" },
+    { key: "dbuv", label: "Level in dBuV", placeholder: "107", unit: "dBuV" },
+  ],
   examples: [
-    { label: "30 dBm to watts and volts", input: "30dBm" },
-    { label: "100 mW to dBm", input: "100mW" },
+    { label: "30 dBm to watts and volts", input: "dbm=30" },
+    { label: "100 mW to dBm", input: "w=100m" },
+    { label: "0.1 Vrms on a 75 ohm line", input: "vrms=0.1", opts: { impedance: "75" } },
+    { label: "60 dBuV receiver level", input: "dbuv=60" },
   ],
   http: { method: "GET", contentType: "application/json" },
   copy: {
     what: "Converts a single RF power or voltage figure, entered as dBm, dBW, watts (with SI prefixes like mW or uW), Vrms, Vpp, or dBuV, into all the others at once, at a chosen reference impedance of 50, 75, or 600 ohm. A reference table of common dBm values is always shown alongside for a quick sanity check.",
-    how: 'Type a value with its unit attached, like "30dBm", "100mW", "0.1Vrms", or "10Vpp", and pick the reference impedance the voltage figures should use. The result shows the same signal expressed in every supported unit, plus the reference table.',
+    how: 'Fill in whichever one box matches the figure you have, such as 30 in the dBm box or 100m in the watts box, and pick the reference impedance the voltage figures should use. The result shows the same signal expressed in every supported unit, plus the reference table. Choose "Type it instead" to enter a value with its unit attached, like "30dBm", "100mW", "0.1Vrms", or "10Vpp", which is also the form the curl API takes.',
     why: "Most dBm converters handle only power, forcing you to a second site for the voltage side of the same signal. This one covers power and voltage together, including the less common dBuV unit used in EMC and receiver sensitivity work, at whatever impedance your system actually uses, and your inputs never leave your device.",
     faq: [
       {

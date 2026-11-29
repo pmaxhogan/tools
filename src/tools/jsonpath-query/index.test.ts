@@ -72,7 +72,6 @@ describe("jsonpath-query selectors", () => {
     expect(out["Matches"]).toBe("1 match");
     expect(out["Paths"]).toBe("$['store']['bicycle']['color']");
     expect(out["Result"]).toBe('"red"');
-    expect(out["Expression"]).toBe("$.store.bicycle.color");
   });
 
   it("follows a bracket child chain in single and double quotes", () => {

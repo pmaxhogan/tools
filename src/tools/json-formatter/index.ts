@@ -1,9 +1,15 @@
 import { ToolError, type ToolLogic } from "../types";
+import { findJsonError, type JsonSyntaxError } from "./locate";
+import { repairJson, type RepairChange } from "./repair";
+import { sortKeysDeep } from "./tree";
 
 export type JsonToolsMode =
   | "format"
   | "minify"
   | "validate"
+  | "repair"
+  | "json-escape"
+  | "json-unescape"
   | "jwt-decode"
   | "base64-encode"
   | "base64-decode"
@@ -15,6 +21,8 @@ export interface JsonToolsOpts {
   mode: string;
   /** Indent for `format` mode: '2' | '4' | 'tab'. */
   indent?: string;
+  /** Sort every object's keys (format, minify and repair modes). */
+  sortKeys?: boolean | string;
   [key: string]: unknown;
 }
 
@@ -59,19 +67,127 @@ function describeParseError(err: unknown, source: string): ParseFailure {
 const JSON_FIX =
   "Check for a trailing comma, a missing comma or brace, unquoted keys, or single quotes where JSON requires double quotes.";
 
-/** Parse, or throw a ToolError that says exactly where the document broke. */
-function parseJson(source: string): unknown {
+export type ParsedDocument = { ok: true; value: unknown } | { ok: false; error: JsonSyntaxError };
+
+/**
+ * Parses a document without throwing. The engine's own parser does the work
+ * (it is far faster than anything written here); only when it rejects the text
+ * does the strict scanner in locate.ts run, to say exactly where and why in
+ * wording that does not change between browsers.
+ */
+export function parseDocument(source: string): ParsedDocument {
   try {
-    return JSON.parse(source);
+    return { ok: true, value: JSON.parse(source) };
   } catch (err) {
+    const located = findJsonError(source);
+    if (located) return { ok: false, error: located };
+    // The scanner accepted what the engine refused (for example nesting past
+    // the engine's depth limit): fall back to the engine's own description.
     const f = describeParseError(err, source);
-    const where =
-      f.position === undefined
-        ? ""
-        : ` at position ${f.position} (line ${f.line}, column ${f.column})`;
-    throw new ToolError("invalid-json", `${f.reason}${where}.`, JSON_FIX);
+    const offset = f.position ?? 0;
+    return {
+      ok: false,
+      error: {
+        kind: "unexpected",
+        reason: f.reason.replace(/\.$/, ""),
+        hint: JSON_FIX,
+        offset,
+        line: f.line ?? 1,
+        column: f.column ?? 1,
+        lineText: "",
+        caret: 0,
+        repairable: false,
+      },
+    };
   }
 }
+
+/** The one line form of a syntax error, shared by the API and the validate mode. */
+export function describeSyntaxError(error: JsonSyntaxError): string {
+  return `${error.reason} at position ${error.offset} (line ${error.line}, column ${error.column}).`;
+}
+
+/** Parse, or throw a ToolError that says exactly where the document broke. */
+function parseJson(source: string): unknown {
+  const parsed = parseDocument(source);
+  if (parsed.ok) return parsed.value;
+  throw new ToolError("invalid-json", describeSyntaxError(parsed.error), parsed.error.hint);
+}
+
+function wantsSortedKeys(opts: JsonToolsOpts | undefined): boolean {
+  return opts?.sortKeys === true || opts?.sortKeys === "true";
+}
+
+export interface FormatOptions {
+  /** "format" indents, "minify" strips all whitespace. */
+  style: "format" | "minify";
+  /** '2' | '4' | 'tab'; ignored when minifying. */
+  indent?: string;
+  sortKeys?: boolean;
+}
+
+/** Serializes an already parsed value. The panel calls this so it parses once. */
+export function formatValue(value: unknown, options: FormatOptions): string {
+  const ordered = options.sortKeys ? sortKeysDeep(value) : value;
+  if (options.style === "minify") return JSON.stringify(ordered);
+  return JSON.stringify(ordered, null, indentOf(options.indent));
+}
+
+/** Text to a JSON string literal, quotes included. */
+export function escapeJsonString(text: string): string {
+  return JSON.stringify(text);
+}
+
+/**
+ * Makes the inside of a string safe to wrap in quotes: raw line breaks and
+ * tabs become their escapes, and a double quote that is not already escaped
+ * gains a backslash. Existing escape sequences pass through untouched.
+ */
+function quoteBareContents(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === "\\" && i + 1 < raw.length) {
+      out += ch + raw[i + 1];
+      i++;
+    } else if (ch === '"') out += '\\"';
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else out += ch;
+  }
+  return out;
+}
+
+/**
+ * A JSON string literal back to its text. The surrounding quotes are optional,
+ * because the thing people paste is usually the inside of a string lifted out
+ * of a log line.
+ */
+export function unescapeJsonString(raw: string): string {
+  const trimmed = raw.trim();
+  const quoted = trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"');
+  const literal = quoted ? trimmed : `"${quoteBareContents(raw)}"`;
+  const parsed = parseDocument(literal);
+  if (!parsed.ok) {
+    throw new ToolError(
+      "invalid-json-string",
+      `This is not a valid JSON string: ${parsed.error.reason.toLowerCase()}.`,
+      parsed.error.hint,
+    );
+  }
+  if (typeof parsed.value !== "string") {
+    throw new ToolError(
+      "invalid-json-string",
+      "The input is JSON, but not a JSON string.",
+      'Paste a quoted string such as "line one\\nline two", or just its contents.',
+    );
+  }
+  return parsed.value;
+}
+
+export type { JsonSyntaxError, RepairChange };
+export { repairJson };
 
 function indentOf(indent: string | undefined): string | number {
   switch (indent ?? "2") {
@@ -91,7 +207,7 @@ function indentOf(indent: string | undefined): string | number {
  * ------------------------------------------------------------------ */
 
 function bytesToBinary(bytes: Uint8Array): string {
-  // Chunked — spreading a large Uint8Array into fromCharCode blows the stack.
+  // Chunked: spreading a large Uint8Array into fromCharCode blows the stack.
   let out = "";
   const CHUNK = 0x8000;
   for (let i = 0; i < bytes.length; i += CHUNK) {
@@ -194,7 +310,7 @@ function isoFromClaim(value: unknown): string | undefined {
 
 /**
  * Decode (never verify) a JWT: header, payload, signature, plus humanized
- * time claims. Signature verification needs the secret and is out of scope —
+ * time claims. Signature verification needs the secret and is out of scope:
  * treat the payload as untrusted.
  */
 export function decodeJwt(token: string): Record<string, string> {
@@ -248,26 +364,24 @@ function rootTypeOf(value: unknown): string {
   return typeof value;
 }
 
-/** Invalid JSON here is a *result*, not an error — that is the point of the mode. */
+/** Invalid JSON here is a *result*, not an error: that is the point of the mode. */
 export function validateJson(source: string): Record<string, string> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(source);
-  } catch (err) {
-    const f = describeParseError(err, source);
-    const out: Record<string, string> = { Valid: "no", Error: f.reason };
-    if (f.position !== undefined) {
-      out.Position = String(f.position);
-      out.Line = String(f.line);
-      out.Column = String(f.column);
-      const snippet = source
-        .slice(Math.max(0, f.position - 20), f.position + 20)
-        .replace(/\n/g, "\\n");
-      out.Near = snippet;
-    }
-    out.Fix = JSON_FIX;
+  const result = parseDocument(source);
+  if (!result.ok) {
+    const e = result.error;
+    const out: Record<string, string> = {
+      Valid: "no",
+      Error: e.reason,
+      Position: String(e.offset),
+      Line: String(e.line),
+      Column: String(e.column),
+    };
+    const snippet = source.slice(Math.max(0, e.offset - 20), e.offset + 20).replace(/\n/g, "\\n");
+    if (snippet) out.Near = snippet;
+    out.Fix = e.hint;
     return out;
   }
+  const parsed = result.value;
 
   const out: Record<string, string> = {
     Valid: "yes",
@@ -300,9 +414,25 @@ export function run(input: string, opts: JsonToolsOpts): JsonToolsResult {
 
   switch (mode) {
     case "format":
-      return JSON.stringify(parseJson(raw), null, indentOf(opts.indent));
+      // Validate the indent first so a bad option is reported even on bad JSON.
+      indentOf(opts.indent);
+      return formatValue(parseJson(raw), {
+        style: "format",
+        indent: opts.indent,
+        sortKeys: wantsSortedKeys(opts),
+      });
     case "minify":
-      return JSON.stringify(parseJson(raw));
+      return formatValue(parseJson(raw), { style: "minify", sortKeys: wantsSortedKeys(opts) });
+    case "repair":
+      return formatValue(repairJson(raw).value, {
+        style: "format",
+        indent: opts.indent,
+        sortKeys: wantsSortedKeys(opts),
+      });
+    case "json-escape":
+      return escapeJsonString(raw);
+    case "json-unescape":
+      return unescapeJsonString(raw);
     case "validate":
       return validateJson(raw);
     case "jwt-decode":
@@ -327,7 +457,7 @@ export function run(input: string, opts: JsonToolsOpts): JsonToolsResult {
       throw new ToolError(
         "unknown-mode",
         `Unknown mode "${String(opts.mode)}".`,
-        "Pick one of: format, minify, validate, jwt-decode, base64-encode, base64-decode, url-encode, url-decode.",
+        "Pick one of: format, minify, validate, repair, json-escape, json-unescape, jwt-decode, base64-encode, base64-decode, url-encode, url-decode.",
       );
   }
 }

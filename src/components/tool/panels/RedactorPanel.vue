@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
-import { Check, Trash2, Undo2, X } from "lucide-vue-next";
+import { Check, Sparkles, Trash2, Undo2, X } from "lucide-vue-next";
 import type { SelectOptionSpec, ToolMeta } from "@/tools/types";
 import { Button } from "@/components/ui/button";
+import { fetchSampleFile } from "@/lib/sample-file";
 import { Label } from "@/components/ui/label";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Slider } from "@/components/ui/slider";
@@ -332,6 +333,12 @@ async function readFile(file: File) {
   } finally {
     busy.value = false;
   }
+}
+
+/** Loads a bundled sample so a first visit can try the tool without hunting for a file. */
+async function loadSample(): Promise<void> {
+  const file = await fetchSampleFile("sample-photo.jpg", "image/jpeg");
+  if (file) onFiles([file]);
 }
 
 function onFiles(files: File[]) {
@@ -930,7 +937,14 @@ async function downloadExport() {
         label="Drop a screenshot here or click to choose"
         hint="Then drag rectangles over anything sensitive. The pixels underneath are overwritten, not covered. Everything runs in this tab: your files and inputs never leave your device."
         @files="onFiles"
-      />
+      >
+        <template #actions>
+          <Button variant="ghost" size="sm" @click.stop="loadSample">
+            <Sparkles class="size-3.5" aria-hidden="true" />
+            Load sample
+          </Button>
+        </template>
+      </FileDrop>
     </div>
 
     <ErrorBanner

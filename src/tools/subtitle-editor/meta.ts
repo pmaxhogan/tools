@@ -67,6 +67,7 @@ export const meta: ToolMeta = {
     {
       kind: "select",
       id: "format",
+      visibleWhen: { option: "operation", equals: "convert" },
       label: "Convert to",
       default: "vtt",
       options: [
@@ -85,6 +86,7 @@ export const meta: ToolMeta = {
     {
       kind: "text",
       id: "offset",
+      visibleWhen: { option: "operation", equals: "shift" },
       label: "Shift by",
       default: "+0",
       placeholder: "+2.5, -500ms, +1:03, 1500",
@@ -92,6 +94,7 @@ export const meta: ToolMeta = {
     {
       kind: "text",
       id: "first",
+      visibleWhen: { option: "operation", equals: "resync" },
       label: "Resync: correct time of the first cue",
       default: "",
       placeholder: "00:00:12.400",
@@ -99,6 +102,7 @@ export const meta: ToolMeta = {
     {
       kind: "text",
       id: "last",
+      visibleWhen: { option: "operation", equals: "resync" },
       label: "Resync: correct time of the last cue",
       default: "",
       placeholder: "01:48:07.900",
@@ -106,6 +110,7 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "minDuration",
+      visibleWhen: { option: "operation", equals: "clean" },
       label: "Clean: minimum cue length (ms)",
       default: 500,
       min: 0,

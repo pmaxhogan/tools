@@ -158,9 +158,7 @@ describe("temperature", () => {
   });
 
   it("calls a pH 7 solution neutral at 25 degrees", () => {
-    expect(run("pH=6.9985", { temperature: "25" })["Verdict"]).toBe(
-      "Neutral for this temperature",
-    );
+    expect(run("pH=6.9985", { temperature: "25" })["Verdict"]).toBe("Neutral for this temperature");
   });
 });
 
@@ -184,5 +182,34 @@ describe("run", () => {
 
   it("rejects an unknown mode", () => {
     expect(() => run("C=0.1", { mode: "nonsense" })).toThrow(/not a calculation this tool offers/);
+  });
+});
+
+describe("labeled fields", () => {
+  it("every example fills the labeled form with nothing left over", async () => {
+    const { meta } = await import("./meta");
+    const { parseFields: parseForm } = await import("../../lib/fields");
+    for (const example of meta.examples ?? []) {
+      expect(parseForm(example.input ?? "", meta.fields!, meta.fieldsFormat).extras).toEqual([]);
+    }
+  });
+});
+
+describe("audit regressions: notation the mode label itself uses", () => {
+  it("reads bracket notation", () => {
+    expect(parseFields("[H+]=1e-3")).toEqual({ h: 1e-3 });
+    expect(parseFields("[OH-] = 2e-5")).toEqual({ oh: 2e-5 });
+    expect(solvePh("[H+]=1e-3", { mode: "convert" }).ph).toBeCloseTo(3, 10);
+  });
+
+  it("reads a name followed by a space", () => {
+    expect(parseFields("pH 3.5")).toEqual({ ph: 3.5 });
+    expect(parseFields("C 0.1, pKa 4.76").concentration).toBe(0.1);
+  });
+
+  it("reads a bare number in scientific notation as a concentration, not a pH", () => {
+    expect(parseFields("1e-7")).toEqual({ h: 1e-7 });
+    expect(solvePh("1e-7", { mode: "convert" }).ph).toBeCloseTo(7, 10);
+    expect(parseFields("3.4")).toEqual({ ph: 3.4 });
   });
 });

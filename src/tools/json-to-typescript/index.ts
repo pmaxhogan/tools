@@ -1,12 +1,18 @@
 import { ToolError, type ToolLogic } from "../types";
 
 export interface JsonToTypesOpts {
-  /** Output language: 'typescript', 'zod', or 'kotlin'. */
+  /** Output language: 'typescript', 'zod', 'kotlin', or 'json-schema'. */
   target?: string;
   /** Name for the root type. */
   rootName?: string;
   /** A null in the sample makes the property optional as well as nullable. */
   optionalNulls?: boolean;
+  /** TypeScript only: 'interface' (the default) or 'type' aliases. */
+  declaration?: string;
+  /** TypeScript only: mark every property readonly. */
+  readonlyProps?: boolean;
+  /** TypeScript only: prefix each declaration with export. Defaults to true. */
+  exportTypes?: boolean;
   [key: string]: unknown;
 }
 
@@ -135,6 +141,9 @@ interface Ctx {
   order: NamedType[];
   rootTypeName: string;
   optionalNulls: boolean;
+  typeAlias: boolean;
+  readonlyProps: boolean;
+  exported: boolean;
   usesJsonElement: boolean;
   usesSerialName: boolean;
 }
@@ -237,7 +246,11 @@ function comment(notes: string[]): string {
 }
 
 function tsInterface(name: string, obj: ObjShape, ctx: Ctx): string {
-  if (obj.props.size === 0) return `export interface ${name} {}`;
+  const prefix = ctx.exported ? "export " : "";
+  const open = ctx.typeAlias ? `${prefix}type ${name} = {` : `${prefix}interface ${name} {`;
+  const close = ctx.typeAlias ? "};" : "}";
+  if (obj.props.size === 0) return `${open}${close}`;
+  const ro = ctx.readonlyProps ? "readonly " : "";
   const lines: string[] = [];
   for (const [key, info] of obj.props) {
     const shape = info.shape;
@@ -245,15 +258,17 @@ function tsInterface(name: string, obj: ObjShape, ctx: Ctx): string {
     const optional = missing || (ctx.optionalNulls && shape.types.has("null"));
     const prop = TS_IDENT.test(key) ? key : JSON.stringify(key);
     lines.push(
-      `  ${prop}${optional ? "?" : ""}: ${tsType(shape, ctx)};${comment(notesFor(shape))}`,
+      `  ${ro}${prop}${optional ? "?" : ""}: ${tsType(shape, ctx)};${comment(notesFor(shape))}`,
     );
   }
-  return `export interface ${name} {\n${lines.join("\n")}\n}`;
+  return `${open}\n${lines.join("\n")}\n${close}`;
 }
 
 function emitTypescript(root: Shape, ctx: Ctx): string {
   const blocks: string[] = [];
-  if (!root.obj) blocks.push(`export type ${ctx.rootTypeName} = ${tsType(root, ctx)};`);
+  if (!root.obj) {
+    blocks.push(`${ctx.exported ? "export " : ""}type ${ctx.rootTypeName} = ${tsType(root, ctx)};`);
+  }
   for (const named of ctx.order) blocks.push(tsInterface(named.name, named.obj, ctx));
   return `${blocks.join("\n\n")}\n`;
 }
@@ -398,7 +413,98 @@ function emitKotlin(root: Shape, ctx: Ctx): string {
 /* Entry point                                                                 */
 /* -------------------------------------------------------------------------- */
 
-const TARGETS = new Set(["typescript", "zod", "kotlin"]);
+/* -------------------------------------------------------------------------- */
+/* JSON Schema                                                                 */
+/* -------------------------------------------------------------------------- */
+
+type JsonSchema = Record<string, unknown>;
+
+/** One inline draft 2020-12 schema for a shape. Objects nest rather than use $defs. */
+function schemaFor(shape: Shape, ctx: Ctx): JsonSchema {
+  const variants: JsonSchema[] = [];
+  if (shape.types.has("string")) {
+    variants.push(
+      isDateShape(shape) ? { type: "string", format: "date-time" } : { type: "string" },
+    );
+  }
+  if (shape.types.has("number")) variants.push({ type: shape.nums.allInt ? "integer" : "number" });
+  if (shape.types.has("boolean")) variants.push({ type: "boolean" });
+  if (shape.types.has("object") && shape.obj) {
+    const properties: Record<string, JsonSchema> = {};
+    const required: string[] = [];
+    for (const [key, info] of shape.obj.props) {
+      properties[key] = schemaFor(info.shape, ctx);
+      const missing = info.present < shape.obj.samples;
+      const optional = missing || (ctx.optionalNulls && info.shape.types.has("null"));
+      if (!optional) required.push(key);
+    }
+    const object: JsonSchema = { type: "object", properties };
+    if (required.length > 0) object.required = required;
+    variants.push(object);
+  }
+  if (shape.types.has("array")) {
+    variants.push({
+      type: "array",
+      items: shape.elem && shape.elem.types.size > 0 ? schemaFor(shape.elem, ctx) : {},
+    });
+  }
+  if (shape.types.has("null")) variants.push({ type: "null" });
+  if (variants.length === 0) return {};
+  if (variants.length === 1) return variants[0]!;
+  // All plain scalars collapse to the compact type-array form.
+  if (variants.every((v) => Object.keys(v).length === 1 && typeof v.type === "string")) {
+    return { type: variants.map((v) => v.type) };
+  }
+  return { anyOf: variants };
+}
+
+function emitJsonSchema(root: Shape, ctx: Ctx): string {
+  const schema: JsonSchema = {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    title: ctx.rootTypeName,
+    ...schemaFor(root, ctx),
+  };
+  return `${JSON.stringify(schema, null, 2)}\n`;
+}
+
+const TARGETS = new Set(["typescript", "zod", "kotlin", "json-schema"]);
+
+export interface JsonErrorPosition {
+  /** 1-based line. */
+  line: number;
+  /** 1-based column. */
+  column: number;
+}
+
+function offsetToPosition(text: string, offset: number): JsonErrorPosition {
+  const clamped = Math.max(0, Math.min(offset, text.length));
+  let line = 1;
+  let lineStart = 0;
+  for (let i = text.indexOf("\n"); i !== -1 && i < clamped; i = text.indexOf("\n", i + 1)) {
+    line += 1;
+    lineStart = i + 1;
+  }
+  return { line, column: clamped - lineStart + 1 };
+}
+
+/**
+ * Where `text` stops being valid JSON, or null when it parses. Engines word
+ * the failure differently (V8 gives "at position 11", Firefox "at line 3
+ * column 1"); an explicit line and column wins when both are present.
+ */
+export function jsonErrorPosition(text: string): JsonErrorPosition | null {
+  try {
+    JSON.parse(text);
+    return null;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const lineCol = /line (\d+) column (\d+)/.exec(message);
+    if (lineCol) return { line: Number(lineCol[1]), column: Number(lineCol[2]) };
+    const position = /position (\d+)/.exec(message);
+    if (position) return offsetToPosition(text, Number(position[1]));
+    return offsetToPosition(text, text.length);
+  }
+}
 
 function parseJson(raw: string): unknown {
   try {
@@ -428,7 +534,7 @@ export function run(input: string, opts: JsonToTypesOpts): string {
     throw new ToolError(
       "bad-target",
       `Unknown target "${target}".`,
-      "Choose typescript, zod, or kotlin.",
+      "Choose typescript, zod, kotlin, or json-schema.",
     );
   }
 
@@ -445,12 +551,16 @@ export function run(input: string, opts: JsonToTypesOpts): string {
     order,
     rootTypeName,
     optionalNulls,
+    typeAlias: String(opts.declaration ?? "interface") === "type",
+    readonlyProps: opts.readonlyProps === true,
+    exported: opts.exportTypes !== false,
     usesJsonElement: false,
     usesSerialName: false,
   };
 
   if (target === "zod") return emitZod(root, ctx);
   if (target === "kotlin") return emitKotlin(root, ctx);
+  if (target === "json-schema") return emitJsonSchema(root, ctx);
   return emitTypescript(root, ctx);
 }
 

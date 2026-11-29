@@ -30,6 +30,58 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "application/json",
+  fieldsFormat: { separator: "comma" },
+  fields: [
+    {
+      key: "formula",
+      label: "Compound formula",
+      placeholder: "NaCl",
+      hint: "Hydrates work too, such as CuSO4.5H2O.",
+      bare: true,
+    },
+    {
+      key: "C",
+      label: "Concentration",
+      placeholder: "0.5 M",
+      hint: "Give any two of concentration, volume and mass.",
+      aliases: ["m", "conc", "concentration", "molarity", "target"],
+    },
+    {
+      key: "V",
+      label: "Volume",
+      placeholder: "250 mL",
+      aliases: ["vol", "volume"],
+    },
+    {
+      key: "mass",
+      label: "Mass of solute",
+      placeholder: "18 g",
+      hint: "Leave blank to get the grams to weigh.",
+      aliases: ["grams", "weight", "g"],
+    },
+    {
+      key: "molarMass",
+      label: "Molar mass override",
+      placeholder: "58.44",
+      unit: "g/mol",
+      hint: "Optional. For a compound the formula box cannot read.",
+      aliases: ["molar-mass", "mw", "fw"],
+    },
+    {
+      key: "density",
+      label: "Solution density",
+      placeholder: "1.04 g/mL",
+      hint: "Optional. Adds molality, percent w/w and mole fraction.",
+      aliases: ["rho", "d"],
+    },
+    {
+      key: "purity",
+      label: "Assay purity",
+      placeholder: "97%",
+      hint: "Optional. Scales up the weighing step.",
+      aliases: ["assay"],
+    },
+  ],
   options: [
     {
       kind: "number",
@@ -40,7 +92,15 @@ export const meta: ToolMeta = {
       max: 12,
       step: 1,
     },
-    { kind: "number", id: "decimals", label: "Decimal places", default: 4, min: 0, max: 8, step: 1 },
+    {
+      kind: "number",
+      id: "decimals",
+      label: "Decimal places",
+      default: 4,
+      min: 0,
+      max: 8,
+      step: 1,
+    },
   ],
   examples: [
     { label: "Weigh out a 0.5 M salt solution", input: "NaCl, C=0.5 M, V=250 mL" },
@@ -53,7 +113,7 @@ export const meta: ToolMeta = {
   http: { method: "GET", contentType: "application/json" },
   copy: {
     what: "Turns a compound, a target concentration and a volume into the number of grams to weigh, or runs the same relationship backwards to give the concentration from a mass or the volume from a target. The molar mass comes from the formula you type, hydrates and nested brackets included, or from a molarMass override for anything the parser cannot read. Alongside the answer it prints the moles, the mass concentration, percent weight in volume, parts per million, normality at the equivalents you choose, and, once you give a density, the molality, percent weight in weight and mole fraction.",
-    how: "Type the compound then the values you have, for example \"NaCl, C=0.5 M, V=250 mL\". Any two of concentration, volume and mass are enough and the third is worked out. Add purity=97% when your reagent is not pure and the weighing step is scaled up for you, and add density=1.04 g/mL when you want molality, which counts kilograms of solvent rather than liters of solution. The result ends with a three step recipe you can follow at the bench.",
+    how: 'Enter the compound formula, then fill in any two of concentration, volume and mass with their units; the one left blank is worked out. The same thing can be typed on one line under Type it instead, for example "NaCl, C=0.5 M, V=250 mL", which is also what the curl endpoint takes. Add a purity such as 97% when your reagent is not pure and the weighing step is scaled up for you, and add a density such as 1.04 g/mL when you want molality, which counts kilograms of solvent rather than liters of solution. The result ends with a three step recipe you can follow at the bench.',
     why: "Molarity pages elsewhere ask you to pick a compound from a short list, cannot read a hydrate, and quietly assume a density of exactly one when they show molality. This one parses the formula you actually have, states where the molar mass came from, corrects for assay purity, and leaves molality out with an explanation rather than approximating it. It runs entirely in your browser, so your inputs never leave your device.",
     faq: [
       {

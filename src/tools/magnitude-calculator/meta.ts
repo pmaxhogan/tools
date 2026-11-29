@@ -35,6 +35,71 @@ export const meta: ToolMeta = {
   input: "text/plain",
   output: "application/json",
   http: { method: "GET", contentType: "text/plain" },
+  fieldsFormat: { separator: "line", assign: ":" },
+  fields: [
+    {
+      key: "apparent",
+      label: "Apparent magnitude (m)",
+      placeholder: "-1.46",
+      hint: "Give any two of apparent, absolute and distance.",
+      aliases: ["mv", "mag", "magnitude", "app", "apparent magnitude"],
+    },
+    {
+      key: "absolute",
+      label: "Absolute magnitude (M)",
+      placeholder: "1.43",
+      aliases: ["abs", "absmag", "absolute magnitude"],
+    },
+    {
+      key: "distance",
+      label: "Distance",
+      placeholder: "2.64 pc",
+      hint: "With a unit: pc, kpc, ly, kly, au or km.",
+      aliases: ["d", "dist", "r"],
+    },
+    {
+      key: "parallax",
+      label: "Parallax (instead of distance)",
+      placeholder: "379.21 mas",
+      aliases: ["p", "plx"],
+    },
+    {
+      key: "extinction",
+      label: "Extinction",
+      placeholder: "0.3",
+      unit: "mag",
+      hint: "Optional. Dust dimming subtracted from the modulus.",
+      aliases: ["a", "av", "ext"],
+    },
+    {
+      key: "combine",
+      label: "Combine sources",
+      placeholder: "2.0, 3.0, 4.0",
+      hint: "Optional. Magnitudes seen together as one.",
+      aliases: ["combined", "stars", "sum"],
+    },
+    {
+      key: "compare",
+      label: "Compare two magnitudes",
+      placeholder: "-1.46, 0.03",
+      hint: "Optional. Gives the flux ratio.",
+      aliases: ["ratio", "flux ratio"],
+    },
+    {
+      key: "aperture",
+      label: "Telescope aperture",
+      placeholder: "8 in",
+      hint: "Optional. Limiting magnitude and light grasp.",
+      aliases: ["telescope", "scope"],
+    },
+    {
+      key: "size",
+      label: "Angular size",
+      placeholder: "190x60 arcmin",
+      hint: "Optional. With an apparent magnitude, gives surface brightness.",
+      aliases: ["angular", "angular size", "extent"],
+    },
+  ],
   options: [
     {
       kind: "select",
@@ -81,7 +146,7 @@ export const meta: ToolMeta = {
   ],
   copy: {
     what: "Works the distance modulus in whichever direction you have data for. Give any two of apparent magnitude, absolute magnitude and distance and it solves for the third, converts the distance into parsecs, light years, astronomical units and kilometers, and reports the parallax and the V band luminosity relative to the Sun. It also does the four jobs that usually sit on separate pages: the flux ratio between two magnitudes, the single magnitude of several sources seen together, the mean surface brightness of an extended object from its magnitude and angular size, and a rough limiting magnitude and light grasp for a telescope aperture. Interstellar extinction is subtracted from the modulus when you supply it.",
-    how: 'Write one field per line as "name: value". Use "apparent" and "absolute", or the standard symbols with case mattering, so "m: -1.46" is apparent and "M: 1.43" is absolute. Distance takes a unit, so "distance: 2.64 pc", "distance: 25 kly" and "distance: 1 au" all work, and "parallax: 379.21 mas" is accepted instead. Add "extinction: 0.3" for dust, "combine: 2.0, 3.0, 4.0" to add sources together, "compare: -1.46, 0.03" for a flux ratio, "aperture: 8 in" for a telescope, and "size: 190x60 arcmin" for surface brightness.',
+    how: 'Fill in the boxes for what you know and leave the rest blank; any two of apparent magnitude, absolute magnitude and distance give the third. The same input can be typed under Type it instead, one field per line as "name: value", which is also what the curl endpoint takes. There you can use "apparent" and "absolute", or the standard symbols with case mattering, so "m: -1.46" is apparent and "M: 1.43" is absolute. Distance takes a unit, so "distance: 2.64 pc", "distance: 25 kly" and "distance: 1 au" all work, and "parallax: 379.21 mas" is accepted instead. Add "extinction: 0.3" for dust, "combine: 2.0, 3.0, 4.0" to add sources together, "compare: -1.46, 0.03" for a flux ratio, "aperture: 8 in" for a telescope, and "size: 190x60 arcmin" for surface brightness.',
     why: "The astronomy calculators that rank for this are single formula boxes surrounded by ads, each doing one direction of one conversion, so a real question takes four tabs. This one takes the whole problem at once, states which quantity it solved for, and shows the distance in every unit you might need to quote it in. Your files and inputs never leave your device, and nothing is behind a signup. It is also honest about the limiting magnitude rule of thumb, which most pages present as a specification.",
     faq: [
       {

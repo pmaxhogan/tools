@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { run } from "./index";
+import { countSignatures, run } from "./index";
 import { ToolError } from "../types";
+import { meta } from "./meta";
 
 /**
  * Fixtures are written as escapes so the file stays pure ASCII and the exact
@@ -111,5 +112,18 @@ describe("mojibake-fixer", () => {
     } catch (e) {
       expect((e as ToolError).code).toBe("unknown-chain");
     }
+  });
+});
+
+describe("confidence on text whose repair leaves a legitimate lead-range letter", () => {
+  it("is High for the shipped example", () => {
+    const example = meta.examples?.[0];
+    const out = run(example?.input ?? "", { chain: "auto" });
+    expect(out.Confidence).toMatch(/^High/);
+  });
+
+  it("does not count an accented letter before a curly quote as damage", () => {
+    const text = "caf" + String.fromCodePoint(0xe9, 0x2019) + "s";
+    expect(countSignatures(text)).toBe(0);
   });
 });

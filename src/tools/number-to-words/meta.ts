@@ -30,6 +30,9 @@ export const meta: ToolMeta = {
     "convert words to number",
   ],
   input: "text/plain",
+  inputStyle: "line",
+  inputPlaceholder: "1,234,567.89 or one thousand two hundred thirty-four",
+  primaryOutput: ["Output"],
   output: "application/json",
   options: [
     {
@@ -48,10 +51,17 @@ export const meta: ToolMeta = {
     {
       kind: "boolean",
       id: "checkStyle",
+      visibleWhen: { option: "currency", notEquals: "none" },
       label: "Check-writing style (and 45/100)",
       default: false,
     },
-    { kind: "boolean", id: "ordinal", label: "Ordinal (first, second, third)", default: false },
+    {
+      kind: "boolean",
+      id: "ordinal",
+      label: "Ordinal (first, second, third)",
+      default: false,
+      visibleWhen: { option: "currency", equals: "none" },
+    },
   ],
   examples: [
     { label: "Whole number", input: "1234" },

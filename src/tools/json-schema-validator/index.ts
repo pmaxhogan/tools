@@ -19,7 +19,54 @@ interface ParsedInput {
 
 const WRAPPER_EXAMPLE = '{"schema": {"type": "object"}, "data": {}}';
 
-/** Parse the single input box: a JSON object with exactly "schema" and "data" keys. */
+/** Parse one of the two page boxes, naming the box in the error. */
+function parsePane(raw: string, which: "schema" | "document"): unknown {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) {
+    throw new ToolError(
+      which === "schema" ? "empty-schema" : "empty-document",
+      which === "schema" ? "The schema box is empty." : "The document box is empty.",
+      which === "schema"
+        ? 'Paste a JSON Schema, for example {"type": "object", "required": ["name"]}.'
+        : 'Paste the JSON document to check, for example {"name": "Ada"}.',
+    );
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    throw new ToolError(
+      "invalid-json",
+      `The ${which} is not valid JSON: ${detail}`,
+      `Fix the syntax in the ${which === "schema" ? "Schema" : "Document"} box and it will validate as you type.`,
+    );
+  }
+}
+
+/** Pretty JSON for a pane, or an empty string when the value is absent. */
+function paneText(value: unknown): string {
+  return value === undefined ? "" : JSON.stringify(value, null, 2);
+}
+
+/**
+ * The two panes (schema, document) for the single wrapper string, for the page
+ * restoring an old shared link. Never throws: anything that is not a wrapper
+ * object lands whole in the document pane.
+ */
+export function splitInput(input: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(input ?? "");
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const obj = parsed as Record<string, unknown>;
+      if ("schema" in obj || "data" in obj) return [paneText(obj.schema), paneText(obj.data)];
+    }
+  } catch {
+    // Not JSON at all: fall through and hand the text back untouched.
+  }
+  return ["", input ?? ""];
+}
+
+/** Parse the single string form: a JSON object with exactly "schema" and "data" keys. */
 function parseInput(raw: string): ParsedInput {
   const trimmed = (raw ?? "").trim();
   if (!trimmed) {
@@ -99,8 +146,27 @@ function formatRows(errors: OutputUnit[]): SchemaResult {
   return rows;
 }
 
-export function run(input: string, opts: SchemaOpts): SchemaResult {
-  const { schema, data } = parseInput(input);
+/**
+ * `input` is either the two texts as `[schema, document]` (what the page
+ * sends) or the single wrapper string `{"schema": ..., "data": ...}` that the
+ * curl API and pipelines use.
+ */
+export function run(input: string | string[], opts: SchemaOpts): SchemaResult {
+  let schema: unknown;
+  let data: unknown;
+  if (Array.isArray(input)) {
+    if (input.join("").trim() === "") {
+      throw new ToolError(
+        "empty-input",
+        "Nothing to validate yet.",
+        "Paste a JSON Schema in the first box and the document to check in the second.",
+      );
+    }
+    schema = parsePane(input[0] ?? "", "schema");
+    data = parsePane(input[1] ?? "", "document");
+  } else {
+    ({ schema, data } = parseInput(input));
+  }
 
   const draft = (opts.draft || "2020-12") as SchemaDraft;
   const shortCircuit = Boolean(opts.shortCircuit);
@@ -113,7 +179,7 @@ export function run(input: string, opts: SchemaOpts): SchemaResult {
     throw new ToolError(
       "invalid-schema",
       `The schema could not be compiled: ${detail}`,
-      'Check that "schema" is a valid JSON Schema object for the selected draft.',
+      "Check that the schema is a valid JSON Schema object for the selected draft.",
     );
   }
 
@@ -132,4 +198,4 @@ export function run(input: string, opts: SchemaOpts): SchemaResult {
   };
 }
 
-export default { run } satisfies ToolLogic<string, SchemaResult, SchemaOpts>;
+export default { run, splitInput } satisfies ToolLogic<string | string[], SchemaResult, SchemaOpts>;

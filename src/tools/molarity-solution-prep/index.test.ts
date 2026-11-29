@@ -138,3 +138,22 @@ describe("run", () => {
     expect(out["Parts per million"]).toBe("10000.00 ppm (mg per liter)");
   });
 });
+
+describe("audit regressions", () => {
+  it("does not print the mass twice when it is already in grams", () => {
+    const out = run("NaCl, C=0.5 M, V=250 mL", {});
+    expect(out["Mass of solute"]).toMatch(/^[\d.]+ g$/);
+  });
+
+  it("refuses a zero volume when solving for the mass", () => {
+    expect(() => run("NaCl, C=0.5 M, V=0 mL", {})).toThrow(/volume of zero/);
+  });
+
+  it("every example fills the labeled form with nothing left over", async () => {
+    const { meta } = await import("./meta");
+    const { parseFields: parseForm } = await import("../../lib/fields");
+    for (const example of meta.examples ?? []) {
+      expect(parseForm(example.input ?? "", meta.fields!, meta.fieldsFormat).extras).toEqual([]);
+    }
+  });
+});

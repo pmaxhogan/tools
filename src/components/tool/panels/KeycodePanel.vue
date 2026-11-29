@@ -115,6 +115,10 @@ onUnmounted(() => window.removeEventListener("keydown", handleKeyDown));
       <div aria-live="polite" class="flex flex-col items-center gap-4">
         <template v-if="currentLabel === null">
           <p class="text-muted-foreground">Press any key</p>
+          <p class="hidden max-w-xs text-xs text-muted-foreground pointer-coarse:block">
+            This tool reads a physical keyboard. On a phone or tablet, connect one over Bluetooth or
+            USB; an on-screen keyboard does not report real key codes.
+          </p>
         </template>
         <template v-else>
           <kbd

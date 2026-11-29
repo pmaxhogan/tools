@@ -170,8 +170,8 @@ describe("capacitor-code-decoder: encode", () => {
     expectToolError(() => encode("-5nF"), "bad-value");
   });
 
-  it("throws bad-value for a value too small to represent (under about 1 pF)", () => {
-    expectToolError(() => encode("0.1pF"), "bad-value");
+  it("throws bad-value for a value too small to represent (under 0.1 pF)", () => {
+    expectToolError(() => encode("0.01pF"), "bad-value");
   });
 
   it("throws bad-value for a value too large to represent (whole farads)", () => {
@@ -191,5 +191,48 @@ describe("capacitor-code-decoder: mode handling", () => {
 
   it("throws bad-option for an unrecognized mode", () => {
     expectToolError(() => run("104", { mode: "transmogrify" }), "bad-option");
+  });
+});
+
+describe("capacitor-code-decoder: audit regressions (2026-11-28)", () => {
+  it("reads multiplier digit 8 as x0.01 (EIA-198), not 10^8", () => {
+    // 108 = 10 x 0.01 pF = 0.1 pF; 478 = 47 x 0.01 pF = 0.47 pF.
+    expect(decode("108")["Value in pF"]).toBe("0.1 pF");
+    expect(decode("478")["Value in pF"]).toBe("0.47 pF");
+    expect(decode("108")["EIA-198 breakdown"]).toContain("10 x 0.01 pF");
+  });
+
+  it("still reads digit 9 as x0.1 and digit 7 as 10^7", () => {
+    expect(decode("339")["Value in pF"]).toBe("3.3 pF");
+    expect(decode("107")["Value in uF"]).toBe("100 uF");
+  });
+
+  it("keeps small values exact in uF and nF", () => {
+    expect(decode("4R7")["Value in uF"]).toBe("0.0000047 uF");
+    expect(decode("339")["Value in uF"]).toBe("0.0000033 uF");
+    expect(decode("229")["Value in nF"]).toBe("0.0022 nF");
+  });
+
+  it("rejects a zero code instead of reporting infinite reactance", () => {
+    expectToolError(() => decode("0"), "bad-code");
+    expectToolError(() => decode("000"), "bad-code");
+  });
+
+  it("encodes sub-picofarad values with the x0.01 digit and round trips", () => {
+    const out = encode("0.47pF");
+    expect(out["Nearest EIA-198 code"]).toBe("478");
+    expect(decode("478")["Value in pF"]).toBe("0.47 pF");
+  });
+
+  it("follows the input when the mode option disagrees with it", () => {
+    expect(decode("4.7uF")["Nearest EIA-198 code"]).toBe("475");
+    expect(encode("104J")["Value in nF"]).toBe("100 nF");
+  });
+
+  it("accepts the keyed form the labeled fields write", () => {
+    expect(decode("code=104J")["Value in nF"]).toBe("100 nF");
+    expect(decode("code=104K voltage=50V")["Voltage rating"]).toBe("50 V");
+    expect(decode("value=4.7uF")["Nearest EIA-198 code"]).toBe("475");
+    expect(encode("code=229")["Value in pF"]).toBe("2.2 pF");
   });
 });

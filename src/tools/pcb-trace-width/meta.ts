@@ -93,6 +93,38 @@ export const meta: ToolMeta = {
       ],
     },
   ],
+  fields: [
+    {
+      key: "current",
+      label: "Current",
+      placeholder: "3",
+      unit: "A",
+      hint: "For Width for a current.",
+      aliases: ["i", "amps", "a"],
+    },
+    {
+      key: "width",
+      label: "Trace width",
+      placeholder: "20mil",
+      hint: "For Current for a width. Units: mil or mm.",
+      aliases: ["w"],
+    },
+    {
+      key: "temprise",
+      label: "Temperature rise",
+      placeholder: "10",
+      unit: "C",
+      hint: "Optional. Defaults to 10 C.",
+      aliases: ["dt", "rise", "deltat"],
+    },
+    {
+      key: "length",
+      label: "Trace length",
+      placeholder: "0.1m",
+      hint: "Optional. Adds resistance, voltage drop, and power loss.",
+      aliases: ["l", "len"],
+    },
+  ],
   examples: [
     {
       label: "Width for 3A, 10C rise, external 1oz",
@@ -104,16 +136,22 @@ export const meta: ToolMeta = {
       input: "width=20mil",
       opts: { mode: "current-for-width" },
     },
+    {
+      label: "5A on an inner layer of 2oz copper, with voltage drop",
+      input: "current=5 temprise=20 length=50mm",
+      opts: { mode: "width-for-current", layer: "internal", copperWeight: "2" },
+    },
   ],
+  primaryOutput: ["Required width (mil)", "Maximum current"],
   http: { method: "GET", contentType: "application/json" },
   copy: {
     what: "Calculates the minimum copper trace width an IPC-2221 PCB needs to carry a target current at a chosen temperature rise, or the maximum current a given trace width can carry. Handles internal and external layers, which dissipate heat differently, copper weights from 0.5 to 2 ounces, and an optional trace length to also estimate resistance, voltage drop, and power loss.",
-    how: "Pick a mode, layer, and copper weight, then type values as key=value tokens. For width-for-current, give a current such as current=3; for current-for-width, give a trace width such as width=20mil or width=0.5mm. Add temprise=10 to set the target temperature rise in degrees C, and length=0.1m or length=4ft to also see resistance, voltage drop, and power loss over that length.",
+    how: 'Pick a mode, layer, and copper weight, then fill in the boxes. For width for a current, enter the current in amps; for current for a width, enter a trace width such as 20mil or 0.5mm. Optionally set the target temperature rise in degrees C, and a trace length such as 0.1m or 4ft to also see resistance, voltage drop, and power loss over that length. Choose "Type it instead" to enter the same values as text, such as current=3 temprise=10 length=0.1m, which is also the form the curl API takes.',
     why: "Most online IPC-2221 calculators only run in one direction and hide the temperature rise assumption, the resistivity baseline, and how far short IPC-2221 falls of the newer IPC-2152 standard. This one computes both directions straight from the formula, includes a reference table across a current range, and your inputs never leave your device.",
     faq: [
       {
         q: "Why does an internal trace need to be wider than an external trace for the same current?",
-        a: "An internal trace is buried inside the board with no direct exposure to air, so it dissipates heat far less efficiently than a trace on the outer surface. IPC-2221 models this with a much smaller constant for internal traces, k = 0.0021 versus k = 0.0647 for external, which the formula turns into a wider required trace for the same current and temperature rise target.",
+        a: "An internal trace is buried inside the board with no direct exposure to air, so it dissipates heat far less efficiently than a trace on the outer surface. IPC-2221 models this with a much smaller constant for internal traces, k = 0.024 versus k = 0.048 for external, which the formula turns into a wider required trace for the same current and temperature rise target.",
       },
       {
         q: "Should I use IPC-2221 or IPC-2152 for my design?",

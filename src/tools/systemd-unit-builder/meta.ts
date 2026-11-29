@@ -95,7 +95,9 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "restartSec",
-      label: "RestartSec (seconds)",
+      label: "RestartSec",
+      unit: "s",
+      hint: "Seconds to wait before a restart.",
       default: 5,
       min: 0,
       max: 300,
@@ -145,15 +147,18 @@ export const meta: ToolMeta = {
     {
       kind: "text",
       id: "environment",
-      label: "Environment vars (KEY=val, one per line)",
+      label: "Environment variables",
       default: "",
-      placeholder: "NODE_ENV=production\nPORT=3000",
+      placeholder: "NODE_ENV=production",
+      multiline: true,
+      hint: "One KEY=value per line.",
     },
     { kind: "boolean", id: "hardening", label: "Add security hardening", default: true },
     { kind: "boolean", id: "timer", label: "Also generate a .timer", default: false },
     {
       kind: "select",
       id: "onCalendar",
+      visibleWhen: { option: "timer", equals: "true" },
       label: "Timer schedule",
       default: "daily",
       options: [
@@ -170,9 +175,15 @@ export const meta: ToolMeta = {
   ],
   examples: [
     {
-      label: "Node app started from a quick-entry command",
-      input: "/usr/bin/node /srv/app/server.js",
-      opts: { exec: "", description: "My Node app" },
+      label: "Node app that restarts on failure",
+      input: "",
+      opts: {
+        exec: "/usr/bin/node /srv/app/server.js",
+        description: "My Node app",
+        user: "app",
+        workingDir: "/srv/app",
+        environment: "NODE_ENV=production",
+      },
     },
     {
       label: "Nightly backup script with a .timer",

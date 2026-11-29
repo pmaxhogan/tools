@@ -156,3 +156,21 @@ describe("cipher-tool", () => {
     ).toThrow(ToolError);
   });
 });
+
+describe("keys and output shape", () => {
+  it("rejects a Caesar key that is not a number instead of assuming 3", () => {
+    expect(() =>
+      run("hello", { cipher: "caesar", mode: "encode", key: "abc" } as never),
+    ).toThrowError(/whole number/);
+  });
+
+  it("still defaults a blank Caesar key to 3", () => {
+    const out = run("abc", { cipher: "caesar", mode: "encode", key: "" } as never);
+    expect(out.Output).toBe("def");
+  });
+
+  it("returns only the derived text, not the chosen cipher and mode", () => {
+    const out = run("abc", { cipher: "rot13", mode: "encode", key: "" } as never);
+    expect(Object.keys(out)).toEqual(["Output"]);
+  });
+});

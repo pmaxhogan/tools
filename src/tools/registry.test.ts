@@ -46,7 +46,7 @@ function objectKeys(source: string, opening: string): string[] {
 /** slug -> tool directory, read from the registry's loader map. */
 function loaderDirs(): Map<string, string> {
   const body = objectBody(
-    read("src/tools/registry.ts"),
+    read("src/tools/loaders.ts"),
     "export const loaders: Record<string, () => Promise<unknown>> = {",
   );
   const matches = body.matchAll(

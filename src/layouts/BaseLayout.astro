@@ -4,17 +4,6 @@ import { ClientRouter } from "astro:transitions";
 import CommandPalette from "@/components/CommandPalette.vue";
 import Sidebar from "@/components/Sidebar.astro";
 import Toaster from "@/components/Toaster.vue";
-import { tools } from "@/tools/registry";
-
-const paletteTools = tools.map((t) => ({
-  slug: t.slug,
-  name: t.name,
-  description: t.description,
-  category: t.category,
-  keywords: t.keywords,
-  searchTerms: t.searchTerms,
-  icon: t.icon,
-}));
 
 export interface Props {
   title: string;
@@ -24,9 +13,15 @@ export interface Props {
   /** JSON-LD object serialized into the page head. */
   jsonLd?: Record<string, unknown>;
   ogImage?: string;
+  /**
+   * Where the skip link lands and what it says. Defaults to the page's
+   * <main id="main-content">; a tool page points it at the tool itself.
+   */
+  skipTo?: { href: string; label: string };
 }
 
-const { title, description, path, jsonLd, ogImage } = Astro.props;
+const { title, description, path, jsonLd, ogImage, skipTo } = Astro.props;
+const skip = skipTo ?? { href: "#main-content", label: "Skip to content" };
 const site = Astro.site ?? new URL("https://tools.maxhogan.dev");
 const canonical = new URL(path ?? Astro.url.pathname, site).href;
 const og = ogImage ? new URL(ogImage, site).href : undefined;
@@ -106,12 +101,77 @@ const og = ogImage ? new URL(ogImage, site).href : undefined;
         html.style.setProperty("--sidebar-w", width + "rem");
       }
       applyHtmlState();
+
+      // The Pinned and Recent shortcut blocks (sidebar list, home grid) come
+      // from localStorage, so the static HTML cannot contain them and they
+      // used to pop in at hydration, pushing every category below them down.
+      // This sizes a placeholder before paint; the islands render it until
+      // they mount, then swap it for the real blocks in the same frame.
+      // Sidebar rows are fixed height, so that reserve is exact. Home cards
+      // vary with their description, so that one is a close estimate.
+      // Keys and caps mirror src/lib/favorites.ts, src/lib/recent-tools.ts,
+      // SidebarNav.vue (5 recent rows) and HomeGrid.vue (6 recent cards).
+      function applyShortcutReserve() {
+        const html = document.documentElement;
+        const list = (key) => {
+          try {
+            const parsed = JSON.parse(localStorage.getItem(key) || "[]");
+            return Array.isArray(parsed) ? parsed.filter((s) => typeof s === "string") : [];
+          } catch {
+            return [];
+          }
+        };
+        const pinned = list("favorite-tools").length;
+        const recent = list("recent-tools");
+        // A tool page records itself as recent once its island mounts, and the
+        // sidebar counts it from the start, so the reserve has to as well.
+        const slug = location.pathname.replace(/^\/+|\/+$/g, "");
+        const isToolPage = slug !== "" && slug !== "share" && !slug.includes("/");
+        const sidebarRecent = Math.min(
+          5,
+          recent.length + (isToolPage && !recent.includes(slug) ? 1 : 0),
+        );
+        // Per block: 1.75rem heading plus the 1.25rem gap it adds above the
+        // next block; per row: 2rem.
+        const sidebarBlocks = (pinned ? 1 : 0) + (sidebarRecent ? 1 : 0);
+        html.style.setProperty(
+          "--sb-shortcuts-h",
+          sidebarBlocks * 3 + (pinned + sidebarRecent) * 2 + "rem",
+        );
+
+        let home = 0;
+        if (slug === "") {
+          const cols = matchMedia("(min-width: 1024px)").matches
+            ? 3
+            : matchMedia("(min-width: 640px)").matches
+              ? 2
+              : 1;
+          // Per block: 2.5rem gap, 1rem heading, 0.75rem under it, then rows of
+          // roughly 7.75rem cards with 1rem between them.
+          for (const count of [pinned, Math.min(6, recent.length)]) {
+            if (!count) continue;
+            const rows = Math.ceil(count / cols);
+            home += 4.25 + rows * 7.75 + (rows - 1);
+          }
+        }
+        html.style.setProperty("--home-shortcuts-h", home + "rem");
+      }
+      applyShortcutReserve();
+
       // document persists across swaps and this inline script is deduped by the
-      // router, so this listener binds exactly once.
+      // router, so these listeners bind exactly once.
       document.addEventListener("astro:after-swap", applyHtmlState);
+      document.addEventListener("astro:after-swap", applyShortcutReserve);
     </script>
   </head>
   <body class="min-h-dvh bg-background font-sans text-foreground antialiased">
+    {
+      /* First tab stop on every page: without it a keyboard user walks the
+         whole tool list (several hundred links) before reaching the page. A
+         plain in-page anchor, so it needs no script and survives view
+         transitions because each page renders its own. */
+    }
+    <a href={skip.href} class="skip-link">{skip.label}</a>
     <div class="flex">
       <Sidebar />
       <div class="min-w-0 flex-1">
@@ -180,10 +240,35 @@ const og = ogImage ? new URL(ogImage, site).href : undefined;
         });
         // The button is fresh after every swap; re-sync its aria-expanded.
         document.addEventListener("astro:page-load", sync);
+
+        // A view transition swaps the page but leaves focus on <body>, so the
+        // next Tab would start over at the top of the tool list. Land on the
+        // new page's content instead (the same spot the skip link targets).
+        // Not on the very first load, where the browser's own focus handling
+        // (and an in-page #hash) is already right.
+        // astro:after-swap only fires for a client-side navigation, which is
+        // what tells the two cases apart.
+        let swapped = false;
+        document.addEventListener("astro:after-swap", () => {
+          swapped = true;
+        });
+        document.addEventListener("astro:page-load", () => {
+          if (!swapped) return;
+          swapped = false;
+          if (location.hash) return;
+          // #tool sits inside #main-content, so a combined selector would
+          // return the outer one, which is not focusable on a tool page.
+          const target = document.getElementById("tool") ?? document.getElementById("main-content");
+          target?.focus({ preventScroll: true });
+        });
         sync();
       })();
     </script>
-    <CommandPalette client:idle tools={paletteTools} />
+    {
+      /* No `tools` prop: the palette adopts the list the sidebar island already
+         carries (window.__toolIndex), so it is not serialized into the page twice. */
+    }
+    <CommandPalette client:idle />
     {
       /*
        * One toast renderer for the whole site. Every island imports the same
@@ -197,7 +282,52 @@ const og = ogImage ? new URL(ogImage, site).href : undefined;
     <Toaster client:idle transition:persist="toaster" />
     <script>
       if (import.meta.env.PROD && "serviceWorker" in navigator) {
-        navigator.serviceWorker.register("/sw.js");
+        const sw = navigator.serviceWorker;
+        const hadController = sw.controller !== null;
+        let updated = false;
+
+        sw.register("/sw.js");
+
+        // First visit: this page loaded before any worker controlled it, so
+        // nothing it fetched is cached yet. Once the worker takes over, hand it
+        // the list so this very page (and tool) works offline next time.
+        const warm = () => {
+          sw.controller?.postMessage({
+            type: "warm",
+            urls: [
+              location.pathname,
+              ...performance.getEntriesByType("resource").map((entry) => entry.name),
+            ],
+          });
+        };
+
+        sw.addEventListener("controllerchange", () => {
+          if (hadController) {
+            // A new deploy just took over a page built by the previous one.
+            // Reloading here could throw away what the visitor has typed, so
+            // the page is left alone and the NEXT in-site navigation becomes a
+            // full load, which picks up the new HTML and its new chunks.
+            updated = true;
+          } else {
+            warm();
+          }
+        });
+
+        document.addEventListener("astro:before-preparation", (event) => {
+          if (!updated) return;
+          event.preventDefault();
+          location.href = (event as Event & { to: URL }).to.href;
+        });
+
+        // A lazy chunk from the previous deploy that the server no longer has.
+        // Reload once to get the current build; the timestamp stops a loop if
+        // the chunk is missing for some other reason.
+        window.addEventListener("vite:preloadError", () => {
+          const last = Number(sessionStorage.getItem("chunk-reload") ?? 0);
+          if (Date.now() - last < 30_000) return;
+          sessionStorage.setItem("chunk-reload", String(Date.now()));
+          location.reload();
+        });
       }
     </script>
   </body>

@@ -147,3 +147,17 @@ describe("subnet-calculator", () => {
     }
   });
 });
+
+describe("split rounding", () => {
+  it("says when the requested count was rounded up to a power of two", () => {
+    const out = run("10.20.4.0/22", { split: 3 });
+    expect(out["Split"]).toBe(
+      "4 subnets of /24 (asked for 3, rounded up to the next power of two)",
+    );
+    expect(out["Subnet 4"]).toBe("10.20.7.0/24");
+  });
+
+  it("adds no rounding note for an exact power of two", () => {
+    expect(run("10.0.0.0/24", { split: 4 })["Split"]).toBe("4 subnets of /26");
+  });
+});

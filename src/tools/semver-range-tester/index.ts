@@ -435,17 +435,25 @@ export function run(input: string, opts: SemverRangeTesterOpts): SemverRangeTest
     );
   }
 
+  // One bad line is flagged and the rest are still tested: a pasted list of
+  // tags usually has a stray "latest" or "v2" in it, and throwing away every
+  // verdict over that one line helps nobody. Only a list with no valid version
+  // at all is an error.
   const versions: SemVer[] = [];
+  const invalid: string[] = [];
   for (const line of lines) {
     const parsed = parseVersion(line);
-    if (!parsed) {
-      throw new ToolError(
-        "bad-version",
-        `"${line}" is not a valid semver version.`,
-        "Versions need all three numbers, as in 1.2.3, with an optional -prerelease and +build.",
-      );
-    }
-    versions.push(parsed);
+    if (parsed) versions.push(parsed);
+    else invalid.push(line);
+  }
+  if (versions.length === 0) {
+    throw new ToolError(
+      "bad-version",
+      invalid.length === 1
+        ? `"${invalid[0]}" is not a valid semver version.`
+        : `None of the ${invalid.length} lines is a valid semver version.`,
+      "Versions need all three numbers, as in 1.2.3, with an optional -prerelease and +build.",
+    );
   }
 
   const sets = parseRange(rangeText, z);
@@ -466,16 +474,22 @@ export function run(input: string, opts: SemverRangeTesterOpts): SemverRangeTest
 
   const sorted = [...versions].sort(compareVersions);
 
-  return {
-    Range: rangeText,
-    "Parsed range": sets.map((set) => set.map((c) => c.text).join(" ")).join(" || "),
-    "In plain English": sets.map(describeSet).join("; or "),
+  // The range itself is not echoed back: it is the visitor's own input, still
+  // on screen in its field. The verdicts come first, since they are the answer.
+  const out: SemverRangeTesterResult = {
     Satisfies: listRow(passing, versions.length),
     "Does not satisfy": listRow(failing, versions.length),
-    "Max satisfying": max ? max.raw : "(none)",
-    "Min satisfying": min ? min.raw : "(none)",
-    Sorted: sorted.map((v) => v.raw).join("\n"),
   };
+  if (invalid.length > 0) {
+    out["Not valid semver"] =
+      `${invalid.length} skipped (versions need all three numbers, as in 1.2.3)\n${invalid.join("\n")}`;
+  }
+  out["In plain English"] = sets.map(describeSet).join("; or ");
+  out["Parsed range"] = sets.map((set) => set.map((c) => c.text).join(" ")).join(" || ");
+  out["Max satisfying"] = max ? max.raw : "(none)";
+  out["Min satisfying"] = min ? min.raw : "(none)";
+  out.Sorted = sorted.map((v) => v.raw).join("\n");
+  return out;
 }
 
 export default { run } satisfies ToolLogic<string, SemverRangeTesterResult, SemverRangeTesterOpts>;

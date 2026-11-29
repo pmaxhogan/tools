@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { run } from "./index";
+import { run, splitInput } from "./index";
+import { meta } from "./meta";
 import { ToolError } from "../types";
 
 const opts = { draft: "2020-12", shortCircuit: false };
@@ -117,5 +118,49 @@ describe("json-schema-validator", () => {
     };
     const out = run(wrap(schema, { a: 1, b: 2 }), { draft: "2020-12", shortCircuit: true });
     expect(out.Result).toBe("Invalid (1 error)");
+  });
+});
+
+describe("two separate texts", () => {
+  const OPTS = { draft: "2020-12", shortCircuit: false };
+  const SCHEMA = '{"type": "object", "required": ["name"]}';
+
+  it("validates [schema, document] the same as the wrapper form", () => {
+    expect(run([SCHEMA, '{"name": "Ada"}'], OPTS)).toEqual({ Result: "Valid" });
+    const out = run([SCHEMA, '{"age": 3}'], OPTS);
+    expect(out.Result).toBe("Invalid (1 error)");
+    expect(out).toEqual(run(`{"schema": ${SCHEMA}, "data": {"age": 3}}`, OPTS));
+  });
+
+  it("names the box that is empty or broken", () => {
+    const code = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (e) {
+        return [(e as ToolError).code, (e as ToolError).message];
+      }
+      return [];
+    };
+    expect(code(() => run(["", ""], OPTS))[0]).toBe("empty-input");
+    expect(code(() => run(["", "{}"], OPTS))[0]).toBe("empty-schema");
+    expect(code(() => run([SCHEMA, ""], OPTS))[0]).toBe("empty-document");
+    const broken = code(() => run([SCHEMA, "{nope"], OPTS));
+    expect(broken[0]).toBe("invalid-json");
+    expect(broken[1]).toContain("document");
+  });
+
+  it("splitInput unwraps the legacy object and never throws", () => {
+    expect(splitInput('{"schema": {"type": "string"}, "data": 5}')).toEqual([
+      '{\n  "type": "string"\n}',
+      "5",
+    ]);
+    expect(splitInput("{not json")).toEqual(["", "{not json"]);
+    expect(splitInput('{"other": 1}')).toEqual(["", '{"other": 1}']);
+  });
+
+  it("ships an example the two boxes can run", () => {
+    const example = meta.examples?.[0];
+    expect(example?.inputs).toHaveLength(2);
+    expect(run(example?.inputs ?? [], OPTS).Result).toBe("Invalid (2 errors)");
   });
 });

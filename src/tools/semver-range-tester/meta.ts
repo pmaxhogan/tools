@@ -31,6 +31,7 @@ export const meta: ToolMeta = {
   icon: "Layers",
   input: "text/plain",
   output: "text/plain",
+  inputPlaceholder: "1.2.3\n2.0.0-beta.1",
   options: [
     {
       kind: "text",

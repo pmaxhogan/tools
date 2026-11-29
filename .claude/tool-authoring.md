@@ -363,3 +363,197 @@ localStorage (`favorite-tools`, `recent-tools`), which rule 7 allows because a
 list of slugs is a preference; content never goes there. `src/lib/prefs.ts`
 owns the read/write/subscribe helpers and fires `prefs-change` so the home
 grid, sidebar, and buttons stay in sync in the same tab.
+
+## Generic shell: several input panes (`meta.inputs`)
+
+For a tool that works on two or more separate texts (an original and a patch,
+a schema and a document, two revisions). Never make a visitor paste both into
+one box around a separator line. `ToolShell.vue` renders one labeled
+`InputPane` per entry, side by side at `lg` and stacked below it, each with its
+own textarea, Open file button, drop target and Clear button.
+
+Worked examples: `src/tools/unified-diff-patch-applier/`,
+`src/tools/oryx-layout-diff/`, `src/tools/json-schema-validator/`.
+
+Recipe:
+
+1. **meta.ts**: add `inputs: ToolInputSpec[]` (`{ id, label, placeholder?,
+accept? }`, two or more). Add `swapInputs: true` only when there are exactly
+   two interchangeable panes (old/new, A/B). Keep `input: "text/plain"` (or the
+   existing text type); panes are text only.
+2. **meta.ts examples**: replace `input: "..."` with `inputs: ["first",
+"second"]`, one text per pane in declaration order. An example with only
+   `input` is ignored on a multi pane tool.
+3. **index.ts `run`**: accept `string | string[]`. An array is the panes, in
+   order, used as they are. A string is the legacy single form (separator line,
+   wrapper object) and keeps working exactly as before, because `/api/<slug>`,
+   the pipelines tool and old shared links still send it. Do not join the
+   panes with the separator and re-split: a document containing the separator
+   line would be cut in the wrong place, which is the bug the panes remove.
+4. **index.ts `splitInput`**: export `splitInput(input: string): string[]`
+   that turns the legacy string into one text per pane and NEVER throws (no
+   separator: return `[input, ""]`). Put it on the default export:
+   `export default { run, splitInput } satisfies ToolLogic<string | string[], Out, Opts>`.
+   The shell calls it to restore a link shared before the panes existed.
+5. **Errors**: reword `ToolError` messages and fixes that told people to paste
+   a separator so they name the boxes instead. The message for the string form
+   (missing separator) stays, for API callers.
+6. **Copy**: `copy.how` and any FAQ answer describe the boxes. The curl form
+   may still be mentioned, accurately, as the API shape.
+7. **Tests**: `run([a, b])` equals the legacy string form; a pane containing
+   the separator line is not split; `splitInput` round trip and no-throw; the
+   example's `inputs` run cleanly.
+
+What the shell does for you: the fragment carries `i.0`, `i.1`, ... (see
+`src/lib/fragment.ts`), all panes or none; an untouched example stays out of
+the URL; Esc and the example chip clear every pane; a pasted file goes to the
+pane focus is in, else the first; the empty-state message renders as a neutral
+hint while every pane is empty. Text carry between tools is off for multi pane
+tools in both directions, because a carried text has no obvious pane. Not
+combinable with `inputOptional`, `fields`, or a byte input (`File`, `image/*`).
+
+## Generic shell: labeled fields over a shorthand (`meta.fields`)
+
+For a calculator whose input box takes `key=value` shorthand ("vin=12 r1=1k
+r2=2k"). The shell shows a labeled form instead of asking the visitor to
+remember key names. The form is only a second view of the same string:
+`src/lib/fields.ts` composes it, so **`run()`, the tests, the curl API, the
+fragment (`#i=...`) and `examples[].input` do not change at all**. A "Type it
+instead" button reveals the raw box, and both stay in sync.
+
+Worked example: `src/tools/voltage-divider/meta.ts`.
+
+Recipe (meta.ts only, plus copy):
+
+1. Read the tool's parser in `index.ts` first. Find the key table (usually
+   `KEY_MAP`) and how it splits tokens. That decides `fieldsFormat`:
+   - splits on `/[\s,]+/`, values have no spaces ("r1=1k"): omit
+     `fieldsFormat` (the default, `separator: "space"`, `assign: "="`).
+   - splits on commas, values keep spaces ("C1=2 M, V2=100 mL"):
+     `fieldsFormat: { separator: "comma" }`.
+   - one pair per line, often `key: value`:
+     `fieldsFormat: { separator: "line", assign: ":" }`.
+2. Add `fields: ToolFieldSpec[]`, one per canonical key, in the order a person
+   would fill them in:
+   `{ key, label, placeholder?, unit?, hint?, options?, aliases?, bare? }`.
+   - `key` is the spelling the form WRITES; it must be one the parser accepts
+     (prefer the spelling the existing examples use, case included).
+   - `aliases`: every other key the parser maps to the same value, so typed or
+     shared text using them still lands in the box. Only list aliases that mean
+     exactly the same thing (do not alias `pka` to `ka` when the parser treats
+     them as different quantities).
+   - `unit` is display only (shown inside the box, read out with the label);
+     the visitor may still type a suffix such as "10k" or "100 mL".
+   - `hint`: one short line, e.g. "Leave blank to solve for it".
+   - `options`: suggested values offered as a completion list; free typing
+     still works.
+   - `bare: true` (at most one field): the value is written first with no key,
+     for shorthands like "NaCl, C=0.5 M".
+3. Check every `examples[].input` parses fully into fields: any token no field
+   claims (a positional value, an unlisted key) is kept, but it forces the raw
+   box open with a note. Rewrite such examples into keyed form if the parser
+   accepts it, or do not migrate the tool.
+4. Do not migrate a tool whose main input is positional ("5.8GHz 10km"),
+   free text, or a single value; fields are for keyed shorthands only. Do not
+   combine with `inputOptional` (that tool already reads options first).
+5. Update `copy.what` / `copy.how`: describe filling in the labeled boxes and
+   leaving the unknown blank, and mention the typed shorthand as the
+   alternative (it is still what the curl API takes). Remove wording such as
+   "not a form".
+6. Gate: `npx vitest run src/tools/<slug> src/lib/fields.test.ts`, eslint and
+   prettier on the meta. Optionally add a case to the tool's test asserting
+   `parseFields(example.input, meta.fields, meta.fieldsFormat).extras` is empty
+   for every example.
+
+Behavior worth knowing: empty boxes are simply left out of the string (which
+is what makes "solve for the missing one" work); a value is cleaned of whatever
+would end its pair early (spaces in the space dialect, commas in the comma
+dialect); the first real edit ends the "example" state like any other input.
+
+## Generic shell: presentation hints a meta can set
+
+All optional, all additive. None of them changes `run()`, the curl API, or the
+URL fragment. They only tell `ToolShell.vue` how to lay the tool out.
+
+### `visibleWhen` on any option: hide controls that do not apply
+
+An option that only matters in one mode must not sit on screen in the others
+with its condition written in parentheses in the label. Give it a rule:
+
+    { kind: "number", id: "words", label: "Word count", default: 4,
+      visibleWhen: { option: "mode", equals: "passphrase" } }
+
+- Shape: `{ option, equals?, notEquals? }`, or an array of those that must ALL
+  hold. `equals` / `notEquals` take one value or a list ("any of these").
+- Values are compared as strings, so `equals: true` and `equals: "true"` both
+  match a switch that is on, and `equals: 8` matches a number option holding 8.
+- A hidden option keeps its value and is still passed to `run()`. Hiding is
+  presentation only, so logic must not rely on a hidden option being reset.
+- An option hidden behind another hidden option is hidden too.
+- Once a label no longer needs its "(X mode)" suffix, remove the suffix.
+- The evaluator is `src/lib/option-visibility.ts` (`isOptionVisible`,
+  `visibleOptions`), pure and tested.
+
+### `inputPlaceholder`: say what to type
+
+The empty box falls back to a sentence chosen by `input` type ("Paste JSON
+here, or drop a .json file"). Set `inputPlaceholder` when a concrete sample is
+clearer: `"10.0.0.0/24 or 192.168.1.5 255.255.255.0"`, `"*/5 * * * *"`.
+
+### `inputStyle: "line"`: one short token
+
+For a tool whose input is a number, a date, a UUID, a CIDR, a dice expression.
+The box is one line tall with no "Open file" button, and Enter runs the tool
+instead of inserting a line break. If someone pastes several lines it grows
+back into the full box by itself, so nothing is hidden. Ignored together with
+`inputs`, `fields`, `inputOptional`, or a byte input.
+
+### `regenerate`: the button under a no-input tool
+
+Only read when `input` is `"none"`.
+
+- unset or `true`: a "Regenerate" button that runs the tool again. Right for
+  anything random.
+- `false`: no button. Set this when the output is fully determined by the
+  options (a calculator), because it already follows them live and a button
+  that changes nothing reads as broken.
+- `"manual"`: the output is random and precious or expensive (a key pair). An
+  option edit does not replace it; the panel says "Options changed. Regenerate
+  to apply them." and waits for the button.
+
+### `outputStyle`: column aligned or drawn text
+
+For a string output only. `"preformatted"` starts the block with wrapping off
+so a table drawn with spaces scrolls sideways on a phone instead of losing its
+alignment. `"art"` does the same and tightens the line height so block
+characters meet (ASCII art, a QR code in half blocks). The shell also turns
+wrapping off by itself when the text plainly looks aligned (`looksAligned` in
+`src/lib/output-text.ts`), so the flag is for the cases that heuristic cannot
+see. Prefer returning a `Record` over drawing a table with spaces.
+
+### `primaryOutput`: the row the visitor came for
+
+For a `Record` output. List the labels of the rows that are the answer (the
+command, the converted value, the hash): `primaryOutput: ["Command"]`. They
+move to the top and take the full width. Do not echo the visitor's own input
+or options back as rows; output only derived values.
+
+### Behavior the shell now guarantees (no meta needed)
+
+- A quick-entry box (`inputOptional`) is never pre-filled with an example: the
+  options above it are the live controls on first load. The open box offers
+  "Load example", and says so while its text is overriding the options.
+- When a mode option changes while the box still holds an untouched example,
+  the shell switches to the example whose `opts` name the new mode, if the
+  tool ships one. So give every mode of a mode-switching tool its own example
+  with that mode in `opts`.
+- Esc never wipes typed text on the first press inside a text field (it only
+  steps focus out). Clearing is the visible Clear button or a second Esc, and
+  either one shows "Input cleared." with Undo.
+- A rejected run keeps the last good output on screen, dimmed, under the
+  error. An exception that is not a `ToolError` is shown as "This input could
+  not be processed." with the raw text in a small mono line, so catch library
+  errors in `run()` and rethrow a `ToolError` with a real message and fix.
+- A number option clamps what it passes to `run()` to `min` / `max` and says
+  "The highest allowed value is N." under the box, so `run()` does not need to
+  throw for a range the option spec already declares.

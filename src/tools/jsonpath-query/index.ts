@@ -731,7 +731,6 @@ export function run(input: string, opts: JsonpathQueryOpts): JsonpathQueryResult
   out["Paths"] =
     shown.length === 0 ? "(none)" : shown.map((node) => formatPath(node.path)).join("\n");
   out["Result"] = JSON.stringify(payload, null, indent);
-  out["Expression"] = expression;
   return out;
 }
 

@@ -35,7 +35,20 @@ function parseWithSuffixes(
   table: { suf: string; toH?: number; toF?: number; mult?: number }[],
   kind: "inductance" | "capacitance" | "frequency",
 ): number {
-  const compact = raw.toLowerCase().replace(/\s+/g, "");
+  let compact = raw.toLowerCase().replace(/\s+/g, "");
+  // A prefix with no unit letter ("100p", "10u", "7.1m") is unambiguous here:
+  // the key already says which quantity it is, so supply the unit.
+  if (/^[\d.]+(p|n|u|µ|m|k|g)?$/.test(compact)) {
+    if (kind === "frequency") compact += "hz";
+    else if (/\d$/.test(compact) === false) compact += kind === "inductance" ? "h" : "f";
+  }
+  if (/^[\d.]+$/.test(compact) && Number(compact) === 0) {
+    throw new ToolError(
+      "impossible",
+      `The ${kind} must be greater than 0.`,
+      "Enter a positive value, or leave it out to solve for it.",
+    );
+  }
   for (const entry of table) {
     if (compact.endsWith(entry.suf)) {
       const num = Number(compact.slice(0, -entry.suf.length));
@@ -119,8 +132,16 @@ function formatEng(value: number, unit: string): string {
     }
   }
   if (!found && abs < 10 ** scales[0].exp) choice = scales[0];
-  const scaled = abs / 10 ** choice.exp;
-  const decimals = scaled < 10 ? 3 : scaled < 100 ? 2 : 1;
+  let scaled = abs / 10 ** choice.exp;
+  let decimals = scaled < 10 ? 3 : scaled < 100 ? 2 : 1;
+  // A value sitting on a prefix boundary (1 uW computed as 999.9999 nW) would
+  // print as "1000.0 nW". If rounding reaches 1000, step up one prefix.
+  const at = scales.indexOf(choice);
+  if (Number(scaled.toFixed(decimals)) >= 1000 && at < scales.length - 1) {
+    choice = scales[at + 1];
+    scaled = abs / 10 ** choice.exp;
+    decimals = scaled < 10 ? 3 : scaled < 100 ? 2 : 1;
+  }
   return `${sign}${scaled.toFixed(decimals)} ${choice.suf}${unit}`;
 }
 

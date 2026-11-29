@@ -120,9 +120,33 @@ function affine(text: string, key: string, mode: "encode" | "decode"): string {
     .join("");
 }
 
+/**
+ * Read a whole-number key. A blank key falls back to the default, but a key
+ * that is not a number is an error: silently reading "abc" as shift 3 gives a
+ * confident answer to a question nobody asked.
+ */
+function parseWholeNumber(key: string, fallback: number, label: string): number {
+  const text = (key ?? "").trim();
+  if (!text) return fallback;
+  if (!/^[+-]?[0-9]+$/.test(text)) {
+    throw new ToolError(
+      "invalid-key",
+      `The ${label} must be a whole number, but the key is "${text}".`,
+      `Type a number such as ${fallback}, or pick the Vigenere cipher to use a word as the key.`,
+    );
+  }
+  return Number.parseInt(text, 10);
+}
+
 function parseRails(key: string): number {
-  const n = Number.parseInt(key, 10);
-  if (!Number.isFinite(n) || n < 2) return 3;
+  const n = parseWholeNumber(key, 3, "rail count");
+  if (n < 2) {
+    throw new ToolError(
+      "invalid-key",
+      `A rail fence needs at least 2 rails, but the key is ${n}.`,
+      "Type a number from 2 to 26.",
+    );
+  }
   return Math.min(n, 26);
 }
 
@@ -374,18 +398,15 @@ export function run(input: string, opts: CipherOpts): CipherResult {
     }
     case "caesar":
     default: {
-      const shiftValue = Number.parseInt(key, 10);
-      const shift = Number.isFinite(shiftValue) ? shiftValue : 3;
+      const shift = parseWholeNumber(key, 3, "Caesar shift");
       output = caesarShift(raw, mode === "decode" ? -shift : shift);
       break;
     }
   }
 
-  return {
-    Cipher: CIPHER_NAMES[cipher]!,
-    Mode: mode === "decode" ? "Decode" : "Encode",
-    Output: output,
-  };
+  // Only the derived text: the cipher and mode are the visitor's own choices,
+  // already on screen in the controls, so echoing them back is noise.
+  return { Output: output };
 }
 
 export default { run } satisfies ToolLogic<string, CipherResult, CipherOpts>;

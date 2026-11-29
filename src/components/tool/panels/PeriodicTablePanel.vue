@@ -346,7 +346,9 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="pt-panel grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px] xl:items-start">
+  <div
+    class="pt-panel grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_360px] xl:items-start"
+  >
     <!-- ----------------------------------------------------------- table -->
     <section
       class="flex flex-col gap-4 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] sm:p-6"

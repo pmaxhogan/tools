@@ -31,6 +31,8 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "application/json",
+  inputStyle: "line",
+  inputPlaceholder: "2026-03-08T01:30, 1700000000, or now",
   options: [
     {
       kind: "select",
@@ -151,9 +153,10 @@ export const meta: ToolMeta = {
     {
       kind: "text",
       id: "add",
-      label: "Add duration (ISO 8601, e.g. P1M2DT3H)",
+      label: "Add duration",
       default: "",
-      placeholder: "P1D",
+      placeholder: "1 month",
+      hint: 'Words like "2 hours 30 minutes", short form like "1h 30m", or ISO 8601 like P1M2DT3H.',
     },
   ],
   examples: [
@@ -165,7 +168,7 @@ export const meta: ToolMeta = {
   ],
   copy: {
     what: "Runs a date or date-time through the Temporal API and shows what it actually means: the Temporal type it parsed into, the exact instant, epoch seconds and milliseconds, the UTC offset, and whether that offset is standard time or daylight saving time. It flags the two DST traps directly, a spring-forward wall-clock time that never happens and a fall-back time that happens twice, and it names the next offset change in the zone. Add an ISO 8601 duration to see calendar-aware math, including the offset the result lands on. Calendar facts come along too: day of week, day of year, ISO week, days in month, and leap year.",
-    how: 'Paste an ISO 8601 value: a date like 2026-03-08, a wall-clock time like 2026-03-08T01:30, an instant like 2026-03-08T12:00:00Z, or a fully zoned string like 2026-03-07T12:00[America/New_York]. Pick the time zone that a bare wall-clock time should be read in. To do date math, type a duration such as P1D, PT90M, or P1M2DT3H in the "Add duration" field. Every row has its own copy button, and the URL updates so you can share the exact case you are looking at.',
+    how: 'Paste an ISO 8601 value: a date like 2026-03-08, a wall-clock time like 2026-03-08T01:30, an instant like 2026-03-08T12:00:00Z, or a fully zoned string like 2026-03-07T12:00[America/New_York]. A Unix timestamp in seconds or milliseconds and the word "now" work too. Pick the time zone that a bare wall-clock time should be read in. To do date math, type a duration such as "1 month", "1h 30m", or P1M2DT3H in the "Add duration" field. Every row has its own copy button, and the URL updates so you can share the exact case you are looking at.',
     why: "This is a curated evaluator, not a code sandbox, so there is nothing to install and nothing to run. Your inputs never leave your device, there is no sign-in, no rate limit, and no ad reading over your shoulder while you debug a scheduling bug. Compared with poking at JavaScript Date in a console, you get the DST answer stated in words rather than inferred from a suspicious offset, and compared with the docs playgrounds you get a permanent URL for the exact edge case you want to send to a teammate.",
     faq: [
       {

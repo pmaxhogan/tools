@@ -38,6 +38,8 @@ export const meta: ToolMeta = {
     "j2000 epoch",
   ],
   input: "text/plain",
+  inputStyle: "line",
+  inputPlaceholder: "2026-08-30 12:00, 8/30/2026, JD 2451545.0, MJD 51544.5 or unix 1234567890",
   output: "application/json",
   http: { method: "GET", contentType: "text/plain" },
   options: [

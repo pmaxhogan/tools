@@ -48,17 +48,50 @@ export const meta: ToolMeta = {
       ],
     },
   ],
+  fields: [
+    {
+      key: "freq",
+      label: "Frequency",
+      placeholder: "5.8GHz",
+      hint: "Units: Hz, kHz, MHz, GHz.",
+      options: ["433MHz", "915MHz", "2.4GHz", "5.8GHz", "24GHz", "60GHz"],
+      aliases: ["f", "frequency"],
+    },
+    {
+      key: "distance",
+      label: "Link distance",
+      placeholder: "10km",
+      hint: "End to end. Units: m, km, ft, mi.",
+      aliases: ["dist", "d", "range"],
+    },
+    {
+      key: "obstacle",
+      label: "Distance to obstacle",
+      placeholder: "4km",
+      hint: "Optional. Measured from the near end.",
+      aliases: ["obstacledistance", "obstacledist", "od"],
+    },
+    {
+      key: "obstacleheight",
+      label: "Obstacle height",
+      placeholder: "12m",
+      hint: "Optional. Adds a clearance check and antenna height.",
+      aliases: ["height", "oh"],
+    },
+  ],
   examples: [
-    { label: "10 km link at 5.8 GHz", input: "5.8GHz 10km" },
+    { label: "10 km link at 5.8 GHz", input: "freq=5.8GHz distance=10km" },
+    { label: "Short 2.4 GHz hop", input: "freq=2.4GHz distance=800m" },
     {
       label: "Obstacle off center",
       input: "freq=915MHz distance=20km obstacle=8km obstacleheight=12m",
     },
   ],
+  primaryOutput: ["First Fresnel zone radius at midpoint"],
   http: { method: "GET", contentType: "application/json" },
   copy: {
-    what: 'Calculates the first Fresnel zone radius at the midpoint of a wireless link (and at a specific obstacle point when given), the 60 percent clearance most link planners target, and the earth bulge that eats into that clearance over distance. Given an obstacle height, it also suggests the antenna height needed for a clear line drawn through that point. Input is plain text like "5.8GHz 10km" or key=value tokens like "freq=915MHz distance=20km obstacle=8km obstacleheight=12m".',
-    how: 'Type a frequency and total link distance, either as bare tokens ("2.4GHz 5km") or as freq= and distance= keys. Add obstacle= for the distance from the near end to an obstruction, and obstacleheight= for its height, to get a clearance check and a recommended antenna height at that point. Pick a k factor of 4/3 for typical atmospheric refraction or 1 for true earth curvature with no correction.',
+    what: "Calculates the first Fresnel zone radius at the midpoint of a wireless link (and at a specific obstacle point when given), the 60 percent clearance most link planners target, and the earth bulge that eats into that clearance over distance. Given an obstacle height, it also suggests the antenna height needed for a clear line drawn through that point. Fill in the frequency and link distance, and the obstacle boxes when there is one.",
+    how: 'Enter a frequency and the total link distance with their units. Add the distance from the near end to an obstruction and its height to get a clearance check and a recommended antenna height at that point. Pick a k factor of 4/3 for typical atmospheric refraction or 1 for true earth curvature with no correction. Choose "Type it instead" to enter the same values as text, either bare ("2.4GHz 5km") or keyed ("freq=915MHz distance=20km obstacle=8km obstacleheight=12m"), which is also the form the curl API takes.',
     why: "Most Fresnel zone calculators only handle the midpoint and skip earth bulge entirely, which matters on longer links where the curvature of the earth itself blocks part of the zone. This one covers the midpoint, an arbitrary obstacle point, and the combined 60 percent clearance plus earth bulge requirement in one pass, with your inputs never leaving your device.",
     faq: [
       {

@@ -9,7 +9,11 @@ import {
   TRANSPARENT_TOKENS,
 } from "./data";
 
-/** The line that splits keymap.c A from keymap.c B in the single input box. */
+/**
+ * The line that splits keymap.c A from keymap.c B when both arrive as one
+ * string (a pipeline step, a link shared before the page had two boxes). The
+ * page itself passes the two files separately.
+ */
 export const SEPARATOR = "=====";
 
 /** A Moonlander LAYOUT macro takes exactly this many keycodes. */
@@ -679,6 +683,17 @@ function renderCsv(
  * run
  * ------------------------------------------------------------------ */
 
+/**
+ * The two panes for a single string, for the page restoring an old shared
+ * link. Never throws: a string with no separator is all side A.
+ */
+export function splitInput(input: string): string[] {
+  const lines = (input ?? "").split("\n");
+  const idx = lines.findIndex((line) => line.replace(/\r$/, "") === SEPARATOR);
+  if (idx === -1) return [input ?? "", ""];
+  return [lines.slice(0, idx).join("\n"), lines.slice(idx + 1).join("\n")];
+}
+
 function splitSides(input: string): [string, string] {
   const lines = input.split("\n");
   const idx = lines.findIndex((line) => line.replace(/\r$/, "") === SEPARATOR);
@@ -686,29 +701,34 @@ function splitSides(input: string): [string, string] {
     throw new ToolError(
       "missing-separator",
       "Could not find the ===== separator line between the two keymap.c files.",
-      "Paste the first keymap.c, then a line with just =====, then the second keymap.c.",
+      "Send the first keymap.c, then a line with just =====, then the second keymap.c.",
     );
   }
   return [lines.slice(0, idx).join("\n"), lines.slice(idx + 1).join("\n")];
 }
 
-export function run(input: string, opts: OryxOpts): string {
-  const text = input ?? "";
+/**
+ * `input` is either the two files as `[a, b]` (what the page sends) or the
+ * single string form with the separator line between them.
+ */
+export function run(input: string | string[], opts: OryxOpts): string {
+  const paired = Array.isArray(input);
+  const text = paired ? input.join("") : (input ?? "");
   if (text.trim() === "") {
     throw new ToolError(
       "empty-input",
       "Nothing to compare.",
-      "Paste the keymap.c from one Download Source zip, a line with just =====, then the keymap.c from the other.",
+      "Put the keymap.c from the older Download Source zip in the first box and the newer one in the second.",
     );
   }
 
-  const [rawA, rawB] = splitSides(text);
+  const [rawA, rawB] = paired ? [input[0] ?? "", input[1] ?? ""] : splitSides(text);
   if (rawA.trim() === "" || rawB.trim() === "") {
-    const side = rawA.trim() === "" ? "A (above the ===== line)" : "B (below the ===== line)";
+    const side = rawA.trim() === "" ? "A (the older keymap.c)" : "B (the newer keymap.c)";
     throw new ToolError(
       "empty-side",
       `Only one keymap.c was given: side ${side} is empty.`,
-      "A diff needs both revisions. Paste the older keymap.c above the ===== line and the newer one below it.",
+      "A diff needs both revisions. Put the older keymap.c in the first box and the newer one in the second.",
     );
   }
 
@@ -734,4 +754,4 @@ export function run(input: string, opts: OryxOpts): string {
     : renderReport(a, b, matching, results, opts);
 }
 
-export default { run } satisfies ToolLogic<string, string, OryxOpts>;
+export default { run, splitInput } satisfies ToolLogic<string | string[], string, OryxOpts>;

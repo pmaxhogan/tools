@@ -51,6 +51,29 @@ export interface SelectOption {
 }
 
 /**
+ * One condition on another option of the same tool, for `visibleWhen`.
+ *
+ * The other option's current value is compared as a string (the way the URL
+ * fragment stores it), so `equals: "true"` matches a boolean switch that is on
+ * and `equals: "8"` matches a number option holding 8. `equals` and
+ * `notEquals` each take one value or a list; a list means "any of these".
+ */
+export interface OptionCondition {
+  /** The `id` of the option this condition reads. */
+  option: string;
+  equals?: string | number | boolean | Array<string | number | boolean>;
+  notEquals?: string | number | boolean | Array<string | number | boolean>;
+}
+
+/**
+ * When the generic panel shows an option. One condition, or a list that must
+ * ALL hold. A hidden option keeps its value and is still passed to `run()`, so
+ * hiding is purely presentation. Evaluated by `isOptionVisible` in
+ * `src/lib/option-visibility.ts`.
+ */
+export type OptionVisibility = OptionCondition | OptionCondition[];
+
+/**
  * A hierarchical category of options for a dropdown. Groups nest recursively:
  * a group may hold leaf `options`, child `groups`, or both. A group carries its
  * own `synonyms`, and the searchable-select matches on the group label and its
@@ -94,6 +117,10 @@ export interface SelectOptionSpec {
    * on a larger one that still reads well as a row.
    */
   ui?: "segmented" | "select";
+  /** One short line of help text under the control (see OptionControl). */
+  hint?: string;
+  /** Show this option only while the condition holds (see OptionVisibility). */
+  visibleWhen?: OptionVisibility;
 }
 
 /**
@@ -121,6 +148,10 @@ export interface TextOptionSpec {
   sensitive?: boolean;
   /** Render a textarea instead of a single line input. */
   multiline?: boolean;
+  /** One short line of help text under the control (see OptionControl). */
+  hint?: string;
+  /** Show this option only while the condition holds (see OptionVisibility). */
+  visibleWhen?: OptionVisibility;
 }
 
 /** Schema-driven options — the generic tool panel renders these controls. */
@@ -135,8 +166,22 @@ export type OptionSpec =
       min?: number;
       max?: number;
       step?: number;
+      /** Unit shown as a suffix inside the box, e.g. "ms" or "px". */
+      unit?: string;
+      /** One short line of help text under the control. */
+      hint?: string;
+      /** Show this option only while the condition holds. */
+      visibleWhen?: OptionVisibility;
     }
-  | { kind: "boolean"; id: string; label: string; default: boolean }
+  | {
+      kind: "boolean";
+      id: string;
+      label: string;
+      default: boolean;
+      hint?: string;
+      /** Show this option only while the condition holds. */
+      visibleWhen?: OptionVisibility;
+    }
   | {
       kind: "slider";
       id: string;
@@ -145,6 +190,12 @@ export type OptionSpec =
       min: number;
       max: number;
       step?: number;
+      /** Unit appended to the live readout, e.g. "%" or "px". */
+      unit?: string;
+      /** One short line of help text under the control. */
+      hint?: string;
+      /** Show this option only while the condition holds. */
+      visibleWhen?: OptionVisibility;
     };
 
 export interface FaqEntry {
@@ -163,10 +214,73 @@ export interface ToolExample {
   label: string;
   /** Text to place in the main input (text/JSON/CSV/HTML tools). */
   input?: string;
+  /**
+   * One text per pane, in `ToolMeta.inputs` order, for a tool that declares
+   * several input panes. Such a tool's examples use this instead of `input`.
+   */
+  inputs?: string[];
   /** Path under public/samples/ for File, image, audio and video tools. */
   file?: string;
   /** Option values to apply with the example (stringified like the fragment). */
   opts?: Record<string, string>;
+}
+
+/**
+ * One pane of a tool that takes several separate texts (an original and a
+ * patch, a schema and a document, two revisions of a file). See
+ * `ToolMeta.inputs`.
+ */
+export interface ToolInputSpec {
+  /** Stable id, unique within the tool. Used for element ids and test hooks. */
+  id: string;
+  /** Visible heading of the pane, e.g. "Original" or "Schema". */
+  label: string;
+  placeholder?: string;
+  /** HTML accept filter for this pane's file picker, e.g. ".json" or ".c,.txt". */
+  accept?: string;
+}
+
+/**
+ * One labeled field of the form the generic panel shows in place of a
+ * shorthand text box. See `ToolMeta.fields`.
+ */
+export interface ToolFieldSpec {
+  /** The key written into the composed input, e.g. "vin" in "vin=12". */
+  key: string;
+  /** Visible label, e.g. "Supply voltage". */
+  label: string;
+  placeholder?: string;
+  /** Short unit shown beside the box, e.g. "V" or "ohm". Display only. */
+  unit?: string;
+  /** One short line under the field, e.g. "Leave blank to solve for it". */
+  hint?: string;
+  /** Suggested values, offered as a completion list. Free typing still works. */
+  options?: string[];
+  /**
+   * Other keys the tool's own parser accepts for this value (case is ignored),
+   * so text someone typed with "vs=12" still lands in the "vin" field.
+   */
+  aliases?: string[];
+  /**
+   * The value is written with no key, ahead of every keyed one (the formula in
+   * "NaCl, C=0.5 M"). At most one field per tool.
+   */
+  bare?: boolean;
+}
+
+/**
+ * How a fields form is written out as the tool's one input string. Defaults
+ * match the most common shorthand, "vin=12 r1=1k r2=2k".
+ */
+export interface ToolFieldsFormat {
+  /** What sits between a key and its value. Default "=". */
+  assign?: "=" | ":";
+  /**
+   * What sits between two pairs. "space" (the default) means values cannot
+   * hold whitespace, so any typed into a field is removed. "comma" and "line"
+   * keep spaces inside a value ("C1=2 M, V2=100 mL").
+   */
+  separator?: "space" | "comma" | "line";
 }
 
 /**
@@ -212,6 +326,67 @@ export interface ToolMeta {
    * `label` on the toggle and `hint` explaining what the box accepts.
    */
   inputOptional?: { label: string; hint: string };
+  /**
+   * Two or more separate text panes instead of the one input box, for a tool
+   * that works on several documents at once. The generic panel renders one
+   * labeled pane per entry and calls `run()` with a `string[]` in this order.
+   *
+   * The tool's `run()` must keep accepting a single string too (the curl API,
+   * pipelines and links shared before the panes existed all send one), and its
+   * logic module exports `splitInput` so the panel can turn such a string back
+   * into panes. Not combinable with `inputOptional`, `fields`, or a byte input.
+   */
+  inputs?: ToolInputSpec[];
+  /** Show a Swap button between the panes. Only for exactly two like panes. */
+  swapInputs?: boolean;
+  /**
+   * The text input is a `key=value` shorthand, so the generic panel shows a
+   * labeled form instead of asking the visitor to remember the keys. The form
+   * composes the same string someone would have typed (see
+   * `src/lib/fields.ts`), so `run()`, the curl API, the URL fragment and the
+   * examples are all unchanged. A "Type it instead" toggle keeps the raw box.
+   */
+  fields?: ToolFieldSpec[];
+  /** How `fields` are written out. Omit for "key=value key=value". */
+  fieldsFormat?: ToolFieldsFormat;
+  /**
+   * Placeholder for the generic panel's main text box, saying what to type:
+   * "10.0.0.0/24 or 192.168.1.5 255.255.255.0", "0 9 * * 1-5". Without it the
+   * panel falls back to a sentence chosen by `input` type ("Paste JSON here").
+   */
+  inputPlaceholder?: string;
+  /**
+   * "line" renders the main text box as a single line with no file button,
+   * for a tool whose input is one short token (a number, a date, a CIDR, a
+   * UUID). It grows back into the full box by itself if someone pastes several
+   * lines. Default "block". Ignored with `inputs`, `fields`, or a byte input.
+   */
+  inputStyle?: "line" | "block";
+  /**
+   * For a tool with no input (`input: "none"`), what the panel's button does.
+   * Unset or `true`: a Regenerate button that runs the tool again (right for
+   * anything random). `false`: no button, because the output is fully
+   * determined by the options and already follows them live. `"manual"`: the
+   * output is random AND expensive or precious (a key pair), so editing an
+   * option does not replace it; only the Regenerate button does.
+   */
+  regenerate?: boolean | "manual";
+  /**
+   * How the generic panel lays out a string output. "preformatted": the rows
+   * are column aligned (a table drawn with spaces), so the block starts with
+   * wrapping off and scrolls sideways instead of breaking the alignment on a
+   * phone. "art": the same, plus a tight line height so block characters meet
+   * (ASCII art, a QR code drawn in half blocks). Without it the panel still
+   * turns wrapping off when the text plainly looks aligned.
+   */
+  outputStyle?: "preformatted" | "art";
+  /**
+   * Labels of the Record output rows that are the answer the visitor came for
+   * (the command, the converted value, the hash). The generic panel moves them
+   * to the top and gives each the full width, instead of leaving the layout to
+   * a length heuristic. Labels that are not in the output are ignored.
+   */
+  primaryOutput?: string[];
   /** Exposed as a stateless curl endpoint. Cheap, pure runs only. */
   http?: { method: "GET" | "POST"; contentType: string };
   /** Gates the UI with an honest message instead of breaking (rule 15). */
@@ -251,6 +426,13 @@ export interface ToolMeta {
  */
 export interface ToolLogic<In = unknown, Out = unknown, Opts = Record<string, unknown>> {
   run(input: In, opts: Opts): Promise<Out> | Out;
+  /**
+   * Only for a tool whose meta declares `inputs`: turns the legacy single
+   * string (the curl API form, an old shared link) into one text per pane.
+   * Must not throw; when the string cannot be split, return it as the first
+   * pane and leave the rest empty.
+   */
+  splitInput?(input: string): string[];
 }
 
 /** Typed, actionable errors (PROJECT.md §3): what went wrong and how to fix it. */

@@ -54,8 +54,20 @@ describe("nato-phonetic-alphabet", () => {
     expect(result.Output).toBe("39");
   });
 
-  it("throws on an unsupported character when encoding", () => {
-    expect(() => run("Hi!", defaultOpts)).toThrow(ToolError);
+  it("reads punctuation out by name instead of aborting", () => {
+    const out = run("Max Hogan 42!", defaultOpts);
+    expect(out.Output).toContain("Mike Alfa X-ray");
+    expect(out.Output).toContain("Exclamation mark");
+    expect(run("N-123", defaultOpts).Output).toContain("Dash");
+  });
+
+  it("spells an accented letter as its base letter", () => {
+    const accented = "caf" + String.fromCodePoint(0xe9);
+    expect(run(accented, defaultOpts).Output).toBe(run("cafe", defaultOpts).Output);
+  });
+
+  it("carries a character with no spoken form through as written", () => {
+    expect(run("a~b", defaultOpts).Output).toContain("~");
   });
 
   it("throws on an unrecognized phonetic word when decoding", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { run } from "./index";
+import { durationFromWords, instantFromShorthand, run } from "./index";
 import { ToolError } from "../types";
 
 const NY = { timeZone: "America/New_York" };
@@ -157,5 +157,40 @@ describe("temporal-playground", () => {
 
   it("is deterministic for the same input", () => {
     expect(run("2026-03-08T01:30", NY)).toEqual(run("2026-03-08T01:30", NY));
+  });
+});
+
+describe("shorthand input", () => {
+  it("reads Unix seconds and milliseconds as an instant", () => {
+    expect(instantFromShorthand("1700000000", 0)?.toString()).toBe("2023-11-14T22:13:20Z");
+    expect(instantFromShorthand("1700000000000", 0)?.toString()).toBe("2023-11-14T22:13:20Z");
+    expect(instantFromShorthand("2026", 0)).toBeNull();
+    expect(
+      run("1700000000", NY)["Epoch seconds"] ?? JSON.stringify(run("1700000000", NY)),
+    ).toContain("1700000000");
+  });
+
+  it("reads now from the injected clock", () => {
+    expect(instantFromShorthand("NOW", 86_400_000)?.toString()).toBe("1970-01-02T00:00:00Z");
+    expect(() => run("now", NY)).not.toThrow();
+  });
+
+  it("reads a duration written in words or short form", () => {
+    expect(durationFromWords("1 month")).toEqual({ months: 1 });
+    expect(durationFromWords("2 hours 30 minutes")).toEqual({ hours: 2, minutes: 30 });
+    expect(durationFromWords("1h 30m")).toEqual({ hours: 1, minutes: 30 });
+    expect(durationFromWords("-3 days")).toEqual({ days: -3 });
+    expect(durationFromWords("P1M")).toBeNull();
+    const out = run("2026-01-31", { ...NY, add: "1 month" });
+    expect(out["After adding"]).toContain("2026-02-28");
+  });
+
+  it("keeps the engine error text out of the message", () => {
+    try {
+      run("not a date", NY);
+      expect.unreachable();
+    } catch (err) {
+      expect((err as ToolError).message).toBe('Could not read "not a date" as a date or time.');
+    }
   });
 });

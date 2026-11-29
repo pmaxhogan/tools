@@ -53,6 +53,17 @@ function parseFrequencyHz(raw: string): number {
   return bare * 1e6;
 }
 
+/** Frequency without eight digits of noise: "5.8 GHz", "915 MHz". */
+function formatFrequency(freqHz: number): string {
+  if (freqHz >= 1e9) return `${Number((freqHz / 1e9).toFixed(6))} GHz`;
+  if (freqHz >= 1e6) return `${Number((freqHz / 1e6).toFixed(6))} MHz`;
+  return `${Number((freqHz / 1e3).toFixed(6))} kHz`;
+}
+
+/**
+ * A length with a unit. A bare number means kilometers for a path distance,
+ * but meters for a height: nobody means a 12 km tall obstacle.
+ */
 function parseDistanceM(raw: string, label = "distance"): number {
   const compact = raw.toLowerCase().replace(/\s+/g, "");
   for (const { suf, toM } of DIST_SUFFIXES) {
@@ -76,7 +87,7 @@ function parseDistanceM(raw: string, label = "distance"): number {
       `Use a number followed by m, km, ft, or mi, like "5 km".`,
     );
   }
-  return bare * 1000;
+  return label.includes("height") ? bare : bare * 1000;
 }
 
 function assertPositive(name: string, value: number): void {
@@ -205,7 +216,7 @@ export function run(input: string, opts: FresnelZoneOpts): FresnelZoneResult {
   const effectiveRadiusM = kFactor * EARTH_RADIUS_M;
 
   const out: FresnelZoneResult = {};
-  out["Frequency"] = `${(fields.freqHz / 1e6).toFixed(4)} MHz`;
+  out["Frequency"] = formatFrequency(fields.freqHz);
   out["Wavelength"] = `${(wavelengthM * 100).toFixed(2)} cm`;
   out["Link distance"] = formatLength(totalDistM);
 

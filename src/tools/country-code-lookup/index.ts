@@ -40,6 +40,74 @@ function normalizeNumeric(s: string): string {
   return s.replace(/^0+(?=\d)/, "");
 }
 
+/**
+ * Names people actually type that are not the ISO short name: reserved codes
+ * (UK), informal names, and native names. Each maps to an ISO alpha-2 code and
+ * outranks prefix matching, so "UK" is the United Kingdom rather than the
+ * first country whose name happens to start with those letters (Ukraine).
+ * ASCII only: accented spellings are folded before the lookup.
+ */
+const ALIASES: Record<string, string> = {
+  uk: "GB",
+  "u.k.": "GB",
+  britain: "GB",
+  "great britain": "GB",
+  england: "GB",
+  scotland: "GB",
+  wales: "GB",
+  "northern ireland": "GB",
+  usa: "US",
+  "u.s.": "US",
+  "u.s.a.": "US",
+  america: "US",
+  "united states of america": "US",
+  holland: "NL",
+  nederland: "NL",
+  deutschland: "DE",
+  espana: "ES",
+  italia: "IT",
+  suisse: "CH",
+  schweiz: "CH",
+  svizzera: "CH",
+  osterreich: "AT",
+  oesterreich: "AT",
+  sverige: "SE",
+  norge: "NO",
+  danmark: "DK",
+  suomi: "FI",
+  polska: "PL",
+  brasil: "BR",
+  mexico: "MX",
+  nippon: "JP",
+  nihon: "JP",
+  zhongguo: "CN",
+  bharat: "IN",
+  rossiya: "RU",
+  russia: "RU",
+  turkiye: "TR",
+  turkey: "TR",
+  hellas: "GR",
+  ellada: "GR",
+  eire: "IE",
+  "south korea": "KR",
+  "north korea": "KP",
+  "czech republic": "CZ",
+  uae: "AE",
+  "ivory coast": "CI",
+  burma: "MM",
+  "cape verde": "CV",
+  swaziland: "SZ",
+  macedonia: "MK",
+  "east timor": "TL",
+  vatican: "VA",
+  "the netherlands": "NL",
+};
+
+/** Lowercase and strip accents, so "Espa\u00f1a" and "espana" are one key. */
+function foldAccents(text: string): string {
+  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
 function scoreOne(c: Country, q: string, raw: string): CountryMatch | undefined {
   if (raw.startsWith("+")) {
     return c.callingCodes.includes(raw)
@@ -58,6 +126,7 @@ function scoreOne(c: Country, q: string, raw: string): CountryMatch | undefined 
   const iso3 = c.iso3?.toLowerCase();
 
   if (name === q) return { country: c, score: 1000, matchedOn: "name" };
+  if (ALIASES[foldAccents(q)] === c.iso2) return { country: c, score: 995, matchedOn: "name" };
   if (official === q) return { country: c, score: 990, matchedOn: "officialName" };
   if (iso2 === q) return { country: c, score: 980, matchedOn: "iso2" };
   if (iso3 === q) return { country: c, score: 970, matchedOn: "iso3" };
@@ -164,7 +233,7 @@ export function run(input: string, _opts?: Record<string, unknown>): Record<stri
       'Type an ISO code like "DE", a country name, a calling code like "+49", or a TLD like ".de".',
     );
 
-  const matches = findCountry(text, 10);
+  const matches = findCountry(text, COUNTRIES.length);
   if (!matches.length) {
     const guesses = suggestions(text);
     throw new ToolError(
@@ -182,15 +251,32 @@ export function run(input: string, _opts?: Record<string, unknown>): Record<stri
     runnerUp !== undefined &&
     runnerUp.score === top.score &&
     runnerUp.country.iso2 !== top.country.iso2;
-  if (tied)
+  if (tied) {
+    // Count and name everything that tied, not just the first few: "+1" is
+    // shared by some two dozen countries, and saying "2" there is simply wrong.
+    const equal = matches.filter((m) => m.score === top.score);
+    const LISTED = 8;
+    const names = equal.slice(0, LISTED).map((m) => m.country.name);
+    const rest = equal.length - names.length;
+    // A short calling code is often also the start of longer ones: +1 belongs
+    // to the United States and Canada, and some twenty other countries dial
+    // +1 followed by their own area code.
+    const longer = text.startsWith("+")
+      ? COUNTRIES.filter(
+          (c) =>
+            !c.callingCodes.includes(text) && c.callingCodes.some((code) => code.startsWith(text)),
+        ).length
+      : 0;
     throw new ToolError(
       "ambiguous",
-      `"${text}" matches ${matches.length === 10 ? "10 or more" : matches.length} countries equally well.`,
-      `Try one of ${matches
-        .slice(0, 3)
-        .map((m) => m.country.name)
-        .join(", ")}.`,
+      `"${text}" matches ${equal.length} countries equally well.`,
+      `Try one of ${names.join(", ")}${rest > 0 ? `, or ${rest} more` : ""}.${
+        longer > 0
+          ? ` Another ${longer} ${longer === 1 ? "country uses a longer code" : "countries use longer codes"} starting with ${text}.`
+          : ""
+      }`,
     );
+  }
 
   return describeCountry(top.country);
 }

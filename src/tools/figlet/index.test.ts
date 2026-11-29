@@ -145,3 +145,15 @@ describe("figlet", () => {
     });
   });
 });
+
+describe("characters the font cannot draw", () => {
+  it("says which glyphs are missing instead of returning an empty banner", () => {
+    const text = String.fromCodePoint(0x65e5, 0x672c);
+    expect(() => run(text, { font: "Standard", layout: "default" })).toThrowError(/no glyphs for/);
+  });
+
+  it("still renders the drawable part of mixed text", () => {
+    const text = "ok " + String.fromCodePoint(0x65e5);
+    expect(run(text, { font: "Standard", layout: "default" }).trim().length).toBeGreaterThan(0);
+  });
+});

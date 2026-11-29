@@ -249,3 +249,48 @@
     animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1);
   }
 }
+
+/* Skip link (BaseLayout): the first tab stop on every page. Off screen until
+   it takes keyboard focus, then a raised chip in the top left corner. */
+.skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 100;
+  transform: translateY(-200%);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--popover);
+  color: var(--foreground);
+  padding: 0.5rem 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  box-shadow: var(--sh-md);
+}
+
+.skip-link:focus-visible {
+  transform: none;
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* The skip link's landing spot is focused by script-free anchor navigation,
+   so it must not draw a ring of its own, and it stops clear of the header. */
+.skip-target {
+  scroll-margin-top: 5rem;
+}
+
+.skip-target:focus {
+  outline: none;
+}
+
+/* Tool pages: the generic tool pane fills in after hydration (its worked
+   example runs and the output well appears), which used to push the related
+   tools and page copy down while they were on screen. Reserving most of the
+   first viewport keeps everything below the pane under the fold until the
+   pane has settled, so its growth moves nothing a visitor can see. Capped so
+   a very tall monitor does not get a screen of blank space. PanelHost sets
+   the attribute on generic-shell tools only. */
+[data-reserve-pane] {
+  min-height: min(calc(100svh - 19rem), 36rem);
+}

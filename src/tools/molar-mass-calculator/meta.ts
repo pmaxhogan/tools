@@ -33,6 +33,9 @@ export const meta: ToolMeta = {
     "g/mol",
   ],
   input: "text/plain",
+  inputStyle: "line",
+  inputPlaceholder: "CuSO4.5H2O, Ca(OH)2 or C6H12O6 (symbols are case sensitive)",
+  primaryOutput: ["Molar mass"],
   output: "application/json",
   options: [
     {
@@ -59,7 +62,7 @@ export const meta: ToolMeta = {
     faq: [
       {
         q: "Which atomic weights does it use?",
-        a: "The standard atomic weights published in the PubChem periodic table, such as 1.008 for hydrogen and 63.55 for copper. They are rounded to the precision PubChem publishes, so a result can differ from a full precision IUPAC calculation by a few thousandths of a gram per mole.",
+        a: "The IUPAC abridged standard atomic weights, such as 1.008 for hydrogen, 32.06 for sulfur and 63.546 for copper, which are quoted to five significant figures where the natural variation of the element allows it. A reference that uses older or longer values can differ in the third decimal place, and elements with no stable isotope use the mass number of their longest lived isotope.",
       },
       {
         q: "Does it handle hydrates and charges?",

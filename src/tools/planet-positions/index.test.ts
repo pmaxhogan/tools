@@ -561,3 +561,18 @@ describe("run", () => {
     }
   });
 });
+
+describe("audit regression: coordinates and time zone", () => {
+  const NOW = Date.UTC(2026, 7, 30, 12);
+  it("says the times are UTC when a coordinate pair gives no zone", () => {
+    const out = run("38.63, -90.2\n2026-08-30", { now: NOW });
+    expect(out["Time zone"]).toMatch(/Times are in UTC/);
+  });
+
+  it("stays quiet when a zone is given or a city supplies one", () => {
+    expect(
+      run("38.63, -90.2\n2026-08-30\ntz America/Chicago", { now: NOW })["Time zone"],
+    ).toBeUndefined();
+    expect(run("St Louis\n2026-08-30", { now: NOW })["Time zone"]).toBeUndefined();
+  });
+});

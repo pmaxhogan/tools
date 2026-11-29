@@ -233,7 +233,7 @@ describe("decode-anything: guards and options", () => {
   it("respects maxDepth and says so", async () => {
     const nested = b64(b64(b64("hello world from three layers down")));
     const shallow = await run(nested, { maxDepth: 1 });
-    expect(shallow).toContain("Depth limit reached (maxDepth is 1).");
+    expect(shallow).toContain("Depth limit reached (maximum decode depth is 1).");
     expect(shallow).not.toContain("hello world from three layers down");
 
     const deep = await run(nested, { maxDepth: 10 });

@@ -83,7 +83,7 @@ export const meta: ToolMeta = {
       },
       {
         q: "Can a bad pattern freeze the page?",
-        a: "A pattern with nested quantifiers, the classic (a+)+b shape, can take exponential time on the right input, and no browser regex engine can be interrupted once it starts. Two guards keep that survivable rather than fatal: the test text is capped at 100 KB and the match list stops at 5,000 matches. That reduces the blast radius, it does not eliminate it, so if the tab does stall on a nested quantifier, reload and simplify the pattern.",
+        a: "A pattern with nested quantifiers, the classic (a+)+b shape, can take exponential time on the right input, and no browser regex engine can be interrupted from the thread it runs on. So this page runs every match in a background worker and stops it after a second and a half, then tells you the pattern took too long instead of locking the tab. The test text is also capped at 100 KB and the match list at 5,000 matches. Your own code has no such guard, so treat that message as a warning about the pattern.",
       },
     ],
   },

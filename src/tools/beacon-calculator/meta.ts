@@ -29,6 +29,8 @@ export const meta: ToolMeta = {
     "beacon effect duration",
   ],
   input: "none",
+  regenerate: false,
+  primaryOutput: ["Total blocks (all layers)", "Blocks needed", "Shared pyramid blocks"],
   output: "application/json",
   options: [
     {
@@ -58,6 +60,7 @@ export const meta: ToolMeta = {
       kind: "number",
       id: "layers",
       label: "Pyramid layers",
+      hint: "1 to 4. A full pyramid is 4.",
       default: 4,
       min: 1,
       max: 4,
@@ -66,7 +69,9 @@ export const meta: ToolMeta = {
     {
       kind: "select",
       id: "material",
-      label: "Material (Material cost mode)",
+      visibleWhen: { option: "mode", equals: "material" },
+      label: "Material",
+      hint: "Used by Material cost.",
       default: "iron",
       options: [
         { value: "iron", label: "Iron blocks", synonyms: ["iron ingots", "iron block"] },
@@ -83,7 +88,9 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "gridCols",
-      label: "Grid columns (Shared base mode)",
+      visibleWhen: { option: "mode", equals: "shared" },
+      label: "Beacons across",
+      hint: "Used by Shared base.",
       default: 2,
       min: 1,
       max: 20,
@@ -92,7 +99,9 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "gridRows",
-      label: "Grid rows (Shared base mode)",
+      visibleWhen: { option: "mode", equals: "shared" },
+      label: "Beacons deep",
+      hint: "Used by Shared base.",
       default: 3,
       min: 1,
       max: 20,
@@ -101,13 +110,13 @@ export const meta: ToolMeta = {
   ],
   http: { method: "GET", contentType: "application/json" },
   copy: {
-    what: "Beacon pyramid math: block counts per layer and cumulative, the ingot or gem cost for iron, gold, diamond, emerald, or netherite blocks, which primary powers and the secondary power each layer unlocks, effect range, and effect duration. A shared base mode lays out a grid of beacons close enough for their bottom layers to interlock and reports the exact block total, computed by rasterizing every pyramid's footprint rather than guessing at an overlap formula.",
-    how: "Pick Layer requirements to see the block count, range, and unlocked powers for 1 to 4 layers. Switch to Material cost and choose a block type to see the ingot total for a given layer count. Switch to Shared base and set a grid of columns and rows to see the true block total for that many beacons built as one interlocking base, alongside what building them separately would have cost.",
-    why: "Beacon calculators online usually stop at the block count per layer. This one also prices the pyramid in raw ingots for every valid material including netherite, and models an actual shared multi-beacon base by rasterizing overlapping footprints instead of a rough per-beacon estimate, so a farm layout gets an exact number rather than a guess. It runs entirely in your browser: your files and inputs never leave your device.",
+    what: "Beacon pyramid math: block counts per layer and cumulative, the ingot or gem cost for iron, gold, diamond, emerald, or netherite blocks, which primary powers and the secondary power each layer unlocks, effect range, and effect duration. A shared base mode puts a block of beacons side by side on one combined pyramid and reports the exact block total, the size of the bottom layer, and how much that saves over building each beacon its own pyramid.",
+    how: "Pick Layer requirements to see the block count, range, and unlocked powers for 1 to 4 layers. Switch to Material cost and choose a block type to see the ingot total for a given layer count. Switch to Shared base and set how many beacons sit across and deep to see the block total for that group on one combined pyramid, alongside what building them separately would have cost.",
+    why: "Beacon calculators online usually stop at the block count per layer. This one also prices the pyramid in raw ingots for every valid material including netherite, and works out a real shared multi-beacon pyramid layer by layer instead of multiplying a single pyramid by the beacon count, so a six beacon build gets its true 244 blocks rather than 984. It runs entirely in your browser: your files and inputs never leave your device.",
     faq: [
       {
         q: "How many blocks does a full beacon pyramid need?",
-        a: "290 blocks total across all four layers: 9 for layer 1, 34 more for layer 2 (43 total), 83 more for layer 3 (126 total), and 164 more for layer 4 (290 total). Any single material works as long as every block in a layer matches: iron, gold, diamond, emerald, or (as of Java 1.20.5) netherite.",
+        a: "164 blocks total across all four layers: a 3x3 of 9 under the beacon, then a 5x5 of 25 (34 total), a 7x7 of 49 (83 total), and a 9x9 of 81 (164 total). That is 1,476 ingots or gems. Any single material works as long as every block in a layer matches: iron, gold, diamond, emerald, or (as of Java 1.20.5) netherite.",
       },
       {
         q: "What does each beacon layer unlock?",
@@ -115,7 +124,7 @@ export const meta: ToolMeta = {
       },
       {
         q: "Can several beacons share one base to save blocks?",
-        a: "Yes. Beacons spaced so their bottom pyramid layers touch edge to edge share that shared column or row of blocks between both pyramids, which the game reads correctly for each beacon independently. The Shared base mode computes the exact total for a grid arranged this way, which comes out lower than paying the full per-beacon cost for every beacon separately.",
+        a: "Yes. Beacons standing side by side can sit on one combined pyramid, because the game checks each beacon's own 3x3, 5x5, 7x7 and 9x9 squares and does not mind that neighbors use the same blocks. Each layer grows by one block on every side, so a 2 by 3 group of six beacons needs layers of 4x5, 6x7, 8x9 and 10x11, 244 blocks in all instead of 984. The Shared base mode works this out for any group size.",
       },
     ],
   },

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef } from "vue";
-import { X } from "lucide-vue-next";
+import { Sparkles, X } from "lucide-vue-next";
 import { ToolError, type SelectOptionSpec, type ToolMeta } from "@/tools/types";
 import { formatBytes } from "@/lib/format";
 import { downloadBlob } from "@/lib/download";
+import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -228,6 +229,25 @@ async function readFile(file: File) {
     await Promise.all([loadSource(url), analyze(bytes)]);
   } finally {
     busy.value = false;
+  }
+}
+
+/**
+ * A bundled photo with EXIF and GPS data, so a first visit can see the whole
+ * tool without hunting for a file. A same-origin static asset of this site.
+ */
+async function loadSample(): Promise<void> {
+  try {
+    const response = await fetch("/samples/sample-photo.jpg");
+    if (!response.ok) throw new Error(String(response.status));
+    const blob = await response.blob();
+    onFiles([new File([blob], "sample-photo.jpg", { type: "image/jpeg" })]);
+  } catch {
+    toast({
+      title: "Could not load the sample photo",
+      description: "Try again, or drop a photo of your own.",
+      variant: "error",
+    });
   }
 }
 
@@ -509,7 +529,13 @@ onUnmounted(() => {
           <span class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase">
             Image
           </span>
-          <Button variant="ghost" size="sm" @click="open"> Open file… </Button>
+          <span class="flex items-center gap-1">
+            <Button v-if="!hasFile" variant="ghost" size="sm" @click="loadSample">
+              <Sparkles class="size-3.5" aria-hidden="true" />
+              Load sample
+            </Button>
+            <Button variant="ghost" size="sm" @click="open"> Open file… </Button>
+          </span>
         </div>
 
         <div class="px-3 pt-2 pb-3">
@@ -562,7 +588,7 @@ onUnmounted(() => {
               {{ value }}
             </div>
           </div>
-          <CopyButton :text="value" />
+          <CopyButton :text="value" :aria-label="`Copy ${key}`" />
         </div>
       </div>
     </div>

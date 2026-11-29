@@ -48,6 +48,20 @@ function parseNumber(raw: string, label: string): number {
   return num;
 }
 
+/** Keys the labeled fields write, mapped to the quantity option they stand for. */
+const KEYED_QUANTITIES: Record<string, string> = {
+  vswr: "vswr",
+  swr: "vswr",
+  rl: "return-loss",
+  returnloss: "return-loss",
+  gamma: "reflection-coefficient",
+  rho: "reflection-coefficient",
+  ml: "mismatch-loss",
+  mismatchloss: "mismatch-loss",
+  reflected: "power-ratio",
+  reflectedpower: "power-ratio",
+};
+
 function formatGamma(gamma: number): string {
   return gamma.toFixed(4);
 }
@@ -62,7 +76,7 @@ function referenceTable(): string {
       const refl = reflectedFraction(gamma) * 100;
       return `${v.toFixed(2)}:1 -> RL ${rl === Infinity ? "inf" : rl.toFixed(2)} dB, gamma ${formatGamma(gamma)}, reflected ${refl.toFixed(2)}%, mismatch loss ${ml.toFixed(3)} dB`;
     })
-    .join(" | ");
+    .join("\n");
 }
 
 export function run(input: string, opts: VswrOpts): VswrResult {
@@ -75,8 +89,34 @@ export function run(input: string, opts: VswrOpts): VswrResult {
     );
   }
 
-  const quantity = opts.quantity || "vswr";
-  const value = parseNumber(raw, quantity.replace(/-/g, " "));
+  // The keyed form the labeled fields write ("rl=20") names the quantity
+  // itself, so it wins over the option. A bare number still uses the option.
+  let quantity = opts.quantity || "vswr";
+  let valueText = raw;
+  const tokens = raw.split(/[\s,]+/).filter(Boolean);
+  const keyed = tokens.filter((t) => t.indexOf("=") > 0);
+  if (keyed.length > 1) {
+    throw new ToolError(
+      "bad-value",
+      "Enter one value only: every other quantity is worked out from it.",
+      "Fill in a single box, or type one value such as 1.5.",
+    );
+  }
+  if (keyed.length === 1) {
+    const eq = keyed[0].indexOf("=");
+    const key = keyed[0].slice(0, eq).toLowerCase();
+    const mapped = KEYED_QUANTITIES[key];
+    if (!mapped) {
+      throw new ToolError(
+        "bad-value",
+        `Unrecognized key "${key}".`,
+        "Use vswr, rl, gamma, ml, or reflected, for example rl=20.",
+      );
+    }
+    quantity = mapped;
+    valueText = keyed[0].slice(eq + 1);
+  }
+  const value = parseNumber(valueText, quantity.replace(/-/g, " "));
 
   let vswr: number;
   let gamma: number;

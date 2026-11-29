@@ -278,3 +278,20 @@ describe("run", () => {
     }
   });
 });
+
+describe("quick entry never disables the options (audit regression)", () => {
+  it("falls back to the options when the text is junk", () => {
+    const fromOptions = run("", { minSize: 20 });
+    const withJunk = run("abc", { minSize: 20 });
+    expect(withJunk["CSS value"]).toBe(fromOptions["CSS value"]);
+    expect(withJunk["Quick entry"]).toMatch(/options above were used/);
+    expect(fromOptions["Quick entry"]).toBeUndefined();
+  });
+
+  it("reads the keyed form", () => {
+    const keyed = run("min=16 max=32", {});
+    const positional = run("16px 32px", {});
+    expect(keyed["CSS value"]).toBe(positional["CSS value"]);
+    expect(keyed["Quick entry"]).toMatch(/override the matching options/);
+  });
+});

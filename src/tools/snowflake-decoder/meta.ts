@@ -33,6 +33,8 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "application/json",
+  inputStyle: "line",
+  inputPlaceholder: "175928847299117063",
   options: [
     {
       kind: "select",

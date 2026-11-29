@@ -243,3 +243,18 @@ describe("ohms-law-calculator: voltage-divider mode", () => {
     }
   });
 });
+
+describe("ohms-law-calculator: audit regressions (2026-11-28)", () => {
+  it("accepts RKM notation as printed on parts", () => {
+    // 4k7 = 4.7 kohm; with 2 W: V = sqrt(P x R) = sqrt(9400) = 96.95 V
+    expect(ohms("r=4k7 P=2")).toEqual(ohms("R=4.7k P=2"));
+    expect(ohms("r=2R2 V=1")).toEqual(ohms("R=2.2 V=1"));
+  });
+
+  it("follows the keys when the mode option disagrees with them", () => {
+    expect(ohms("vin=12 vf=2.1 if=20mA")).toEqual(led("vin=12 vf=2.1 if=20mA"));
+    expect(ohms("vin=9 vout=3 r2=1k")).toEqual(divider("vin=9 vout=3 r2=1k"));
+    expect(led("R=100 P=4")).toEqual(ohms("R=100 P=4"));
+    expect(divider("12V 100mA")).toEqual(ohms("12V 100mA"));
+  });
+});

@@ -10,13 +10,26 @@ const dismissedExamples = new Set<string>();
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
-import type { SelectOptionSpec, ToolExample, ToolMeta } from "@/tools/types";
+import type { OptionSpec, SelectOptionSpec, ToolExample, ToolMeta } from "@/tools/types";
 import { ToolError, type ToolLogic } from "@/tools/types";
-import { loaders } from "@/tools/registry";
+import { loaders } from "@/tools/loaders";
 import { coerceOpts, readFragment, withoutSensitiveOpts, writeFragment } from "@/lib/fragment";
-import { exampleOptsToState, isTextLike, pickExample, quickEntryPlaceholder } from "@/lib/examples";
+import {
+  exampleIndexForOpts,
+  examplePaneTexts,
+  exampleOptsToState,
+  hasExampleText,
+  inputPlaceholderFor,
+  isTextLike,
+  pickExample,
+  quickEntryPlaceholder,
+} from "@/lib/examples";
+import { visibleOptions } from "@/lib/option-visibility";
+import { flattenSelectOptions, shouldRenderSegmented } from "@/lib/select-options";
+import { parseFields } from "@/lib/fields";
 import { formatBytes } from "@/lib/format";
 import { recordToRows, rowsToText } from "@/lib/key-value";
+import { looksAligned } from "@/lib/output-text";
 import { copyText } from "@/lib/clipboard";
 import { installToolShortcuts } from "@/lib/shortcuts";
 import {
@@ -29,9 +42,11 @@ import {
 } from "@/lib/carry-input";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { SearchableSelect } from "@/components/ui/searchable-select";
-import { ChevronRight, Sparkles, X } from "lucide-vue-next";
+import { ArrowLeftRight, ChevronRight, RefreshCw, Sparkles, Undo2, X } from "lucide-vue-next";
+import ExampleChip from "./ExampleChip.vue";
+import FieldsForm from "./FieldsForm.vue";
 import FileDrop from "./FileDrop.vue";
+import InputPane from "./InputPane.vue";
 import OptionControl from "./OptionControl.vue";
 import OutputView from "./OutputView.vue";
 import ShortcutSheet from "./ShortcutSheet.vue";
@@ -65,8 +80,12 @@ const shortcutSheetOpen = ref(false);
  * rather than a new meta field so every other string-output tool is
  * untouched by this change.
  */
-const HORIZONTAL_SCROLL_TOOLS = new Set(["figlet"]);
-const scrollsHorizontally = HORIZONTAL_SCROLL_TOOLS.has(props.meta.slug);
+const HORIZONTAL_SCROLL_TOOLS = new Set(["figlet", "terminal-qr-code"]);
+/** Drawn with block characters: also needs a tight line height (see OutputView). */
+const BLOCK_ART_TOOLS = new Set(["terminal-qr-code"]);
+const declaredNowrap =
+  HORIZONTAL_SCROLL_TOOLS.has(props.meta.slug) || props.meta.outputStyle !== undefined;
+const tightOutput = BLOCK_ART_TOOLS.has(props.meta.slug) || props.meta.outputStyle === "art";
 
 const hasInput = props.meta.input !== "none";
 const acceptsFiles = props.meta.input === "File" || props.meta.input.startsWith("image/");
@@ -81,12 +100,60 @@ const isBinary = computed(() => BINARY_INPUTS.includes(props.meta.input));
  * complete UI for those tools, so they read options-first and the box lives
  * under a toggle.
  */
-const quickEntry = props.meta.inputOptional;
+/**
+ * Several separate text panes instead of the one box (`ToolMeta.inputs`): an
+ * original and a patch, two revisions of a file. `run()` then receives a
+ * `string[]`, one text per pane, so no separator line is ever involved and a
+ * document that happens to contain one cannot be split in the wrong place.
+ * Text only: a byte input keeps the single well.
+ */
+const paneSpecs = hasInput && !isBinary.value ? (props.meta.inputs ?? []) : [];
+const multi = paneSpecs.length > 1;
+const panes = ref<string[]>(paneSpecs.map(() => ""));
+const canSwap = multi && paneSpecs.length === 2 && props.meta.swapInputs === true;
+
+const quickEntry = multi ? undefined : props.meta.inputOptional;
 const quickEntryOpen = ref(false);
+
+/**
+ * A labeled form over a `key=value` shorthand (`ToolMeta.fields`). The form is
+ * a second view of the same `input` string, so everything downstream of it
+ * (run, the fragment, examples, the carry) is untouched. Not combined with
+ * panes or a quick-entry box, which are different answers to the same
+ * question of what the input area should be.
+ */
+const fieldSpecs = !multi && !quickEntry && !isBinary.value ? (props.meta.fields ?? []) : [];
+const hasFields = fieldSpecs.length > 0;
+/** The visitor asked for the raw text box with "Type it instead". */
+const rawOpen = ref(false);
+
+/**
+ * `inputStyle: "line"`: the input is one short token (a number, a date, a
+ * CIDR), so the box is one line tall and there is no file button. Not combined
+ * with panes, fields, a quick-entry box, or a byte input.
+ */
+const lineStyle =
+  hasInput &&
+  !multi &&
+  !quickEntry &&
+  !hasFields &&
+  !isBinary.value &&
+  props.meta.inputStyle === "line";
+
+/**
+ * What the button under a no-input tool does (`ToolMeta.regenerate`). `false`
+ * hides it: the output follows the options live and pressing it would change
+ * nothing. "manual" means an option edit must not replace the output (a key
+ * pair someone may already have copied); only the button does.
+ */
+const regenerateMode = props.meta.regenerate;
+const showRegenerate = !hasInput && regenerateMode !== false;
+/** Options were edited on a "manual" tool since the output was generated. */
+const optionsPending = ref(false);
 
 /** Examples the textarea can hold, and examples that arrive as a sample file. */
 const textExamples: ToolExample[] = isTextLike(props.meta.input)
-  ? (props.meta.examples ?? []).filter((example) => example.input !== undefined)
+  ? (props.meta.examples ?? []).filter((example) => hasExampleText(props.meta, example))
   : [];
 type FileExample = ToolExample & { file: string };
 const fileExamples: FileExample[] = (props.meta.examples ?? []).filter(
@@ -105,13 +172,60 @@ function defaultOpts(): Record<string, unknown> {
 
 const opts = ref<Record<string, unknown>>(defaultOpts());
 const output = ref<string | Record<string, string> | null>(null);
-const error = ref<{ message: string; fix?: string } | null>(null);
+const error = ref<{ message: string; fix?: string; detail?: string } | null>(null);
+/**
+ * The output on screen is from the last run that worked, not from the current
+ * input and options, because the current ones were rejected. It stays, dimmed,
+ * under the error instead of vanishing: one out of range number should not
+ * blank a result the visitor was reading.
+ */
+const outputStale = ref(false);
+
+/**
+ * The options that apply right now (`OptionSpec.visibleWhen`). A hidden option
+ * keeps its value in `opts` and is still passed to run().
+ */
+const shownOptions = computed(() => visibleOptions(props.meta.options, opts.value));
+
+/**
+ * A segmented control with long labels needs the width of two grid cells, or
+ * its last segment runs past the edge of its own track on a narrow screen.
+ */
+function optionSpan(spec: OptionSpec): string | undefined {
+  if (spec.kind !== "select" || !shouldRenderSegmented(spec)) return undefined;
+  const width = segmentedWidth(spec);
+  if (width > 56) return "col-span-full";
+  return width > 26 ? "min-[420px]:col-span-2" : undefined;
+}
+
+/**
+ * Whether the string output starts with wrapping off. Declared by the tool
+ * (`outputStyle`, or the slug lists above), or read off the text itself: a
+ * table drawn with spaces loses its alignment the moment a phone wraps it, so
+ * that one scrolls sideways instead. The visitor can still flip the toggle.
+ */
+const scrollsHorizontally = computed(
+  () => declaredNowrap || (typeof output.value === "string" && looksAligned(output.value)),
+);
+
+/**
+ * Columns a segmented control needs. Each segment is roughly its label plus
+ * padding; a group too wide for one cell takes two, and one too wide for two
+ * takes the whole row, rather than wrapping its segments onto extra lines.
+ */
+function segmentedWidth(spec: SelectOptionSpec): number {
+  return flattenSelectOptions(spec).reduce((sum, option) => sum + option.label.length + 3, 0);
+}
+
+/** One column on a phone, where two would wrap every label to three lines. */
+const OPTION_GRID = "grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4";
 
 /** True while the box still holds exactly the example text the shell put there. */
 const exampleActive = ref(false);
 const exampleIndex = ref(0);
 const sampleLoading = ref(false);
 let appliedExampleInput = "";
+let appliedExamplePanes: string[] = [];
 let appliedExampleOpts: Record<string, unknown> = {};
 /** Option state from before the example landed, so clearing restores it. */
 let optsBeforeExample: Record<string, unknown> | null = null;
@@ -155,7 +269,9 @@ const fragmentHadInput = ref(false);
 let unsubscribeCarried: (() => void) | null = null;
 
 const carriedText = computed(() => {
-  if (!hasInput || carriedTextDismissed.value) return null;
+  // A carried text has no obvious pane to land in, so multi pane tools neither
+  // offer one nor (see carryTextInput) hand theirs on.
+  if (!hasInput || multi || carriedTextDismissed.value) return null;
   const value = carried.value;
   if (!value || value.kind !== "text" || !value.text) return null;
   if (!shouldOfferCarried(value, props.meta.slug)) return null;
@@ -185,7 +301,7 @@ function dismissCarriedText(): void {
  * of a loaded file, which FileDrop has already carried as the file itself.
  */
 function carryTextInput(): void {
-  if (!hasInput || props.meta.sensitiveInput) return;
+  if (!hasInput || multi || props.meta.sensitiveInput) return;
   if (exampleActive.value || fileBytes.value) return;
   const text = input.value;
   if (!text) return;
@@ -202,14 +318,86 @@ function carryTextInput(): void {
  * A tool that rejects an empty input is not reporting a failure on first load,
  * it is waiting. Those messages render as a neutral hint, not a red error.
  */
-const isHint = computed(() => hasInput && !input.value && !fileBytes.value);
+const isHint = computed(() => {
+  if (!hasInput) return false;
+  if (multi) return panes.value.every((pane) => !pane);
+  return !input.value && !fileBytes.value;
+});
+
+/**
+ * Text in the box that fits no field (a bare token, a key the form does not
+ * list). The raw box is forced open while there is any, so the form never
+ * hides part of what will be run.
+ */
+const hasFieldExtras = computed(
+  () =>
+    hasFields && parseFields(input.value, fieldSpecs, props.meta.fieldsFormat).extras.length > 0,
+);
+const rawVisible = computed(() => !hasFields || rawOpen.value || hasFieldExtras.value);
 
 const placeholder = computed(() => {
   if (quickEntry) return quickEntryPlaceholder(quickEntry.hint);
-  return isBinary.value
-    ? "Drop or pick a file, or paste text here…"
-    : `Paste or drop ${props.meta.input === "text/plain" ? "text" : props.meta.input} here…`;
+  return inputPlaceholderFor(props.meta);
 });
+
+/**
+ * True while a "line" input still fits on one line. Pasting several lines
+ * turns it back into the full box (and brings the file button back) rather
+ * than hiding most of the paste behind a one line window.
+ */
+const lineActive = computed(() => lineStyle && !input.value.includes(String.fromCharCode(10)));
+
+/** Enter in a one line input runs now instead of inserting a line break. */
+function onInputKeydown(event: KeyboardEvent): void {
+  if (!lineActive.value || event.key !== "Enter" || event.isComposing) return;
+  if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+  event.preventDefault();
+  runNow();
+}
+
+/* ---------------------------------------------------------------- */
+/* clear, with undo                                                  */
+/* ---------------------------------------------------------------- */
+
+/**
+ * What the input held just before Clear (or Esc) emptied it. While set, an
+ * "Input cleared" row with an Undo button is on screen; the next edit drops
+ * it. Text only: a cleared file is one click to load again.
+ */
+const cleared = ref<{ input: string; panes: string[] } | null>(null);
+/** True while undoClear is writing the text back, so the watchers keep quiet. */
+let restoring = false;
+
+const hasTypedInput = computed(() =>
+  multi ? panes.value.some(Boolean) : input.value !== "" && !fileBytes.value,
+);
+
+/** Empties every text input and offers to put it back. */
+function clearInput(): void {
+  if (!hasTypedInput.value) return;
+  if (exampleActive.value) {
+    // An example is the shell's own text: clearing it has nothing to undo.
+    clearExample();
+    return;
+  }
+  const snapshot = { input: input.value, panes: [...panes.value] };
+  input.value = "";
+  if (multi) panes.value = paneSpecs.map(() => "");
+  cleared.value = snapshot;
+}
+
+function undoClear(): void {
+  const snapshot = cleared.value;
+  if (!snapshot) return;
+  restoring = true;
+  cleared.value = null;
+  input.value = snapshot.input;
+  if (multi) panes.value = [...snapshot.panes];
+  // The watchers run after this tick, so the flag has to outlive it.
+  void Promise.resolve().then(() => {
+    restoring = false;
+  });
+}
 
 let logic: ToolLogic | null = null;
 let debounce: ReturnType<typeof setTimeout> | undefined;
@@ -218,16 +406,29 @@ async function run() {
   if (!logic) return;
   carryTextInput();
   try {
-    const value = fileBytes.value ?? input.value;
+    const value = multi ? [...panes.value] : (fileBytes.value ?? input.value);
     const result = await logic.run(hasInput ? value : undefined, opts.value);
     output.value = result as string | Record<string, string>;
+    outputStale.value = false;
+    optionsPending.value = false;
     error.value = null;
   } catch (e) {
-    output.value = null;
+    // An empty input is the tool waiting, not failing, so nothing stale is
+    // kept under that hint. Any other rejection leaves the last good output
+    // in place, dimmed, under the message.
+    if (isHint.value) output.value = null;
+    outputStale.value = output.value !== null;
     error.value =
       e instanceof ToolError
         ? { message: e.message, fix: e.fix }
-        : { message: e instanceof Error ? e.message : String(e) };
+        : {
+            // Not one of ours: a library or the engine threw. Its text is
+            // written for a developer, so it goes in a detail line under a
+            // sentence a visitor can act on.
+            message: "This input could not be processed.",
+            fix: "Check the input and the options, then try again.",
+            detail: e instanceof Error ? e.message : String(e),
+          };
   }
 }
 
@@ -239,7 +440,11 @@ function syncFragment() {
   writeFragment({
     // File bytes are never shareable state, so they are simply not
     // persisted; neither is a secret input (passwords, signing keys).
-    input: hasInput && !fileBytes.value && !props.meta.sensitiveInput ? input.value : undefined,
+    input:
+      hasInput && !multi && !fileBytes.value && !props.meta.sensitiveInput
+        ? input.value
+        : undefined,
+    inputs: multi && !props.meta.sensitiveInput ? [...panes.value] : undefined,
     // An option flagged `sensitive` holds a password, a shared secret, or a
     // signing key, so it is dropped here rather than stringified: the rest of
     // the options still round-trip through a shared link, and the secret one
@@ -291,17 +496,72 @@ watch(input, (value) => {
   // Whichever input was set last wins: real typing drops a loaded file, but
   // the empty string we write when a file loads must leave the file alone.
   if (value && fileBytes.value) clearFileState();
+  // Typing again after a Clear means the old text is no longer wanted back.
+  if (value && !restoring) cleared.value = null;
   if (exampleActive.value && value !== appliedExampleInput) exampleActive.value = false;
   scheduleRun();
 });
 watch(
-  opts,
-  () => {
-    if (exampleActive.value && !optsMatchExample()) exampleActive.value = false;
+  panes,
+  (value) => {
+    if (exampleActive.value && value.some((pane, index) => pane !== appliedExamplePanes[index])) {
+      exampleActive.value = false;
+    }
+    if (value.some(Boolean) && !restoring) cleared.value = null;
     scheduleRun();
   },
   { deep: true },
 );
+watch(
+  opts,
+  () => {
+    if (exampleActive.value && !optsMatchExample()) followOrEndExample();
+    if (regenerateMode === "manual" && output.value !== null) {
+      // The output is random and precious (a key pair): an option edit must
+      // not replace what the visitor may already have copied. Only the
+      // Regenerate button does. The fragment still follows the options.
+      optionsPending.value = true;
+      clearTimeout(debounce);
+      debounce = setTimeout(syncFragment, 150);
+      return;
+    }
+    scheduleRun();
+  },
+  { deep: true },
+);
+
+/**
+ * An option changed while the box still holds an untouched example. If the
+ * tool ships an example for the options as they now stand (the visitor flipped
+ * a mode), the box follows to that one, so the suggestion keeps demonstrating
+ * what is selected instead of raising an error against the shell's own text.
+ * Otherwise the example simply stops being "the example".
+ */
+function followOrEndExample(): void {
+  const current = opts.value;
+  const changed = Object.keys(current).filter((key) => current[key] !== appliedExampleOpts[key]);
+  const next = exampleIndexForOpts(
+    textExamples,
+    props.meta.options,
+    current,
+    exampleIndex.value,
+    changed,
+  );
+  const example = next >= 0 ? textExamples[next] : undefined;
+  if (!example) {
+    exampleActive.value = false;
+    return;
+  }
+  exampleIndex.value = next;
+  appliedExampleInput = example.input ?? "";
+  appliedExampleOpts = { ...current };
+  if (multi) {
+    appliedExamplePanes = examplePaneTexts(props.meta, example);
+    panes.value = [...appliedExamplePanes];
+  } else {
+    input.value = appliedExampleInput;
+  }
+}
 
 function applyExample(index: number) {
   const example = textExamples[index];
@@ -316,7 +576,12 @@ function applyExample(index: number) {
   // Set before writing the refs so the watchers above see an active example.
   exampleActive.value = true;
   opts.value = { ...appliedExampleOpts };
-  input.value = appliedExampleInput;
+  if (multi) {
+    appliedExamplePanes = examplePaneTexts(props.meta, example);
+    panes.value = [...appliedExamplePanes];
+  } else {
+    input.value = appliedExampleInput;
+  }
 }
 
 function selectExample(value: string) {
@@ -329,11 +594,32 @@ function clearExample() {
   exampleActive.value = false;
   exampleIndex.value = 0;
   appliedExampleInput = "";
+  appliedExamplePanes = [];
   appliedExampleOpts = {};
   if (optsBeforeExample) opts.value = { ...optsBeforeExample };
   optsBeforeExample = null;
   input.value = "";
+  if (multi) panes.value = paneSpecs.map(() => "");
   scheduleRun();
+}
+
+/** "Load example" inside an open quick-entry box: the visitor asked for it. */
+function loadQuickExample(): void {
+  quickEntryOpen.value = true;
+  applyExample(0);
+}
+
+/** The Regenerate button of a no-input tool. */
+function regenerate(): void {
+  clearTimeout(debounce);
+  void run();
+  syncFragment();
+}
+
+/** The Swap button between two like panes (old and new, A and B). */
+function swapPanes(): void {
+  const [first = "", second = ""] = panes.value;
+  panes.value = [second, first];
 }
 
 /**
@@ -380,11 +666,14 @@ async function copyOutput(): Promise<void> {
 }
 
 /**
- * The Esc shortcut: clears whatever is currently occupying the input, in the
- * same priority a visitor would expect from the chips shown above the box (a
- * loaded file first, then a worked example, then plain typed text).
+ * The Esc shortcut. A loaded file or a worked example goes at once: neither is
+ * something the visitor typed, and both come back in one click. Typed text is
+ * different. Esc gets pressed out of habit, to dismiss an IME or a browser
+ * autocomplete popup, so while the cursor is in a text field the first press
+ * only steps focus out to the panel; a second press, with focus no longer in a
+ * field, clears, and even then an Undo is offered.
  */
-function clearInputShortcut(): void {
+function clearInputShortcut(context?: { typing: boolean }): void {
   if (fileBytes.value) {
     clearFile();
     return;
@@ -393,7 +682,11 @@ function clearInputShortcut(): void {
     clearExample();
     return;
   }
-  if (input.value) input.value = "";
+  if (context?.typing) {
+    rootEl.value?.focus();
+    return;
+  }
+  clearInput();
 }
 
 let uninstallShortcuts: (() => void) | undefined;
@@ -438,7 +731,26 @@ onMounted(async () => {
   logic = mod;
 
   const frag = readFragment();
-  if (frag.input !== undefined) input.value = frag.input;
+  if (multi) {
+    // A link written since the panes existed carries one key per pane. An
+    // older one carries the single string the tool used to take, separator
+    // line and all, and only the tool knows how to cut that, so its logic
+    // module does it. Anything it cannot cut lands whole in the first pane.
+    let texts: string[] | undefined = frag.inputs;
+    if (!texts && frag.input) {
+      try {
+        texts = mod.splitInput?.(frag.input) ?? [frag.input];
+      } catch {
+        texts = [frag.input];
+      }
+    }
+    if (texts) {
+      const restored = texts;
+      panes.value = paneSpecs.map((_, index) => restored[index] ?? "");
+    }
+  } else if (frag.input !== undefined) {
+    input.value = frag.input;
+  }
   // Sensitive ids are stripped before coercion, not after: `coerceOpts` only
   // drops ids the tool does not declare, and a sensitive one is declared, so
   // a hand-crafted link would otherwise pre-fill a password box.
@@ -449,16 +761,19 @@ onMounted(async () => {
 
   // A shared link always wins over an example, and a shared shorthand has to
   // be visible, so a fragment input opens a collapsed quick-entry box.
-  const hasFragmentInput = frag.input !== undefined && frag.input !== "";
+  const hasFragmentInput = multi
+    ? panes.value.some(Boolean)
+    : frag.input !== undefined && frag.input !== "";
   fragmentHadInput.value = hasFragmentInput;
   if (quickEntry && hasFragmentInput) quickEntryOpen.value = true;
 
   if (!dismissedExamples.has(props.meta.slug)) {
     const example = pickExample(props.meta, hasFragmentInput, fileBytes.value !== null);
-    if (example) {
-      if (quickEntry) quickEntryOpen.value = true;
-      applyExample(textExamples.indexOf(example));
-    }
+    // Never into a quick-entry box: there the options above are the real
+    // controls and already produce a result, and text in the box overrides
+    // them, so a preloaded example left the whole form dead until someone
+    // noticed the chip and cleared it. The box offers "Load example" instead.
+    if (example && !quickEntry) applyExample(textExamples.indexOf(example));
   }
 
   run();
@@ -515,9 +830,12 @@ function onFiles(files: File[]) {
 </script>
 
 <template>
+  <!-- tabindex -1: Esc in a text field parks focus here (see clearInputShortcut). -->
   <div
     ref="rootEl"
-    class="flex flex-col gap-4 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] sm:p-6"
+    tabindex="-1"
+    data-testid="tool-shell"
+    class="flex flex-col gap-4 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] outline-none sm:p-6"
   >
     <!--
       Quick-entry tools read options first: the text box is a shorthand for the
@@ -525,19 +843,68 @@ function onFiles(files: File[]) {
       out twice rather than reordered with CSS so the tab order keeps matching
       what is on screen.
     -->
-    <div
-      v-if="quickEntry && meta.options?.length"
-      class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
-    >
+    <div v-if="quickEntry && shownOptions.length" :class="OPTION_GRID" data-testid="options">
       <OptionControl
-        v-for="spec in meta.options"
+        v-for="spec in shownOptions"
         :key="spec.id"
         v-model="opts[spec.id]"
         :spec="spec"
+        :class="optionSpan(spec)"
       />
     </div>
 
-    <div v-if="hasInput" class="flex flex-col gap-2">
+    <!-- After a Clear (button or Esc): say so, and offer the text back. -->
+    <div
+      v-if="cleared"
+      role="status"
+      data-testid="cleared-note"
+      class="flex flex-wrap items-center gap-2 rounded-lg border bg-secondary/60 px-3 py-1.5 text-sm text-muted-foreground"
+    >
+      <span>Input cleared.</span>
+      <Button variant="outline" size="sm" @click="undoClear">
+        <Undo2 class="size-4" aria-hidden="true" />
+        Undo
+      </Button>
+    </div>
+
+    <!--
+      Multi pane tools: one labeled well per document, side by side once there
+      is room and stacked below that. The example chip and the Swap button sit
+      on a row above them, because both act on every pane at once.
+    -->
+    <div v-if="multi" class="flex flex-col gap-2" data-testid="input-panes">
+      <div
+        v-if="exampleActive || canSwap"
+        class="flex flex-wrap items-center justify-between gap-2"
+      >
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <ExampleChip
+            v-if="exampleActive"
+            :spec="exampleSpec"
+            :index="exampleIndex"
+            @select="selectExample"
+            @clear="clearExample"
+          />
+        </div>
+        <Button v-if="canSwap" variant="ghost" size="sm" @click="swapPanes">
+          <ArrowLeftRight class="size-4" aria-hidden="true" />
+          Swap
+        </Button>
+      </div>
+      <div
+        class="grid grid-cols-1 gap-3"
+        :class="paneSpecs.length === 2 ? 'lg:grid-cols-2' : 'lg:grid-cols-3'"
+      >
+        <InputPane
+          v-for="(spec, index) in paneSpecs"
+          :key="spec.id"
+          v-model="panes[index]"
+          :spec="spec"
+        />
+      </div>
+    </div>
+
+    <div v-else-if="hasInput" class="flex flex-col gap-2">
       <div v-if="quickEntry">
         <Button
           variant="ghost"
@@ -590,41 +957,13 @@ function onFiles(files: File[]) {
                 >Input</span
               >
 
-              <!-- One example: a chip saying what the box holds, cleared in one click. -->
-              <span
-                v-if="exampleActive && textExamples.length < 2"
-                class="inline-flex max-w-full items-center gap-1.5 rounded-[8px] border bg-card py-1 pr-1 pl-2 text-xs shadow-[var(--sh-sm)]"
-              >
-                <Sparkles class="size-3.5 shrink-0 text-muted-foreground" />
-                <span class="truncate font-medium">Example input</span>
-                <button
-                  type="button"
-                  aria-label="Clear example"
-                  class="grid size-5 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-                  @click="clearExample"
-                >
-                  <X class="size-3.5" />
-                </button>
-              </span>
-
-              <!-- Several examples: the chip becomes a picker over their labels. -->
-              <span v-else-if="exampleActive" class="inline-flex min-w-0 items-center gap-1.5">
-                <Sparkles class="size-3.5 shrink-0 text-muted-foreground" />
-                <SearchableSelect
-                  class="w-48"
-                  :spec="exampleSpec"
-                  :model-value="String(exampleIndex)"
-                  @update:model-value="selectExample"
-                />
-                <button
-                  type="button"
-                  aria-label="Clear example"
-                  class="grid size-5 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-                  @click="clearExample"
-                >
-                  <X class="size-3.5" />
-                </button>
-              </span>
+              <ExampleChip
+                v-if="exampleActive"
+                :spec="exampleSpec"
+                :index="exampleIndex"
+                @select="selectExample"
+                @clear="clearExample"
+              />
             </div>
 
             <div class="flex items-center gap-1">
@@ -645,12 +984,55 @@ function onFiles(files: File[]) {
                       : "Try a sample"
                 }}
               </Button>
-              <Button variant="ghost" size="sm" @click="open"> Open file… </Button>
+              <Button
+                v-if="hasFields"
+                variant="ghost"
+                size="sm"
+                :aria-pressed="rawOpen"
+                aria-controls="tool-input-raw"
+                @click="rawOpen = !rawOpen"
+              >
+                {{ rawOpen ? "Hide the text box" : "Type it instead" }}
+              </Button>
+              <Button
+                v-if="quickEntry && textExamples.length && !exampleActive && !input"
+                variant="ghost"
+                size="sm"
+                data-testid="quick-example"
+                @click="loadQuickExample"
+              >
+                <Sparkles class="size-4" aria-hidden="true" />
+                Load example
+              </Button>
+              <Button
+                v-if="hasTypedInput && !exampleActive"
+                variant="ghost"
+                size="sm"
+                aria-label="Clear input"
+                data-testid="clear-input"
+                @click="clearInput"
+              >
+                <X class="size-4" aria-hidden="true" />
+                Clear
+              </Button>
+              <Button v-if="rawVisible && !lineActive" variant="ghost" size="sm" @click="open">
+                Open file…
+              </Button>
             </div>
           </div>
 
           <p v-if="quickEntry" class="px-3 pt-2 text-xs text-muted-foreground" @click.stop>
             {{ quickEntry.hint }}
+          </p>
+          <p
+            v-if="quickEntry && input"
+            role="status"
+            data-testid="quick-override"
+            class="px-3 pt-1 text-xs font-medium text-foreground"
+            @click.stop
+          >
+            While this box has text, it takes the place of the options above. Clear it to use them
+            again.
           </p>
 
           <!--
@@ -696,28 +1078,61 @@ function onFiles(files: File[]) {
             </span>
           </div>
 
+          <!--
+            The form is a view of the same string the textarea holds, so both
+            edit `input` and either one updates the other.
+          -->
+          <div v-if="hasFields" class="px-3 pt-3" :class="rawVisible ? '' : 'pb-3'" @click.stop>
+            <FieldsForm
+              v-model="input"
+              :fields="fieldSpecs"
+              :format="meta.fieldsFormat"
+              :id-prefix="meta.slug"
+            />
+            <p v-if="hasFieldExtras" class="mt-3 text-xs text-muted-foreground">
+              Part of this text has no box above, so the text box below stays open.
+            </p>
+          </div>
+
           <Textarea
+            v-show="rawVisible"
+            id="tool-input-raw"
             v-model="input"
             :placeholder="placeholder"
-            class="max-h-80 min-h-28 overflow-y-auto border-0 bg-transparent font-mono text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
+            :aria-label="hasFields ? 'Input as text' : 'Input'"
+            :rows="lineActive ? 1 : undefined"
+            :data-line="lineActive ? '' : undefined"
+            class="overflow-y-auto border-0 bg-transparent font-mono text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
+            :class="lineActive ? 'min-h-10 resize-none' : 'max-h-80 min-h-28'"
+            @keydown="onInputKeydown"
           />
         </template>
       </FileDrop>
     </div>
 
-    <div
-      v-if="!quickEntry && meta.options?.length"
-      class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
-    >
+    <div v-if="!quickEntry && shownOptions.length" :class="OPTION_GRID" data-testid="options">
       <OptionControl
-        v-for="spec in meta.options"
+        v-for="spec in shownOptions"
         :key="spec.id"
         v-model="opts[spec.id]"
         :spec="spec"
+        :class="optionSpan(spec)"
       />
     </div>
 
-    <Button v-if="!hasInput" class="self-start" @click="run"> Generate </Button>
+    <!--
+      Only where pressing it does something: a tool whose output is fully set
+      by its options (`regenerate: false`) already follows them live.
+    -->
+    <div v-if="showRegenerate" class="flex flex-wrap items-center gap-3">
+      <Button data-testid="regenerate" @click="regenerate">
+        <RefreshCw class="size-4" aria-hidden="true" />
+        Regenerate
+      </Button>
+      <p v-if="optionsPending" role="status" class="text-sm text-muted-foreground">
+        Options changed. Regenerate to apply them.
+      </p>
+    </div>
 
     <div
       v-if="error"
@@ -731,27 +1146,36 @@ function onFiles(files: File[]) {
       <p v-if="error.fix" class="mt-1 text-muted-foreground">
         {{ error.fix }}
       </p>
+      <p
+        v-if="error.detail"
+        data-testid="error-detail"
+        class="mt-1 font-mono text-xs break-words text-muted-foreground"
+      >
+        {{ error.detail }}
+      </p>
     </div>
 
-    <div :class="scrollsHorizontally ? 'output-scrolls-horizontally' : undefined">
-      <OutputView v-if="output !== null && !error" :output="output" />
+    <!--
+      While an error is up the last good output stays, dimmed and labeled, so a
+      rejected edit does not blank what the visitor was reading. It is still
+      real output, so it stays selectable and copyable.
+    -->
+    <div
+      v-if="output !== null && (!error || outputStale)"
+      :class="error ? 'flex flex-col gap-1.5' : undefined"
+      :data-stale="error ? '' : undefined"
+    >
+      <p v-if="error" class="text-xs text-muted-foreground">Showing the last result that worked.</p>
+      <OutputView
+        :output="output"
+        :type="meta.output"
+        :nowrap="scrollsHorizontally"
+        :tight="tightOutput"
+        :primary="meta.primaryOutput"
+        :class="error ? 'opacity-60' : undefined"
+      />
     </div>
   </div>
 
   <ShortcutSheet v-model:open="shortcutSheetOpen" />
 </template>
-
-<style scoped>
-/*
- * Overrides OutputView's default `white-space: pre-wrap; word-break: break-all`
- * (tuned for prose-like string output) for tools registered in
- * HORIZONTAL_SCROLL_TOOLS above, where each output row must stay one line.
- * Higher selector specificity than OutputView's single utility classes wins
- * without touching that component.
- */
-.output-scrolls-horizontally :deep(pre) {
-  white-space: pre;
-  word-break: normal;
-  overflow-x: auto;
-}
-</style>

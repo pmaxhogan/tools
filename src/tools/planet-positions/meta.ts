@@ -36,6 +36,8 @@ export const meta: ToolMeta = {
     "sky tonight calculator",
   ],
   input: "text/plain",
+  inputPlaceholder:
+    "A city such as Tokyo, or 40.7128, -74.0060. Optional second line: 2026-08-30 21:30. Optional third: tz Europe/Berlin",
   output: "application/json",
   http: { method: "GET", contentType: "text/plain" },
   options: [

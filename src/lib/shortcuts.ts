@@ -25,6 +25,12 @@
  *    focused element counts as "typing". Outside the tool island, or with a
  *    dialog open, `Esc` does nothing here and falls through to whatever else
  *    is listening (closing the shortcut sheet itself, for example).
+ *    Matching is not the same as destroying: `onClearInput` is told whether
+ *    the key was pressed inside a text field, and a surface must not wipe
+ *    typed text on that first press. Esc is pressed out of habit to dismiss an
+ *    IME or an autocomplete popup, so one unmodified key that empties the box
+ *    under the cursor is a trap. ToolShell steps focus out of the field on the
+ *    first press and clears (with an Undo) on the second.
  *  - `Ctrl`/`Cmd`+`K` (open the command palette) is listed for documentation
  *    only. `CommandPalette.vue` already owns a global listener for it; this
  *    module never matches it, so there is exactly one place that opens the
@@ -60,7 +66,12 @@ export const TOOL_SHORTCUTS: readonly ShortcutSpec[] = [
     ctrlOrCmd: true,
     shift: true,
   },
-  { action: "clear-input", label: "Clear input", key: "Escape", displayKey: "Esc" },
+  {
+    action: "clear-input",
+    label: "Leave the text box, then clear the input",
+    key: "Escape",
+    displayKey: "Esc",
+  },
   {
     action: "open-palette",
     label: "Open search",
@@ -152,12 +163,22 @@ export function matchShortcut(
   return spec.action;
 }
 
+/** What `onClearInput` is told about the key press that asked for it. */
+export interface ClearInputContext {
+  typing: boolean;
+}
+
 /** Callbacks `installToolShortcuts` dispatches to. Every one is optional. */
 export interface ShortcutHandlers {
   onShowHelp?: () => void;
   onRun?: () => void;
   onCopyOutput?: () => void;
-  onClearInput?: () => void;
+  /**
+   * `typing` is true when the key was pressed inside an input, textarea,
+   * select, or contenteditable element. A handler should not destroy typed
+   * text on that press; see the module comment.
+   */
+  onClearInput?: (context: ClearInputContext) => void;
   /**
    * Defaults to always true: every action but clear-input ignores this
    * anyway. Takes the real `KeyboardEvent` (not the reduced
@@ -220,7 +241,7 @@ export function installToolShortcuts(handlers: ShortcutHandlers): () => void {
       case "clear-input":
         if (!handlers.onClearInput) return;
         e.preventDefault();
-        handlers.onClearInput();
+        handlers.onClearInput({ typing: isTypingTarget(eventLike) });
         return;
       case "open-palette":
         // documentedOnly: matchShortcut never returns this, kept for exhaustiveness.

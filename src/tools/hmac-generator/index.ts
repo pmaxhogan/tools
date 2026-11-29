@@ -35,8 +35,7 @@ export type HmacResult = Record<string, string>;
  */
 const SEPARATOR_RE = /^-{3,}$/;
 
-const KEY_FIX =
-  "Type or paste the secret key into the Key option. Text below a line of three dashes in the message box still works, which is how this tool took the key before the option existed.";
+const KEY_FIX = "Type or paste the secret key into the Key field.";
 
 /* ------------------------------------------------------------------ */
 /* Encodings                                                           */
@@ -165,7 +164,7 @@ function pickAlgorithm(raw: unknown): keyof typeof HASHES {
   if (value in HASHES) return value as keyof typeof HASHES;
   throw new ToolError(
     "bad-option",
-    `The option "algorithm" does not recognize "${String(raw)}".`,
+    `The Algorithm option does not recognize "${String(raw)}".`,
     "Choose SHA-1, SHA-256, SHA-384, or SHA-512. MD5 is deliberately not offered.",
   );
 }
@@ -176,7 +175,7 @@ function encodeDigest(bytes: Uint8Array, encoding: string): string {
   if (encoding === "base64url") return toBase64Url(bytes);
   throw new ToolError(
     "bad-option",
-    `The option "encoding" does not recognize "${encoding}".`,
+    `The Output encoding option does not recognize "${encoding}".`,
     "Choose hex, base64, or base64url.",
   );
 }
@@ -205,7 +204,7 @@ function decodeKey(text: string, keyEncoding: string): Uint8Array {
   }
   throw new ToolError(
     "bad-option",
-    `The option "keyEncoding" does not recognize "${keyEncoding}".`,
+    `The Key encoding option does not recognize "${keyEncoding}".`,
     "Choose text, hex, or base64.",
   );
 }

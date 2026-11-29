@@ -169,3 +169,48 @@ describe("run", () => {
     expect(() => run("HA=0.1, A=0.1", { buffer: "tris", step: 9 })).toThrow(ToolError);
   });
 });
+
+describe("unit suffixes and mode inference (audit regressions)", () => {
+  it("scales millimolar instead of stripping it", () => {
+    expect(parseFields("HA=10mM").acid).toBeCloseTo(0.01, 12);
+    expect(parseFields("HA=10 mM, A=250 uM").base).toBeCloseTo(0.00025, 12);
+    // pKa 4.76 with 0.010 M acid and 0.15 M base: 4.76 + log10(15) = 5.936.
+    expect(solveBuffer("pKa=4.76, HA=10mM, A=0.15").ph).toBeCloseTo(5.9361, 3);
+  });
+
+  it("scales a volume in milliliters", () => {
+    expect(parseFields("V=500mL").volume).toBeCloseTo(0.5, 12);
+    expect(parseFields("V=2 L").volume).toBe(2);
+  });
+
+  it("names a unit it does not know", () => {
+    expect(() => parseFields("HA=10 furlongs")).toThrow(/not a unit this tool knows/);
+  });
+
+  it("refuses a unit on a pH or a pKa", () => {
+    expect(() => parseFields("pKa=4.76 M")).toThrow(/is not a number/);
+  });
+
+  it("works the recipe from a target pH even with the mode left on pH", () => {
+    const r = solveBuffer("pKa=4.76, pH=5.0, total=0.2", { mode: "ph" });
+    expect(r.mode).toBe("ratio");
+    expect(r.ph).toBe(5);
+    expect(r.acid + r.base).toBeCloseTo(0.2, 12);
+  });
+
+  it("works the pH from a pair of amounts even with the mode left on recipe", () => {
+    const r = solveBuffer("pKa=4.76, HA=0.1, A=0.15", { mode: "ratio" });
+    expect(r.mode).toBe("ph");
+    expect(r.ph).toBeCloseTo(4.9361, 3);
+  });
+});
+
+describe("labeled fields", () => {
+  it("every example fills the labeled form with nothing left over", async () => {
+    const { meta } = await import("./meta");
+    const { parseFields: parseForm } = await import("../../lib/fields");
+    for (const example of meta.examples ?? []) {
+      expect(parseForm(example.input ?? "", meta.fields!, meta.fieldsFormat).extras).toEqual([]);
+    }
+  });
+});

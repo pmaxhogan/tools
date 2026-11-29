@@ -1,0 +1,83 @@
+---
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import SiteHeader from "@/components/SiteHeader.astro";
+import HomeGrid from "@/components/HomeGrid.vue";
+import { iconFor } from "@/lib/tool-icons";
+import { tools } from "@/tools/registry";
+import type { LucideIcon } from "lucide-vue-next";
+
+/**
+ * The not found page. The worker serves this body with a 404 status for any
+ * page shaped address that matches no file (see `servePage` in
+ * worker/index.ts), after first trying the lower case spelling of the path.
+ *
+ * It is the site with a search box, not a dead end: the grid below seeds its
+ * search from the address that was asked for, so /json-formater lands on the
+ * JSON tools, and a handful of everyday tools sit above it as plain links that
+ * work before (or without) any script.
+ */
+const gridTools = tools.map((t) => ({
+  slug: t.slug,
+  name: t.name,
+  description: t.description,
+  category: t.category,
+  keywords: t.keywords,
+  searchTerms: t.searchTerms,
+  icon: t.icon,
+}));
+
+// Everyday tools, in the order people reach for them. A slug that has been
+// renamed or removed simply drops out, so this list can never link to a 404.
+const POPULAR = [
+  "json-formatter",
+  "diff-checker",
+  "qr-code-generator",
+  "image-toolbox",
+  "pdf-toolbox",
+  "regex-tester",
+  "epoch-converter",
+  "password-generator",
+];
+const popular = POPULAR.flatMap((slug) => {
+  const tool = tools.find((t) => t.slug === slug);
+  return tool ? [{ slug, name: tool.name, Icon: iconFor(tool.icon) as LucideIcon }] : [];
+});
+---
+
+<BaseLayout
+  title="Page not found: tools.maxhogan.dev"
+  description="That page does not exist. Search every tool on tools.maxhogan.dev or jump to a popular one."
+  path="/404"
+>
+  <SiteHeader />
+  <main id="main-content" tabindex="-1" class="skip-target mx-auto max-w-[1140px] px-4 pb-10">
+    <section class="mx-auto max-w-2xl px-4 pt-14 pb-8 text-center sm:pt-16">
+      <p class="text-xs font-semibold tracking-[0.14em] text-primary uppercase">Error 404</p>
+      <h1 class="mt-3 text-4xl font-semibold tracking-tight">Page not found</h1>
+      <p class="mx-auto mt-4 max-w-xl text-muted-foreground">
+        Nothing lives at this address. The tool may have been renamed, or the link may have a typo.
+        Search below, or start from one of these.
+      </p>
+      <ul class="mt-6 flex flex-wrap justify-center gap-2">
+        {
+          popular.map(({ slug, name, Icon }) => (
+            <li>
+              <a
+                href={`/${slug}`}
+                class="inline-flex items-center gap-2 rounded-full border bg-card px-3 py-1.5 text-sm shadow-[var(--sh-sm)] transition-colors hover:border-[color:var(--primary)] hover:text-primary"
+              >
+                <Icon class="size-4" stroke-width={2} aria-hidden="true" />
+                {name}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+      <p class="mt-6 text-sm">
+        <a href="/" class="text-primary underline-offset-2 hover:underline">Back to all tools</a>
+      </p>
+    </section>
+
+    <HomeGrid client:load tools={gridTools} queryFromPath />
+  </main>
+</BaseLayout>

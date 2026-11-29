@@ -51,3 +51,60 @@ export function recordToRows(record: Record<string, string>): KeyValueRow[] {
 export function rowsToText(rows: readonly KeyValueRow[]): string {
   return rows.map((row) => `${row.key}: ${row.value}`).join("\n");
 }
+
+/**
+ * The "copy as JSON" payload: the rows as one pretty printed object, in row
+ * order. Keys are unique in practice because rows come from a record; if a
+ * caller hands in a duplicate, the later value wins, as it would in the record.
+ */
+export function rowsToJson(rows: readonly KeyValueRow[]): string {
+  const record: Record<string, string> = {};
+  for (const row of rows) record[row.key] = row.value;
+  return JSON.stringify(record, null, 2);
+}
+
+/** Past this many rows a result is worth filtering rather than scanning. */
+export const FILTER_THRESHOLD = 12;
+
+/**
+ * Rows whose label or value contains every whitespace separated word of the
+ * query, case insensitively. An empty query returns the rows untouched.
+ */
+export function filterRows<T extends KeyValueRow>(rows: readonly T[], query: string): T[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [...rows];
+  return rows.filter((row) => {
+    const haystack = `${row.key}\n${row.value}`.toLowerCase();
+    return words.every((word) => haystack.includes(word));
+  });
+}
+
+/** How the grid draws a value. "text" is the plain mono span. */
+export type ValueKind = "text" | "url" | "color" | "table";
+
+const URL_VALUE = /^https?:\/\/[^\s<>"']+$/i;
+const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const FUNCTION_COLOR = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\([^()<>;{}]{3,80}\)$/i;
+/** A line that looks like part of an aligned table: padded columns, tabs, or rules. */
+const TABLE_LINE = /\S {2,}\S|\t|\|/;
+
+/**
+ * Classifies a value for display only. Deliberately conservative: a value is a
+ * link or a color only when the whole string is one, so prose that merely
+ * mentions a URL stays plain text. Only http and https qualify as a link, which
+ * keeps script and data URLs from ever becoming clickable.
+ */
+export function valueKind(value: string): ValueKind {
+  const trimmed = value.trim();
+  if (trimmed === "") return "text";
+  if (!trimmed.includes("\n")) {
+    if (trimmed.length <= 2048 && URL_VALUE.test(trimmed)) return "url";
+    if (HEX_COLOR.test(trimmed) || FUNCTION_COLOR.test(trimmed)) return "color";
+    return "text";
+  }
+  const lines = trimmed.split("\n");
+  let tabular = 0;
+  for (const line of lines) if (TABLE_LINE.test(line)) tabular += 1;
+  // Most lines carry column padding: wrapping would smear the alignment.
+  return tabular >= 2 && tabular * 2 >= lines.length ? "table" : "text";
+}

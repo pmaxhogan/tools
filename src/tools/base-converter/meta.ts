@@ -6,7 +6,7 @@ export const meta: ToolMeta = {
   matrixSlug: "base-convert",
   name: "Base Converter",
   description:
-    "Convert integers between binary, octal, decimal, hexadecimal, and base 36 with arbitrary precision and a bitwise visualizer.",
+    "Convert integers between binary, octal, decimal, hex, and any base up to 62, with two's complement views and a clickable bit grid.",
   category: "Text",
   keywords: [
     "base converter",
@@ -16,6 +16,8 @@ export const meta: ToolMeta = {
     "octal converter",
     "base36 converter",
     "bitwise visualizer",
+    "twos complement calculator",
+    "base58 converter",
   ],
   searchTerms: [
     "hex to decimal",
@@ -30,6 +32,14 @@ export const meta: ToolMeta = {
     "number system converter",
     "twos complement",
     "nibble viewer",
+    "signed hex to decimal",
+    "negative binary",
+    "bit flipper",
+    "popcount",
+    "endian swap",
+    "base 62",
+    "base 32 number",
+    "custom radix",
   ],
   input: "text/plain",
   output: "application/json",
@@ -59,21 +69,21 @@ export const meta: ToolMeta = {
   ],
   http: { method: "GET", contentType: "application/json" },
   copy: {
-    what: "Converts integers between binary, octal, decimal, hexadecimal and base 36, using arbitrary-precision arithmetic so numbers of any size (not just 32 or 64 bit) round-trip exactly. Recognizes 0x, 0b and 0o prefixes automatically, or you can force a specific input base. Every result also shows a nibble-grouped bit pattern, the bit length, and the raw hex bytes for values that fit in 64 bits.",
-    how: "Type or paste a number (with or without a base prefix like 0xFF, 0b1010 or 0o17) and every base updates at once. Pick an input base from the dropdown if your number is unprefixed and not decimal. Negative numbers are supported; each output row has its own copy button.",
-    why: "Most base converters cap out at 32-bit integers and silently overflow on anything larger. This one uses BigInt throughout, so a 128-bit or 256-bit value converts exactly, with no ads and nothing sent off your device.",
+    what: "Converts whole numbers between binary, octal, decimal, hexadecimal, base 32, base 36, base 58, base 64, and any custom base from 2 to 62, using arbitrary-precision arithmetic so numbers of any size round-trip exactly. Every base is its own editable row, so you can type in whichever one you have. Pick a bit width to see negative numbers as two's complement, and use the bit grid to flip individual bits.",
+    how: "Type or paste a number into any row and every other row updates at once. Prefixes like 0xFF, 0b1010 and 0o17 are accepted, as are spaces, underscores and commas between digits. Choose 8, 16, 32 or 64 bit to get fixed-width patterns and the signed and unsigned readings side by side, then click bits in the grid to toggle them. Each row has its own copy button, with optional digit grouping, prefixes and uppercase.",
+    why: "Most base converters cap out at 32-bit integers and silently overflow on anything larger, make you pick a From and a To base for every conversion, and show a negative number as a minus sign in front of the binary. This one uses BigInt throughout, converts in every direction at once, and shows real two's complement, with no ads, and your files and inputs never leave your device.",
     faq: [
       {
         q: "Does it handle numbers bigger than 64 bits?",
-        a: 'Yes, conversion uses BigInt, so values of arbitrary size (128-bit, 256-bit, or larger) convert exactly. The "Bytes" row only appears for values that fit in 64 bits, since it exists for quick byte-level inspection.',
+        a: "Yes. Conversion uses BigInt, so values of arbitrary size (128-bit, 256-bit, or larger) convert exactly in every row. The bit grid and the byte facts under it cover values up to 64 bits, since they exist for quick bit-level inspection.",
       },
       {
-        q: "How are negative numbers represented?",
-        a: 'As a sign followed by the magnitude in the target base (e.g. -0xff), not two\'s complement. The "Bits" row is the bit length of the magnitude alone.',
+        q: "How do I see the two's complement of a negative number?",
+        a: "Pick a bit width, then type the negative number in the decimal row. With 8 bit selected, -42 shows as 11010110 in binary and d6 in hexadecimal, and the panel under the bit grid lists both the signed and the unsigned reading of that pattern. With the width set to any size, a negative number is shown as a minus sign and its magnitude, because two's complement has no meaning without a width.",
       },
       {
-        q: "What happens if I paste an invalid digit for the selected base?",
-        a: 'You get an error naming the exact character and its position in your input, such as an "8" in a binary number, so you can fix it immediately.',
+        q: "What alphabets do base 32, base 58, base 62 and base 64 use?",
+        a: "Base 32 uses the RFC 4648 alphabet (A to Z, then 2 to 7). Base 58 uses the Bitcoin alphabet, which leaves out 0, O, I and l. Base 64 uses A to Z, a to z, 0 to 9, plus and slash as digits of a number, which is not the same thing as Base64 encoding of bytes. Custom bases up to 36 use 0 to 9 then a to z, and bases 37 to 62 use 0 to 9, A to Z, then a to z, where case matters.",
       },
     ],
   },

@@ -104,3 +104,23 @@ describe("language-code-lookup", () => {
     });
   });
 });
+
+describe("BCP 47 locale tags", () => {
+  it("resolves the language subtag and names the region", () => {
+    const out = run("pt-BR");
+    expect(out.Name).toBe("Portuguese");
+    expect(out["Locale tag"]).toBe("pt-BR");
+    expect(out["Region subtag"]).toContain("BR");
+  });
+
+  it("reads script and region from a three part tag, in either separator", () => {
+    const out = run("zh_hant_tw");
+    expect(out["Locale tag"]).toBe("zh-Hant-TW");
+    expect(out["Script subtag"]).toMatch(/^Hant/);
+    expect(out["Region subtag"]).toMatch(/^TW/);
+  });
+
+  it("is still a plain lookup for a single code", () => {
+    expect(run("en")["Locale tag"]).toBeUndefined();
+  });
+});

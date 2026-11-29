@@ -159,7 +159,7 @@ async function regeneratePeer(index: number) {
       message="Every private key, preshared key, and config below was generated on your device just now. Nothing is sent anywhere: your files and inputs never leave your device. Copy or download what you need before you go. Refreshing or closing this page forgets everything, and there is no way to get it back afterward."
     />
 
-    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+    <div class="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 sm:grid-cols-3">
       <OptionControl
         v-for="spec in meta.options"
         :key="spec.id"

@@ -29,6 +29,7 @@ export const meta: ToolMeta = {
     "how long is a redstone tick",
   ],
   input: "none",
+  regenerate: false,
   output: "application/json",
   options: [
     {
@@ -82,7 +83,8 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "ticks",
-      label: "Ticks (Ticks to real time)",
+      visibleWhen: { option: "mode", equals: "ticks-to-time" },
+      label: "Ticks",
       default: 100,
       min: -1e9,
       max: 1e9,
@@ -91,7 +93,8 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "seconds",
-      label: "Seconds (Real time to ticks)",
+      visibleWhen: { option: "mode", equals: "time-to-ticks" },
+      label: "Seconds",
       default: 5,
       min: -1e8,
       max: 1e8,
@@ -100,6 +103,7 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "redstoneTicks",
+      visibleWhen: { option: "mode", equals: "redstone" },
       label: "Redstone ticks",
       default: 1,
       min: -5e8,
@@ -109,7 +113,8 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "tps",
-      label: "TPS (TPS to MSPT)",
+      visibleWhen: { option: "mode", equals: "tps-to-mspt" },
+      label: "Ticks per second (TPS)",
       default: 20,
       min: 0.1,
       max: 20,
@@ -118,7 +123,8 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "mspt",
-      label: "MSPT (MSPT to TPS)",
+      visibleWhen: { option: "mode", equals: "mspt-to-tps" },
+      label: "Milliseconds per tick (MSPT)",
       default: 50,
       min: 0.1,
       max: 5000,
@@ -127,7 +133,10 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "currentTime",
-      label: "Current time of day (ticks, Day cycle and /time add)",
+      visibleWhen: { option: "mode", equals: ["day-cycle", "time-add"] },
+      label: "Current time of day",
+      unit: "ticks",
+      hint: "0 is sunrise, 6000 noon, 12000 sunset, 18000 midnight.",
       default: 6000,
       min: 0,
       max: 24000,
@@ -136,7 +145,8 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "addTicks",
-      label: "Ticks to add (/time add)",
+      visibleWhen: { option: "mode", equals: "time-add" },
+      label: "Ticks to add",
       default: 1000,
       min: 0,
       max: 1e8,

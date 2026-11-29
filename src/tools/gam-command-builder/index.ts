@@ -70,6 +70,9 @@ function score(r: Recipe, terms: string[]): number {
   return -1; // no match
 }
 
+/** The score of a match that never touched a recipe's title. */
+const WEAK_SCORE = 3;
+
 /** Rank recipes written for the fork the reader actually runs a little higher. */
 function variantRank(r: Recipe, gamadv: boolean): number {
   const v = r.variant ?? "both";
@@ -147,9 +150,9 @@ function categoryList(): string {
 /** Full breakdown of one recipe: command, parameters, filled example, notes. */
 export function expand(r: Recipe, gamadv: boolean): GamResult {
   const out: GamResult = {};
-  out.Task = `${r.task} · ${CATEGORY_LABELS.get(r.category) ?? r.category} · id: ${r.id}`;
   out.Command = r.template;
   if (r.destructive) out["Read this first"] = DESTRUCTIVE_WARNING;
+  out.Task = `${r.task} (${CATEGORY_LABELS.get(r.category) ?? r.category})`;
 
   for (const p of r.params) {
     out[`<${p.name}>`] =
@@ -161,6 +164,7 @@ export function expand(r: Recipe, gamadv: boolean): GamResult {
     ? r.notes.join(" ")
     : "Nothing surprising about this one. Check the output of a read only command before you run anything that writes.";
   out["GAM version"] = variantLine(r, gamadv);
+  out["Recipe id"] = r.id;
   return out;
 }
 
@@ -174,10 +178,19 @@ function shortTemplate(r: Recipe): string {
   return `${lines[0]} (plus ${lines.length - 1} more command${lines.length === 2 ? "" : "s"})`;
 }
 
-/** One line per match: the command plus the single most useful caveat. */
-function listRow(r: Recipe, gamadv: boolean): string {
-  const bits = [shortTemplate(r) + variantTag(r, gamadv)];
-  if (r.destructive) bits.push("Destructive.");
+/**
+ * One line per match: the command plus the single most useful caveat.
+ *
+ * `weak` is set when the query only matched words in a recipe's notes or
+ * template, never its title. A destructive recipe then keeps its command out
+ * of the row: a search for "export drive files" must not hand back a ready to
+ * paste "delete shared drive" line just because the words overlap.
+ */
+function listRow(r: Recipe, gamadv: boolean, weak = false): string {
+  const hide = weak && r.destructive === true;
+  const bits = hide ? [] : [shortTemplate(r) + variantTag(r, gamadv)];
+  if (r.destructive)
+    bits.push(hide ? "Destructive, so the command is not shown here." : "Destructive.");
   if (r.notes.length) bits.push(r.notes[0]);
   bits.push(`Search "${r.id}" for the parameters and a filled in example.`);
   return bits.join(" · ");
@@ -225,6 +238,21 @@ export function run(input: string, opts: GamOpts): GamResult {
   // enough to show the whole thing rather than a one line summary.
   const best = hits[0].score;
   const top = hits.filter((h) => h.score === best);
+
+  // Score 3 means no recipe is titled anything like the query: the words only
+  // turned up in notes or command text. That is a guess, not an answer, so it
+  // is never expanded into a full ready to copy recipe, however few there are.
+  if (best >= WEAK_SCORE) {
+    const weak: GamResult = {};
+    const count = hits.length === 1 ? "The one below mentions" : `The ${hits.length} below mention`;
+    weak["No exact match"] =
+      `No recipe is named for "${query}". ${count} those words somewhere in the command or notes, so read the task name before using one. Search a recipe id to see the full command.`;
+    for (const h of hits.slice(0, MAX_RESULTS)) {
+      weak[h.recipe.task] = listRow(h.recipe, gamadv, true);
+    }
+    return weak;
+  }
+
   if (top.length === 1) {
     const out = expand(top[0].recipe, gamadv);
     const others = hits.slice(1);

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { LONG_VALUE_CHARS, isLongValue, recordToRows, rowsToText } from "./key-value";
+import {
+  LONG_VALUE_CHARS,
+  filterRows,
+  isLongValue,
+  recordToRows,
+  rowsToJson,
+  rowsToText,
+  valueKind,
+} from "./key-value";
 
 describe("isLongValue", () => {
   it("treats short single line values as short", () => {
@@ -74,5 +82,67 @@ describe("rowsToText", () => {
   it("matches the record it came from", () => {
     const record = { A: "1", B: "2" };
     expect(rowsToText(recordToRows(record))).toBe("A: 1\nB: 2");
+  });
+});
+
+describe("rowsToJson", () => {
+  it("serializes the rows as one pretty printed object in row order", () => {
+    const rows = recordToRows({ B: "2", A: "1" });
+    expect(rowsToJson(rows)).toBe(JSON.stringify({ B: "2", A: "1" }, null, 2));
+  });
+
+  it("serializes no rows as an empty object", () => {
+    expect(rowsToJson([])).toBe("{}");
+  });
+});
+
+describe("filterRows", () => {
+  const rows = recordToRows({ Host: "example.com", Port: "8080", Path: "/a/b" });
+
+  it("returns every row for an empty or blank query", () => {
+    expect(filterRows(rows, "")).toEqual(rows);
+    expect(filterRows(rows, "   ")).toEqual(rows);
+  });
+
+  it("matches labels and values, case insensitively", () => {
+    expect(filterRows(rows, "PORT").map((row) => row.key)).toEqual(["Port"]);
+    expect(filterRows(rows, "example").map((row) => row.key)).toEqual(["Host"]);
+  });
+
+  it("requires every word of the query", () => {
+    expect(filterRows(rows, "p 8080").map((row) => row.key)).toEqual(["Port"]);
+    expect(filterRows(rows, "host 8080")).toEqual([]);
+  });
+});
+
+describe("valueKind", () => {
+  it("treats a whole value that is an http or https address as a link", () => {
+    expect(valueKind("https://example.com/a?b=1#c")).toBe("url");
+    expect(valueKind(" http://localhost:8080 ")).toBe("url");
+  });
+
+  it("never links script, data, or embedded addresses", () => {
+    expect(valueKind("javascript:alert(1)")).toBe("text");
+    expect(valueKind("data:text/html,hi")).toBe("text");
+    expect(valueKind("see https://example.com for more")).toBe("text");
+  });
+
+  it("recognizes CSS colors", () => {
+    expect(valueKind("#5B4BD6")).toBe("color");
+    expect(valueKind("#fff")).toBe("color");
+    expect(valueKind("rgb(91, 75, 214)")).toBe("color");
+    expect(valueKind("oklch(0.5 0.2 280)")).toBe("color");
+    expect(valueKind("#12345")).toBe("text");
+    expect(valueKind("deadbeef")).toBe("text");
+  });
+
+  it("flags multi line values with padded columns as tables", () => {
+    expect(valueKind("Vin   Vout\n3.3   2.2\n5     3.3")).toBe("table");
+    expect(valueKind("a\tb\n1\t2")).toBe("table");
+  });
+
+  it("leaves multi line prose as text", () => {
+    expect(valueKind("first line\nsecond line\nthird line")).toBe("text");
+    expect(valueKind("")).toBe("text");
   });
 });

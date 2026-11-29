@@ -135,7 +135,7 @@ describe("text-encrypter errors", () => {
     } catch (err) {
       expect(err).toBeInstanceOf(ToolError);
       expect((err as ToolError).code).toBe("empty-password");
-      expect((err as ToolError).fix).toContain("Password option");
+      expect((err as ToolError).fix).toContain("Password field");
     }
     await expect(run("secret\n---\n   ", { password: "  " })).rejects.toThrow(/no passphrase/);
   });

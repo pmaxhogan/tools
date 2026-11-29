@@ -143,3 +143,19 @@ describe("snowflake-decoder", () => {
     expect(Object.keys(out)).toContain("175928847299117063 (#2)");
   });
 });
+
+describe("an ID read under the wrong platform", () => {
+  it("warns when the date is in the future and names the platform that fits", () => {
+    // An X (Twitter) ID minted in late 2026: under the Discord epoch it lands in 2030.
+    const ms = BigInt(Date.now()) - 1288834974657n - 3_600_000n;
+    const id = (ms << 22n).toString();
+    const out = run(id, { platform: "discord" });
+    expect(out["Warning"]).toMatch(/in the future/);
+    expect(out["Warning"]).toMatch(/Twitter|X/);
+    expect(run(id, { platform: "twitter" })["Warning"]).toBeUndefined();
+  });
+
+  it("does not warn for a real Discord ID", () => {
+    expect(run("175928847299117063", { platform: "discord" })["Warning"]).toBeUndefined();
+  });
+});

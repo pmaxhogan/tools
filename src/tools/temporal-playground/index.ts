@@ -13,8 +13,10 @@ export interface TemporalResult {
   [label: string]: string;
 }
 
-const DATE_FIX = "Use ISO 8601, e.g. 2026-03-08 or 2026-03-08T01:30.";
-const DURATION_FIX = "Use an ISO 8601 duration like P1D, PT90M, or P1M2DT3H.";
+const DATE_FIX =
+  'Use ISO 8601, such as 2026-03-08 or 2026-03-08T01:30, a Unix timestamp in seconds or milliseconds, or the word "now".';
+const DURATION_FIX =
+  'Write it in words like "1 month" or "2 hours 30 minutes", in short form like "1h 30m", or as an ISO 8601 duration like P1M2DT3H.';
 
 /** Trailing "[Zone/Name]" annotation, so the input is a full ZonedDateTime. */
 const HAS_ZONE_BRACKET = /\[[^\]]+\]\s*$/;
@@ -110,15 +112,85 @@ interface Parsed {
   wallKind: WallKind;
 }
 
+/** Unix seconds (9 to 11 digits, optional fraction) or milliseconds (12 to 14 digits). */
+const EPOCH_SECONDS = /^-?\d{9,11}(?:\.\d+)?$/;
+const EPOCH_MILLIS = /^-?\d{12,14}$/;
+
+/**
+ * The instant behind "now" or a bare Unix timestamp, or null when the text is
+ * neither. Temporal itself only reads ISO strings, but a timestamp copied out
+ * of a log is the thing people most often have in hand.
+ */
+export function instantFromShorthand(text: string, nowMs: number): Temporal.Instant | null {
+  if (/^now$/i.test(text)) return Temporal.Instant.fromEpochMilliseconds(nowMs);
+  if (EPOCH_MILLIS.test(text)) return Temporal.Instant.fromEpochMilliseconds(Number(text));
+  if (EPOCH_SECONDS.test(text)) {
+    return Temporal.Instant.fromEpochMilliseconds(Math.round(Number(text) * 1000));
+  }
+  return null;
+}
+
+const DURATION_UNITS: Array<[RegExp, string]> = [
+  [/^(?:y|yr|yrs|year|years)$/, "years"],
+  [/^(?:mo|mos|month|months)$/, "months"],
+  [/^(?:w|wk|wks|week|weeks)$/, "weeks"],
+  [/^(?:d|day|days)$/, "days"],
+  [/^(?:h|hr|hrs|hour|hours)$/, "hours"],
+  [/^(?:m|min|mins|minute|minutes)$/, "minutes"],
+  [/^(?:s|sec|secs|second|seconds)$/, "seconds"],
+];
+
+/**
+ * Read "1 month", "2 hours 30 minutes" or "1h 30m" into the fields of a
+ * Temporal.Duration. Returns null when the text is not that shape, so the
+ * caller can fall through to the ISO 8601 parser.
+ */
+export function durationFromWords(raw: string): Record<string, number> | null {
+  let text = raw.trim().toLowerCase();
+  let sign = 1;
+  if (text.startsWith("-")) {
+    sign = -1;
+    text = text.slice(1).trim();
+  } else if (text.startsWith("+")) {
+    text = text.slice(1).trim();
+  }
+  const token = /(\d+)\s*([a-z]+)\s*(?:,|and)?\s*/y;
+  const fields: Record<string, number> = {};
+  let at = 0;
+  while (at < text.length) {
+    token.lastIndex = at;
+    const m = token.exec(text);
+    if (!m) return null;
+    const unit = DURATION_UNITS.find(([pattern]) => pattern.test(m[2]));
+    if (!unit) return null;
+    fields[unit[1]] = (fields[unit[1]] ?? 0) + sign * Number(m[1]);
+    at = token.lastIndex;
+  }
+  return Object.keys(fields).length > 0 ? fields : null;
+}
+
 function parseInput(raw: string, tz: string): Parsed {
   const text = raw.trim();
+
+  const shorthand = instantFromShorthand(text, Date.now());
+  if (shorthand) {
+    const zdt = shorthand.toZonedDateTimeISO(tz);
+    return {
+      typeName: "Temporal.Instant",
+      canonical: shorthand.toString(),
+      zdt,
+      dateOnly: false,
+      exact: true,
+      wallKind: classifyWall(zdt.toPlainDateTime(), tz),
+    };
+  }
 
   if (HAS_ZONE_BRACKET.test(text)) {
     let zdt: Temporal.ZonedDateTime;
     try {
       zdt = Temporal.ZonedDateTime.from(text);
-    } catch (err) {
-      throw new ToolError("bad-date", `Could not parse "${text}": ${describe(err)}`, DATE_FIX);
+    } catch {
+      throw new ToolError("bad-date", `Could not read "${text}" as a date or time.`, DATE_FIX);
     }
     return {
       typeName: "Temporal.ZonedDateTime",
@@ -134,8 +206,8 @@ function parseInput(raw: string, tz: string): Parsed {
     let instant: Temporal.Instant;
     try {
       instant = Temporal.Instant.from(text.replace(" ", "T"));
-    } catch (err) {
-      throw new ToolError("bad-date", `Could not parse "${text}": ${describe(err)}`, DATE_FIX);
+    } catch {
+      throw new ToolError("bad-date", `Could not read "${text}" as a date or time.`, DATE_FIX);
     }
     const zdt = instant.toZonedDateTimeISO(tz);
     return {
@@ -153,8 +225,8 @@ function parseInput(raw: string, tz: string): Parsed {
     let pdt: Temporal.PlainDateTime;
     try {
       pdt = Temporal.PlainDateTime.from(text);
-    } catch (err) {
-      throw new ToolError("bad-date", `Could not parse "${text}": ${describe(err)}`, DATE_FIX);
+    } catch {
+      throw new ToolError("bad-date", `Could not read "${text}" as a date or time.`, DATE_FIX);
     }
     return {
       typeName: "Temporal.PlainDateTime",
@@ -169,8 +241,8 @@ function parseInput(raw: string, tz: string): Parsed {
   let pd: Temporal.PlainDate;
   try {
     pd = Temporal.PlainDate.from(text);
-  } catch (err) {
-    throw new ToolError("bad-date", `Could not parse "${text}": ${describe(err)}`, DATE_FIX);
+  } catch {
+    throw new ToolError("bad-date", `Could not read "${text}" as a date or time.`, DATE_FIX);
   }
   return {
     typeName: "Temporal.PlainDate",
@@ -180,10 +252,6 @@ function parseInput(raw: string, tz: string): Parsed {
     exact: false,
     wallKind: "normal",
   };
-}
-
-function describe(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 function dstRow(parsed: Parsed, tz: string): string {
@@ -233,11 +301,11 @@ function nextChangeRow(zdt: Temporal.ZonedDateTime): string {
 function addRow(parsed: Parsed, raw: string, tz: string): TemporalResult {
   let duration: Temporal.Duration;
   try {
-    duration = Temporal.Duration.from(raw.trim());
-  } catch (err) {
+    duration = Temporal.Duration.from(durationFromWords(raw) ?? raw.trim());
+  } catch {
     throw new ToolError(
       "bad-duration",
-      `Could not parse "${raw.trim()}" as a duration: ${describe(err)}`,
+      `Could not read "${raw.trim()}" as a duration.`,
       DURATION_FIX,
     );
   }

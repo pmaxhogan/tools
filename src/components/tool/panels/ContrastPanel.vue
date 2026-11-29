@@ -354,5 +354,12 @@ function onSwatch(which: "fg" | "bg", value: string): void {
         <KeyValueGrid :record="formats" :columns="2" surface="secondary" />
       </div>
     </template>
+
+    <p class="text-xs text-muted-foreground">
+      To convert a color between formats or build a palette from it, open the
+      <a href="/color-picker" class="font-medium text-primary underline-offset-4 hover:underline"
+        >Color Suite</a
+      >.
+    </p>
   </div>
 </template>

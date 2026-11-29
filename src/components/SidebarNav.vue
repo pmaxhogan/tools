@@ -5,7 +5,7 @@ import { highlightHtml, searchTools, type SearchTool } from "@/lib/search";
 import { iconFor } from "@/lib/tool-icons";
 import { FAVORITES_KEY } from "@/lib/favorites";
 import { onPrefsChange, readList } from "@/lib/prefs";
-import { RECENT_TOOLS_KEY } from "@/lib/recent-tools";
+import { RECENT_TOOLS_KEY, rememberRecent } from "@/lib/recent-tools";
 import {
   CATEGORIES,
   categoryByLabel,
@@ -38,6 +38,15 @@ import {
 export type SidebarTool = SearchTool & { icon?: string };
 
 const props = defineProps<{ tools: SidebarTool[]; currentSlug: string }>();
+
+// The command palette needs the same list. Rather than serialize it into every
+// page a second time as that island's props, this island (present on every
+// page, and persisted across view transitions) publishes its own copy. Client
+// only: there is no window during the static render.
+if (typeof window !== "undefined") {
+  (window as unknown as { __toolIndex?: SidebarTool[] }).__toolIndex = props.tools;
+  document.dispatchEvent(new CustomEvent("tools:index-ready"));
+}
 
 const query = ref("");
 const activeIndex = ref(-1);
@@ -73,6 +82,13 @@ const byName = (a: SidebarTool, b: SidebarTool) => a.name.localeCompare(b.name);
 const favorites = ref<string[]>([]);
 const recents = ref<string[]>([]);
 const stops: Array<() => void> = [];
+/**
+ * False until the lists above have been read. Until then the template holds a
+ * placeholder sized before paint by BaseLayout's inline script
+ * (`--sb-shortcuts-h`), and mounting swaps it for the real Pinned and Recent
+ * blocks in one render, so the categories under them never move.
+ */
+const shortcutsReady = ref(false);
 
 /** How many tools the sidebar's Recent block shows. The stored list is longer. */
 const RECENT_GROUP_MAX = 5;
@@ -98,8 +114,16 @@ function refreshFavorites(): void {
   favorites.value = readList(FAVORITES_KEY);
 }
 
+/**
+ * The tool page records itself as recent when its own island mounts, which is
+ * after this one. Counting the current tool here from the start means that
+ * later write changes nothing this list shows, instead of adding a row (and
+ * moving every category) a moment after the page appears.
+ */
 function refreshRecents(): void {
-  recents.value = readList(RECENT_TOOLS_KEY);
+  const stored = readList(RECENT_TOOLS_KEY);
+  const current = currentPath.value;
+  recents.value = bySlug.value.has(current) ? rememberRecent(stored, current) : stored;
 }
 
 /**
@@ -347,6 +371,10 @@ function restoreScroll() {
 
 function onAfterSwap() {
   currentPath.value = window.location.pathname.replace(/^\/+/, "").replace(/\/+$/, "");
+  // The island outlives the navigation, and a filter that got someone to a
+  // tool would otherwise leave them looking at a four row list instead of the
+  // full nav around the tool they just opened.
+  query.value = "";
   // A navigation is the one moment the recent list is most likely to have moved.
   refreshRecents();
   refreshFavorites();
@@ -466,6 +494,7 @@ onMounted(() => {
   applyWidth(readStoredWidth());
   refreshFavorites();
   refreshRecents();
+  shortcutsReady.value = true;
   stops.push(onPrefsChange(FAVORITES_KEY, refreshFavorites));
   stops.push(onPrefsChange(RECENT_TOOLS_KEY, refreshRecents));
   nextTick(settleActive);
@@ -503,7 +532,15 @@ onUnmounted(() => {
         No tools match "{{ query }}".
       </p>
 
-      <div v-for="section in rendered" :key="section.key" class="mt-5 first:mt-0">
+      <!-- Stands in for the Pinned and Recent blocks until they are read. -->
+      <div
+        v-if="!shortcutsReady"
+        aria-hidden="true"
+        class="sidebar-shortcut-reserve"
+        style="height: var(--sb-shortcuts-h, 0px)"
+      />
+
+      <div v-for="section in rendered" :key="section.key" class="sidebar-section">
         <h3
           v-if="section.label"
           class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase"
@@ -565,6 +602,18 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* Blocks are spaced from the one above. The first has nothing above it, and
+   neither does the one right after the shortcut placeholder, whose height
+   already includes the gap the real shortcut blocks will add. */
+.sidebar-section {
+  margin-top: 1.25rem;
+}
+
+.sidebar-section:first-child,
+.sidebar-shortcut-reserve + .sidebar-section {
+  margin-top: 0;
+}
+
 /* The search box rides under the sidebar header (which pins its own height in
    Sidebar.astro) so the list scrolls under it cleanly instead of taking it
    away. Card fill plus a hairline in both themes, so nothing shows through. */

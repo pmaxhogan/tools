@@ -35,6 +35,7 @@ export const meta: ToolMeta = {
   ],
   input: "image/svg+xml",
   output: "application/json",
+  inputPlaceholder: "Paste SVG markup or drop an .svg file",
   options: [
     {
       kind: "boolean",

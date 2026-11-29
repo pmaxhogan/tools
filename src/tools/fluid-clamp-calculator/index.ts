@@ -192,6 +192,46 @@ export function parseShorthand(text: string, rootSize: number): Partial<ClampSpe
   return spec;
 }
 
+const KEYED_SHORTHAND: Record<string, keyof ClampSpec> = {
+  min: "minSize",
+  minsize: "minSize",
+  max: "maxSize",
+  maxsize: "maxSize",
+  minvw: "minViewport",
+  minviewport: "minViewport",
+  maxvw: "maxViewport",
+  maxviewport: "maxViewport",
+};
+
+/**
+ * The keyed form of the quick-entry line, "min=16 max=24 minvw=320 maxvw=1280".
+ * Returns null when the text holds no key=value pair at all, so the caller
+ * falls through to the positional reader.
+ */
+export function parseKeyedShorthand(text: string, rootSize: number): Partial<ClampSpec> | null {
+  const tokens = (text ?? "")
+    .split(/[\s,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (!tokens.some((t) => /[=:]/.test(t))) return null;
+  const spec: Partial<ClampSpec> = {};
+  for (const token of tokens) {
+    const match = /^([a-z-]+)[=:](-?\d*\.?\d+)(px|rem|em)?$/i.exec(token);
+    const key = match ? KEYED_SHORTHAND[match[1]!.toLowerCase().replace(/-/g, "")] : undefined;
+    if (!match || !key) {
+      throw new ToolError(
+        "bad-shorthand",
+        `"${token}" is not a size this tool understands`,
+        "Use min, max, minvw and maxvw, for example: min=16 max=24 minvw=320 maxvw=1280.",
+      );
+    }
+    const n = Number(match[2]);
+    const unit = (match[3] ?? "px").toLowerCase();
+    spec[key] = unit === "px" ? n : n * rootSize;
+  }
+  return spec;
+}
+
 /* ------------------------------ the clamp math ----------------------------- */
 
 export interface ClampResult {
@@ -341,7 +381,22 @@ export function run(input: string, opts: FluidClampOpts = {}): Record<string, st
     maxViewport: readNumber(opts?.maxViewport, 1280, "Max viewport", 1, 10000),
   };
 
-  Object.assign(spec, parseShorthand(typeof input === "string" ? input : "", rootSize));
+  // Quick entry must never be able to switch the form off: text it cannot
+  // read is reported in a note row and the options are used as they stand.
+  let quickEntryNote: string | undefined;
+  const typed = typeof input === "string" ? input.trim() : "";
+  if (typed) {
+    try {
+      const fromText = parseKeyedShorthand(typed, rootSize) ?? parseShorthand(typed, rootSize);
+      Object.assign(spec, fromText);
+      if (Object.keys(fromText).length)
+        quickEntryNote =
+          "Sizes read from the Quick entry text override the matching options above. Clear the Quick entry box to use the options instead.";
+    } catch (e) {
+      if (!(e instanceof ToolError)) throw e;
+      quickEntryNote = `Could not read the Quick entry text (${e.message}), so the options above were used. It takes two or four lengths, such as "16px 24px 320px 1280px", or "min=16 max=24 minvw=320 maxvw=1280".`;
+    }
+  }
 
   const result = buildClamp(spec, unit, rootSize);
   const out: Record<string, string> = {};
@@ -362,6 +417,7 @@ export function run(input: string, opts: FluidClampOpts = {}): Record<string, st
     }
     previewRows(result, unit, rootSize, out, "At ");
     out["Zoom check (WCAG 1.4.4)"] = zoomNote(result);
+    if (quickEntryNote) out["Quick entry"] = quickEntryNote;
     return out;
   }
 
@@ -390,6 +446,7 @@ export function run(input: string, opts: FluidClampOpts = {}): Record<string, st
     previewRows(base.result, unit, rootSize, out, "Base step at ");
     out["Zoom check (WCAG 1.4.4)"] = zoomNote(base.result);
   }
+  if (quickEntryNote) out["Quick entry"] = quickEntryNote;
   return out;
 }
 

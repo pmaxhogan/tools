@@ -239,7 +239,8 @@ describe("errors", () => {
       caught = err as ToolError;
     }
     expect(caught?.code).toBe("bad-option");
-    expect(caught?.message).toContain('"cost"');
+    // The visible label, never the internal option id.
+    expect(caught?.message).not.toContain('"cost"');
     expect(caught?.message).toContain("Bcrypt cost");
     expect(caught?.fix).toContain("The default is 10.");
   });

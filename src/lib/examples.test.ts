@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { OptionSpec } from "../tools/types";
 import {
+  exampleIndexForOpts,
+  examplePaneTexts,
   exampleOptsToState,
+  hasExampleText,
+  inputPlaceholderFor,
   isTextLike,
   pickExample,
   quickEntryPlaceholder,
@@ -148,5 +152,94 @@ describe("quickEntryPlaceholder", () => {
 
   it("falls back to the whole hint when nothing is quoted", () => {
     expect(quickEntryPlaceholder("Paste a slicer summary.")).toBe("Paste a slicer summary.");
+  });
+});
+
+describe("multi pane examples", () => {
+  const paneMeta: ExampleMeta = {
+    input: "text/plain",
+    inputs: [
+      { id: "a", label: "Original" },
+      { id: "b", label: "Changed" },
+    ],
+    examples: [
+      { label: "Legacy single string", input: "one\n=====\ntwo" },
+      { label: "Two panes", inputs: ["one", "two"] },
+    ],
+  };
+
+  it("picks the first example that carries pane texts", () => {
+    expect(pickExample(paneMeta, false, false)?.label).toBe("Two panes");
+  });
+
+  it("still refuses to override a shared link", () => {
+    expect(pickExample(paneMeta, true, false)).toBeNull();
+  });
+
+  it("answers hasExampleText per tool shape", () => {
+    expect(hasExampleText(paneMeta, { label: "x", input: "a" })).toBe(false);
+    expect(hasExampleText(paneMeta, { label: "x", inputs: ["a", "b"] })).toBe(true);
+    expect(hasExampleText({}, { label: "x", input: "a" })).toBe(true);
+  });
+
+  it("pads and trims example texts to the declared panes", () => {
+    expect(examplePaneTexts(paneMeta, { label: "x", inputs: ["only"] })).toEqual(["only", ""]);
+    expect(examplePaneTexts(paneMeta, { label: "x", inputs: ["a", "b", "c"] })).toEqual(["a", "b"]);
+  });
+});
+
+describe("inputPlaceholderFor", () => {
+  it("never returns a MIME type", () => {
+    for (const input of [
+      "text/plain",
+      "application/json",
+      "text/csv",
+      "text/html",
+      "image/svg+xml",
+      "File",
+      "image/*",
+    ] as const) {
+      const text = inputPlaceholderFor({ input });
+      expect(text).not.toMatch(/\w\/\w/);
+      expect(text.length).toBeGreaterThan(5);
+    }
+    expect(inputPlaceholderFor({ input: "application/json" })).toContain("JSON");
+  });
+
+  it("prefers the tool's own placeholder", () => {
+    expect(inputPlaceholderFor({ input: "text/plain", inputPlaceholder: "10.0.0.0/24" })).toBe(
+      "10.0.0.0/24",
+    );
+  });
+
+  it("asks for a value rather than a file on a one line input", () => {
+    expect(inputPlaceholderFor({ input: "text/plain", inputStyle: "line" })).toBe(
+      "Type or paste a value",
+    );
+  });
+});
+
+describe("exampleIndexForOpts", () => {
+  const examples = [
+    { label: "Format it", input: "{}", opts: { mode: "format" } },
+    { label: "Minify it", input: "[1, 2]", opts: { mode: "minify" } },
+    { label: "No options", input: "true" },
+  ];
+
+  it("finds the example for the mode the visitor switched to", () => {
+    expect(exampleIndexForOpts(examples, options, { mode: "minify", indent: 2 }, 0, ["mode"])).toBe(
+      1,
+    );
+  });
+
+  it("ignores an edit to an option no example names", () => {
+    expect(
+      exampleIndexForOpts(examples, options, { mode: "format", indent: 4 }, 2, ["indent"]),
+    ).toBe(-1);
+  });
+
+  it("returns -1 when no other example fits", () => {
+    expect(exampleIndexForOpts(examples, options, { mode: "format" }, 0, ["mode"])).toBe(-1);
+    expect(exampleIndexForOpts([], options, { mode: "format" }, 0, ["mode"])).toBe(-1);
   });
 });

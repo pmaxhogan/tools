@@ -31,6 +31,8 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "application/json",
+  inputStyle: "line",
+  inputPlaceholder: "pt-BR, deu, or Portuguese",
   examples: [
     { label: "By ISO code", input: "ja" },
     { label: "By name", input: "Swahili" },

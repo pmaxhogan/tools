@@ -17,7 +17,7 @@ export interface TimezonePlannerOpts {
 export type TimezonePlannerResult = Record<string, string>;
 
 /** A place resolved to something we can compute an offset for. */
-interface Zone {
+export interface Zone {
   /** Dedupe key: the IANA name, or "fixed:<minutes>" for a raw offset. */
   key: string;
   /** How the place is labeled in the output. */
@@ -27,7 +27,7 @@ interface Zone {
   fixed?: number;
 }
 
-interface Fields {
+export interface Fields {
   year: number;
   month: number;
   day: number;
@@ -35,7 +35,7 @@ interface Fields {
   minute: number;
 }
 
-interface PlanDate {
+export interface PlanDate {
   year: number;
   month: number;
   day: number;
@@ -81,7 +81,7 @@ function partsFormatter(iana: string): Intl.DateTimeFormat {
 }
 
 /** The wall clock reading in `zone` at an instant. */
-function fieldsIn(zone: Zone, ms: number): Fields {
+export function fieldsIn(zone: Zone, ms: number): Fields {
   if (zone.fixed !== undefined) {
     const shifted = new Date(ms + zone.fixed * 60_000);
     return {
@@ -110,7 +110,7 @@ function fieldsIn(zone: Zone, ms: number): Fields {
  * The zone's UTC offset in minutes at a specific instant, so daylight saving
  * is resolved for the date being planned rather than for today.
  */
-function offsetOf(zone: Zone, ms: number): number {
+export function offsetOf(zone: Zone, ms: number): number {
   if (zone.fixed !== undefined) return zone.fixed;
   const f = fieldsIn(zone, ms);
   const asUtc = Date.UTC(f.year, f.month - 1, f.day, f.hour, f.minute);
@@ -118,7 +118,7 @@ function offsetOf(zone: Zone, ms: number): number {
 }
 
 /** The instant at which a wall clock reading happens in `zone`. */
-function epochFromLocal(zone: Zone, date: PlanDate, hour: number, minute = 0): number {
+export function epochFromLocal(zone: Zone, date: PlanDate, hour: number, minute = 0): number {
   const wall = Date.UTC(date.year, date.month - 1, date.day, hour, minute);
   if (zone.fixed !== undefined) return wall - zone.fixed * 60_000;
   const firstGuess = wall - offsetOf(zone, wall) * 60_000;
@@ -145,7 +145,7 @@ function weekdayOf(f: Fields | PlanDate): string {
   return WEEKDAYS[new Date(Date.UTC(f.year, f.month - 1, f.day)).getUTCDay()];
 }
 
-function offsetLabel(minutes: number): string {
+export function offsetLabel(minutes: number): string {
   const sign = minutes < 0 ? "-" : "+";
   const abs = Math.abs(minutes);
   return `UTC${sign}${pad2(Math.floor(abs / 60))}:${pad2(abs % 60)}`;
@@ -213,7 +213,7 @@ function parseDate(raw: string): PlanDate {
   return { year, month, day };
 }
 
-function parseInput(input: string): { date?: PlanDate; tokens: string[] } {
+export function parseInput(input: string): { date?: PlanDate; tokens: string[] } {
   const lines = input.split(/\r?\n/).map((line) => line.trim());
   const tokens: string[] = [];
   let date: PlanDate | undefined;
@@ -253,7 +253,7 @@ function canonicalKey(iana: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: iana }).resolvedOptions().timeZone;
 }
 
-function resolveZone(token: string): Zone {
+export function resolveZone(token: string): Zone {
   const raw = token.trim();
 
   if (/^(utc|gmt|z|zulu)$/i.test(raw)) return { ...UTC_ZONE };

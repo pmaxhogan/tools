@@ -5,9 +5,12 @@ export const meta: ToolMeta = {
   matrixSlug: "timezones",
   icon: "Clock3",
   name: "Timezone Planner",
-  description: "Find the overlapping working hours across two to eight cities on any date.",
+  description:
+    "Plan a meeting across time zones on a shared hour strip, with working hours, best overlap suggestions, and a copyable summary.",
   category: "Time",
   keywords: [
+    "meeting planner",
+    "time zone meeting planner",
     "timezone planner",
     "meeting time across time zones",
     "working hours overlap",
@@ -17,6 +20,10 @@ export const meta: ToolMeta = {
     "time zone overlap calculator",
   ],
   searchTerms: [
+    "meeting scheduler time zones",
+    "time zone slider",
+    "when to meet",
+    "copy meeting time for each city",
     "timezone overlap",
     "what time is it in",
     "schedule a call across time zones",
@@ -58,21 +65,21 @@ export const meta: ToolMeta = {
     },
   ],
   copy: {
-    what: "Takes two to eight places and finds the hours everyone is at their desk at the same time. Each place can be an IANA zone like Europe/Berlin, a city or nickname like nyc, sf, or st louis, or a plain offset like UTC+5:30. The result shows every place's current local time, its UTC offset on the date you are planning, its working window in UTC, and the shared overlap written out in each place's own clock. When there is no overlap it tells you how far apart the windows are and how much one side would have to shift.",
-    how: "List the places one per line or separated by commas, for example: Europe/Berlin, st louis, tokyo. To plan a different day, put the date on the first line as 'on 2026-08-18'; otherwise the planner uses today. Use the two hour options to set the working day, such as 8 to 18 or 10 to 16, and they apply to every place at once.",
-    why: "The usual meeting planner sites wrap a small grid in ads, cookie walls, and a signup nudge, and a planner that applies today's daylight saving offset to a date months away will quietly be an hour off. This one computes each offset for the exact date you are planning, understands half hour zones like India, handles windows that land on the previous or next calendar day, and runs entirely in your browser, so your inputs never leave your device.",
+    what: "A meeting planner for people in different time zones. Each place is a row over one shared strip of hours, so a column is the same instant everywhere, tinted by whether that hour falls in working hours, early or late, or night. Slide the marker to pick a time and the panel writes it out in every place's own clock, with the date, the UTC offset, an ISO 8601 string per place, and a one line summary ready to paste into an invite. It ranks the best overlapping slots for you and warns when a daylight saving change near the date will move the meeting.",
+    how: "Search for a city or time zone to add a row; your own zone is there to start with. Pick the date, set the working day (9 to 17 by default) and the meeting length, then click or drag on the strip, or focus the marker and use the arrow keys (Shift moves a full hour). The Best overlap buttons jump straight to the slots where the most places are inside working hours. Reorder rows with the arrows (the first row owns the date), remove one with the x, and copy the summary or any single ISO time. The whole plan lives in the link, so sharing the URL shares the plan.",
+    why: "The usual meeting planner sites wrap a small grid in ads, cookie walls, and a signup nudge, and a planner that applies today's daylight saving offset to a date months away will quietly be an hour off. This one computes every offset for the exact date you are planning, understands half hour zones like India, flags clock changes within a week of the meeting, works from the keyboard, and runs entirely in your browser, so your files and inputs never leave your device.",
     faq: [
       {
         q: "Does it handle daylight saving time on the date I pick?",
-        a: "Yes. Every offset is computed for the instant being planned, not for today, so a meeting set for July gets July's offsets and one set for January gets January's. Transition days work too: a 9am start in Chicago on the day the clocks spring forward is correctly treated as UTC-5.",
+        a: "Yes. Every offset is computed for the instant being planned, not for today, so a meeting set for July gets July's offsets and one set for January gets January's. When any place changes its clocks within a week of the chosen time, a warning says which day and in which direction, because that is when a recurring meeting silently shifts for part of the group.",
       },
       {
-        q: "Can I type city names instead of IANA zones?",
-        a: "Yes. Around 150 major cities plus common nicknames are built in, so nyc, sf, la, st louis, sao paulo, delhi, and kl all resolve. Case, punctuation, and accents are ignored. Anything the list does not know is reported by name so you can swap in an IANA zone like Europe/Berlin.",
+        q: "How are the best overlap suggestions ranked?",
+        a: "Every half hour on the strip is scored by how many places are inside working hours for the whole meeting, then by how many are at least within two hours of the working day, then by which comes first. The top few are offered, spaced at least two hours apart so they are real alternatives. If nobody overlaps, you still get the least bad options, with the count shown honestly.",
       },
       {
-        q: "What happens when the working hours do not overlap at all?",
-        a: "You get the near miss instead of a blank answer: how far apart the closest two windows are, and how much earlier one side would have to start, or how much later the other would have to finish, to share a full hour.",
+        q: "Can I share a plan or open an old link?",
+        a: "Yes. The places, date, time, meeting length, working hours, and clock style are all stored in the part of the URL after the # sign, which browsers never send to a server. Links made with the older text box version of this tool (a typed list of places, optionally led by a line like on 2026-08-18) still open as the same places and date.",
       },
     ],
   },

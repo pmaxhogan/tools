@@ -36,6 +36,7 @@ export const meta: ToolMeta = {
       id: "mode",
       label: "Mode",
       default: "decode",
+      hint: "Only matters for typed input with no unit. The boxes decide on their own.",
       options: [
         {
           value: "decode",
@@ -57,7 +58,8 @@ export const meta: ToolMeta = {
     {
       kind: "select",
       id: "tolerance",
-      label: "Tolerance (encode)",
+      label: "Tolerance letter",
+      hint: "Appended when encoding a value. Ignored when decoding.",
       default: "K",
       options: [
         { value: "B", label: "B (+/-0.1 pF)", synonyms: ["b tolerance", "point one pF"] },
@@ -77,19 +79,47 @@ export const meta: ToolMeta = {
       ],
     },
   ],
-  examples: [
-    { label: "104J: 100 nF, 5%", input: "104J", opts: { mode: "decode" } },
-    { label: "Encode 4.7 uF", input: "4.7uF", opts: { mode: "encode", tolerance: "K" } },
+  fields: [
+    {
+      key: "code",
+      label: "Marking on the part",
+      placeholder: "104J",
+      hint: "Fill this to decode. Digits plus an optional tolerance letter.",
+      options: ["104", "104K", "103J", "222", "470", "4R7", "229"],
+      aliases: ["marking"],
+    },
+    {
+      key: "voltage",
+      label: "Voltage marking",
+      placeholder: "50V",
+      hint: "Optional, with a code. A rating like 50V or a code like 1H.",
+      aliases: ["v"],
+    },
+    {
+      key: "value",
+      label: "Capacitance to encode",
+      placeholder: "4.7uF",
+      hint: "Fill this instead to get the code. Units: pF, nF, uF.",
+      options: ["10pF", "100pF", "1nF", "10nF", "100nF", "1uF", "4.7uF"],
+      aliases: ["cap", "capacitance"],
+    },
   ],
+  examples: [
+    { label: "104J: 100 nF, 5%", input: "code=104J", opts: { mode: "decode" } },
+    { label: "104K 50V ceramic", input: "code=104K voltage=50V", opts: { mode: "decode" } },
+    { label: "229: the x0.1 exception, 2.2 pF", input: "code=229", opts: { mode: "decode" } },
+    { label: "Encode 4.7 uF", input: "value=4.7uF", opts: { mode: "encode", tolerance: "K" } },
+  ],
+  primaryOutput: ["Value in pF", "Nearest EIA-198 code"],
   http: { method: "GET", contentType: "application/json" },
   copy: {
     what: "Reads the 3-digit and letter codes printed on ceramic and film capacitors into capacitance, tolerance, voltage rating, and temperature coefficient, or goes the other way and turns a target capacitance into the nearest EIA-198 code. It also computes capacitive reactance at 50 Hz, 60 Hz, 1 kHz, and 1 MHz so you can see how the part behaves at real signal frequencies.",
-    how: 'For decoding, switch to that mode and type the marking as printed, like "104J50V" or "104 J 50V" with the parts separated. For encoding, switch modes and type a target value with a unit, like "100nF", "0.1uF", or "220pF", then pick a tolerance letter to append. When a value cannot be represented exactly with a 3-digit code, the result reports the achieved value and the percent error.',
+    how: 'To decode, type the marking as printed into the first box, like 104J, plus the voltage marking if there is one. To encode, fill the capacitance box instead with a value and unit, like 100nF, 0.1uF, or 220pF, and pick a tolerance letter to append. When a value cannot be represented exactly with a 3-digit code, the result reports the achieved value and the percent error. Choose "Type it instead" to enter a bare marking such as "104J50V" or a bare value such as "4.7uF", which is also the form the curl API takes.',
     why: "Most capacitor code lookups are static reference charts with no calculator behind them, and none compute reactance at the same time. This one decodes and encodes in one place, explains the digit-9 exception that trips up most manual lookups, and your inputs never leave your device.",
     faq: [
       {
         q: "What does the third digit mean when it is a 9, like in 229?",
-        a: "Digits 0 through 8 as the third digit mean multiply the first two significant digits by 10 raised to that digit, in picofarads. Digit 9 is the one documented exception in EIA-198: it means multiply by 0.1 instead, so 229 decodes as 22 x 0.1 pF, or 2.2 pF, not 22 billion picofarads.",
+        a: "Digits 0 through 7 as the third digit mean multiply the first two significant digits by 10 raised to that digit, in picofarads. Digits 8 and 9 are the two documented exceptions in EIA-198: 9 means multiply by 0.1 and 8 means multiply by 0.01, so 229 decodes as 22 x 0.1 pF, or 2.2 pF, and 108 decodes as 10 x 0.01 pF, or 0.1 pF, not billions of picofarads.",
       },
       {
         q: "What is the difference between NP0, C0G, and X7R?",

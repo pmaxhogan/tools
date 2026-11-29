@@ -305,6 +305,13 @@ function addSplitRows(
   const shown = Math.min(count, MAX_SPLIT_ROWS);
   const fmt = version === 4 ? formatV4 : formatV6Compressed;
 
+  // A network only divides into a power of two, so 3 becomes 4. Say so rather
+  // than quietly listing one more subnet than was asked for.
+  rows["Split"] =
+    count === split
+      ? `${count} subnets of /${newPrefix}`
+      : `${count} subnets of /${newPrefix} (asked for ${split}, rounded up to the next power of two)`;
+
   for (let i = 0; i < shown; i++) {
     const subnetNet = network + BigInt(i) * blockSize;
     rows[`Subnet ${i + 1}`] = `${fmt(subnetNet)}/${newPrefix}`;
@@ -446,8 +453,10 @@ function compareMode(tokenA: string, tokenB: string): SubnetResult {
 
   let relationship: string;
   if (a.network === b.network && a.prefix === b.prefix) relationship = "Equal networks";
-  else if (aContainsB) relationship = `${fmt(a.network)}/${a.prefix} contains ${fmt(b.network)}/${b.prefix}`;
-  else if (bContainsA) relationship = `${fmt(b.network)}/${b.prefix} contains ${fmt(a.network)}/${a.prefix}`;
+  else if (aContainsB)
+    relationship = `${fmt(a.network)}/${a.prefix} contains ${fmt(b.network)}/${b.prefix}`;
+  else if (bContainsA)
+    relationship = `${fmt(b.network)}/${b.prefix} contains ${fmt(a.network)}/${a.prefix}`;
   else if (overlap) relationship = "Overlapping (neither contains the other)";
   else relationship = "Disjoint (no overlap)";
 
@@ -508,3 +517,18 @@ export function run(input: string, opts: SubnetOpts): SubnetResult {
 }
 
 export default { run } satisfies ToolLogic<string, SubnetResult, SubnetOpts>;
+
+// Shared with net.ts, the pure layer behind the bespoke panel.
+export {
+  classifyV4Address,
+  classifyV6Address,
+  formatV4,
+  formatV6Compressed,
+  formatV6Expanded,
+  ipClassV4,
+  maskFromPrefix,
+  netmaskToPrefixV4,
+  parseIPv4,
+  parseIpAny,
+  parsePrefixToken,
+};

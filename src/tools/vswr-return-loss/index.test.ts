@@ -89,3 +89,31 @@ describe("vswr-return-loss: reference table and errors", () => {
     expect(c["VSWR"]).toBe(d["VSWR"]);
   });
 });
+
+describe("vswr-return-loss: keyed form (labeled fields)", () => {
+  it("lets the key name the quantity, whatever the option says", () => {
+    // RL 20 dB -> gamma 0.1 -> VSWR 1.1 / 0.9 = 1.222
+    const out = run("rl=20", optsFor("vswr"));
+    expect(out["VSWR"]).toBe("1.222:1");
+    expect(out["Reflection coefficient (gamma)"]).toBe("0.1000");
+    expect(run("vswr=1.5", optsFor("return-loss"))["Return loss"]).toBe("13.98 dB");
+    expect(run("gamma=0.2", optsFor("vswr"))["VSWR"]).toBe("1.500:1");
+    expect(run("reflected=4", optsFor("vswr"))["VSWR"]).toBe("1.500:1");
+    expect(run("ml=0.177", optsFor("vswr"))["VSWR"]).toMatch(/^1\.(49\d|500):1$/);
+  });
+
+  it("still reads a bare number through the option", () => {
+    expect(run("20dB", optsFor("return-loss"))["VSWR"]).toBe("1.222:1");
+  });
+
+  it("refuses two values at once and unknown keys", () => {
+    expect(() => run("vswr=1.5 rl=20", optsFor("vswr"))).toThrow(ToolError);
+    expect(() => run("loss=3", optsFor("vswr"))).toThrow(ToolError);
+  });
+
+  it("puts each reference table row on its own line", () => {
+    const out = run("1.5", optsFor("vswr"));
+    const table = out["Reference table (VSWR -> RL, gamma, reflected %, mismatch loss)"];
+    expect(table.split("\n").length).toBe(9);
+  });
+});

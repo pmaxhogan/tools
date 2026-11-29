@@ -34,6 +34,8 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "application/json",
+  inputStyle: "line",
+  inputPlaceholder: "DE, 276, +49, or Germany",
   examples: [
     { label: "By ISO code", input: "DE" },
     { label: "By calling code", input: "+49" },

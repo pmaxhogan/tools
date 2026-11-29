@@ -34,6 +34,7 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "application/json",
+  outputStyle: "preformatted",
   options: [
     {
       kind: "select",

@@ -324,7 +324,14 @@ function cloneCue(cue: Cue): Cue {
   return { ...cue, lines: [...cue.lines] };
 }
 
+/**
+ * Attach a status notice to the output. WebVTT has a real comment syntax, so
+ * the notice rides along as a NOTE block there. SubRip has none: a NOTE line
+ * in an .srt file is a malformed cue that players choke on, so SRT output
+ * carries no notice at all and stays a file you can save as is.
+ */
 function withNotice(doc: SubtitleDoc, text: string): SubtitleDoc {
+  if (doc.format !== "vtt") return doc;
   return { ...doc, blocks: [{ kind: "NOTE", text }, ...doc.blocks] };
 }
 

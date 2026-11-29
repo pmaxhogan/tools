@@ -6,7 +6,7 @@ export const meta: ToolMeta = {
   matrixSlug: "random",
   name: "Dice & Random Picker",
   description:
-    "Roll dice from standard notation, flip coins, pick random items from a list, or split names into randomized even teams.",
+    "Pick winners from a list, shuffle it, split names into even teams, roll dice, flip coins, or draw numbers, with an optional repeatable seed.",
   category: "Games",
   keywords: [
     "dice roller",
@@ -17,6 +17,8 @@ export const meta: ToolMeta = {
     "dice notation",
     "random team generator",
     "random number generator",
+    "list shuffler",
+    "weighted random picker",
   ],
   searchTerms: [
     "d20 roller",
@@ -34,6 +36,13 @@ export const meta: ToolMeta = {
     "dice notation calculator",
     "attack roll calculator",
     "random number picker",
+    "list randomizer",
+    "shuffle a list",
+    "giveaway winner picker",
+    "weighted raffle",
+    "secret santa shuffle",
+    "random group maker",
+    "pick a number between",
   ],
   input: "text/plain",
   output: "application/json",
@@ -97,21 +106,21 @@ export const meta: ToolMeta = {
     },
   ],
   copy: {
-    what: 'Rolls dice from standard notation (3d6+2, d20), flips one or more coins, picks distinct random items from a list, or splits a list of names into randomized, evenly-sized teams. One tool for the "I need something random for tabletop/game night/team standup" moment.',
-    how: 'Pick a mode. For dice, type notation like "2d6+3" into the input. For pick or teams, paste one item or name per line and set the count (items to pick, or number of teams). For coin, the input is ignored: just set how many times to flip. Leave the seed blank for true randomness, or set it to get the exact same result every time you run it.',
-    why: "Dice-roller and team-randomizer sites are typically cluttered with ads and force a page reload per roll. This one runs instantly in your browser, supports a reproducible seed for when you need to prove a roll or replay a draft, and never sends your list of names anywhere.",
+    what: "Picks random winners from a list, shuffles a list, splits names into balanced teams, rolls dice from standard notation such as 3d6+2, flips coins, and draws whole numbers from a range. Picks can allow repeats or not, and can be weighted so some entries are more likely than others. Each draw shows how its randomness was sourced, and earlier draws from this visit stay listed below.",
+    how: "Choose what to do, then paste or type the list with one item per line, or drop a text file on the box. Set how many to pick, or how many teams or people per team, and press the draw button. For a weighted pick, turn on Weighted and write each line as an item, a comma, and a number. Type a seed if you need a draw that anyone can repeat and check; leave it blank for cryptographic randomness.",
+    why: "Name-picker and dice sites tend to bury one small feature under ads and a reload per roll. This one keeps every kind of draw in one place, shows its work with a repeatable seed when fairness needs proving, and runs in your browser, so your files and inputs never leave your device.",
     faq: [
       {
-        q: "What dice notation is supported?",
-        a: 'Standard NdM(+/-K) notation: an optional dice count, "d", the number of sides, and an optional modifier, e.g. "d20", "3d6", or "2d6+3".',
-      },
-      {
         q: "How does the seed work?",
-        a: "Leave it empty for cryptographically random results. Set it to any text and the tool switches to a deterministic PRNG seeded from that text, so the same seed plus the same input always reproduces the exact same rolls, flips, picks, or teams.",
+        a: "Leave it empty and every draw uses the cryptographic random source built into your browser, which cannot be repeated. Type any text and the tool switches to a deterministic generator seeded from that text: the first draw uses the seed itself, the second uses the seed plus #2, and so on. Anyone with the same list, settings, and seed gets the same sequence of draws.",
       },
       {
-        q: "How are teams split?",
-        a: "Names are shuffled, then dealt round-robin into the requested number of teams, so sizes differ by at most one: 7 names into 3 teams gives 3/2/2.",
+        q: "How do weighted picks work?",
+        a: "Write each line as the item, a comma, and its weight, such as Ada, 3. An item with weight 3 is three times as likely to be picked as an item with weight 1, and a line with no number counts as 1. The chance of each item for a single pick is listed under the options. When repeats are off, each winner leaves the pool and the remaining chances rise, the way they do when tickets are drawn from a hat.",
+      },
+      {
+        q: "How are teams kept even?",
+        a: "The names are shuffled and then dealt one at a time around the teams, so team sizes never differ by more than one. If you ask for a number of people per team instead, the tool works out how many teams that needs and deals the same way, so 10 names at 4 per team become teams of 4, 3, and 3.",
       },
     ],
   },

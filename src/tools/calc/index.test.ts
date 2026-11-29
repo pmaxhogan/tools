@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EXAMPLES, mentionsCurrency, run } from "./index";
+import { EXAMPLES, mentionsCurrency, normalizeTemperature, run } from "./index";
 import { FX_DATE, FX_RATES } from "./rates";
 import { ToolError } from "../types";
 
@@ -93,6 +93,37 @@ describe("calc", () => {
       expect((e as ToolError).code).toBe("bad-expression");
       expect((e as ToolError).message).toMatch(/did not produce a result/);
     }
+  });
+
+  it("accepts the way people type a temperature conversion", () => {
+    expect(run("72 f to c", { precision: 4 }).Result).toBe("22.22 degC");
+    expect(run("100 C in F", {}).Result).toBe("212 degF");
+    expect(run("20 degrees celsius to fahrenheit", {}).Result).toBe("68 degF");
+    expect(run(`72${String.fromCodePoint(0xb0)}F to ${String.fromCodePoint(0xb0)}C`, {}).Unit).toBe(
+      "degC",
+    );
+    expect(run("0 c to k", {}).Result).toBe("273.15 K");
+  });
+
+  it("leaves farads and coulombs alone outside that exact shape", () => {
+    expect(normalizeTemperature("3 F * 2 V")).toBe("3 F * 2 V");
+    expect(normalizeTemperature("2 C / 1 s to A")).toBe("2 C / 1 s to A");
+    expect(run("2 C / 1 s to A", {}).Result).toBe("2 A");
+  });
+
+  it("points at degF when a bare f is undefined", () => {
+    try {
+      run("72 f + 1", {});
+      throw new Error("should have thrown");
+    } catch (e) {
+      expect((e as ToolError).fix).toContain("degF");
+    }
+  });
+
+  it("notes a division by zero instead of presenting Infinity as an answer", () => {
+    const out = run("1/0", {});
+    expect(out.Result).toBe("Infinity");
+    expect(out.Note).toContain("division by zero");
   });
 
   it("evaluates every shipped example", () => {

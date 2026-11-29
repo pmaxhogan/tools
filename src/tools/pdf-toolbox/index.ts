@@ -16,6 +16,33 @@ import {
 import { ToolError, type ToolLogic } from "../types";
 
 /**
+ * A small three page document, built on the spot, so a first visit can try
+ * every operation without having a PDF to hand. Deterministic: fixed dates and
+ * no random ids beyond what the writer itself needs.
+ */
+export async function buildSamplePdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const heading = await doc.embedFont(StandardFonts.HelveticaBold);
+  const body = await doc.embedFont(StandardFonts.Helvetica);
+  const fixed = new Date(Date.UTC(2026, 0, 1));
+  doc.setTitle("Sample document");
+  doc.setCreationDate(fixed);
+  doc.setModificationDate(fixed);
+  const pages = [
+    ["Page one", "Split, rotate, reorder, or delete this page."],
+    ["Page two", "Add a watermark, or place a signature here."],
+    ["Page three", "Open a second PDF to try merging."],
+  ];
+  for (const [title, line] of pages) {
+    const page = doc.addPage([612, 792]);
+    page.drawRectangle({ x: 0, y: 692, width: 612, height: 100, color: rgb(0.36, 0.29, 0.84) });
+    page.drawText(title, { x: 56, y: 728, size: 30, font: heading, color: rgb(1, 1, 1) });
+    page.drawText(line, { x: 56, y: 640, size: 14, font: body, color: rgb(0.15, 0.14, 0.13) });
+  }
+  return doc.save();
+}
+
+/**
  * PDF toolbox: merge, split, rotate, reorder, watermark, and fill forms.
  *
  * Everything here is pure bytes in, bytes out. pdf-lib runs identically in

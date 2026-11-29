@@ -176,15 +176,21 @@ export function countSignatures(text: string): number {
       continue;
     }
     if (cp < LEAD_MIN || cp > LEAD_MAX) continue;
+    // A lead byte promises an exact number of continuation bytes. Requiring
+    // that many keeps correct text out of the count: in "café’s" the é is a
+    // three byte lead (0xE9) followed by a single continuation character (the
+    // curly apostrophe, 0x92 in Windows-1252), which is not a UTF-8 sequence
+    // and so is real text, not leftover damage.
+    const need = cp >= 0xf0 ? 3 : cp >= 0xe0 ? 2 : 1;
     let run = 0;
     while (
-      run < 3 &&
+      run < need &&
       i + 1 + run < chars.length &&
       CONTINUATION_CHARS.has(chars[i + 1 + run].codePointAt(0) as number)
     ) {
       run++;
     }
-    if (run > 0) {
+    if (run === need) {
       count++;
       i += run;
     }

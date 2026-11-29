@@ -153,7 +153,11 @@ function humanizeAge(ms: number): string {
 }
 
 /** Decode one snowflake into its labeled fields, under the chosen platform. */
-function decodeOne(id: bigint, spec: PlatformSpec): Record<string, string> {
+function decodeOne(
+  id: bigint,
+  spec: PlatformSpec,
+  nowMs: number = Date.now(),
+): Record<string, string> {
   const { timestampMs, fields } = spec.decode(id);
 
   const msNumber = Number(timestampMs);
@@ -175,10 +179,40 @@ function decodeOne(id: bigint, spec: PlatformSpec): Record<string, string> {
   if (timestampMs < spec.epochMs || msNumber > YEAR_2100_MS) {
     result["Warning"] =
       `This timestamp looks implausible for ${spec.label}: double-check that "${spec.label}" is the right platform for this ID.`;
+  } else if (msNumber > nowMs + FUTURE_SLACK_MS) {
+    // An ID cannot have been minted in the future. The usual cause is the
+    // wrong platform: an X ID read with Discord's later epoch lands about four
+    // years ahead, a confident and wrong date. Name the platform that fits.
+    const fits = plausiblePlatforms(id, nowMs).filter((other) => other !== spec.label);
+    result["Warning"] = fits.length
+      ? `This date is in the future, so this is probably not a ${spec.label} ID. Read as ${fits.join(" or ")} it lands in the past: switch the Platform option.`
+      : `This date is in the future, which no real ${spec.label} ID can be. Double-check the ID.`;
   }
 
   return result;
 }
+
+/** Clock skew allowance before a timestamp counts as "in the future". */
+const FUTURE_SLACK_MS = 86_400_000;
+
+/** Labels of the platforms under which `id` decodes to a date that has already happened. */
+export function plausiblePlatforms(id: bigint, nowMs: number): string[] {
+  const out: string[] = [];
+  for (const spec of Object.values(PLATFORMS)) {
+    try {
+      const ms = Number(spec.decode(id).timestampMs);
+      if (ms >= Number(spec.epochMs) && ms > MIN_PLAUSIBLE_MS && ms <= nowMs + FUTURE_SLACK_MS) {
+        out.push(spec.label);
+      }
+    } catch {
+      // A platform that cannot decode this ID is simply not a candidate.
+    }
+  }
+  return out;
+}
+
+/** No snowflake platform existed before 2010. */
+const MIN_PLAUSIBLE_MS = Date.UTC(2010, 0, 1);
 
 /** One decoded ID, formatted as a small indented text block. */
 function formatIdBlock(extracted: ExtractedId, spec: PlatformSpec): string {

@@ -87,7 +87,7 @@ function extractXmlFiles(input: Uint8Array | string): XmlFile[] {
     if (trimmed === "") {
       throw new ToolError(
         "empty-input",
-        "No DMARC report was provided.",
+        "Add a DMARC aggregate report to see who is sending mail as your domain.",
         "Drop the report attachment onto the input, use the file picker, or paste the report XML.",
       );
     }
@@ -101,7 +101,7 @@ function extractXmlFiles(input: Uint8Array | string): XmlFile[] {
   if (!bytes || bytes.length === 0) {
     throw new ToolError(
       "empty-input",
-      "No DMARC report was provided.",
+      "Add a DMARC aggregate report to see who is sending mail as your domain.",
       "Drop the report attachment onto the input, use the file picker, or paste the report XML.",
     );
   }

@@ -66,6 +66,39 @@ export function mentionsCurrency(input: string): boolean {
   return CURRENCY_RE.test(input);
 }
 
+const TEMPERATURE_UNITS: Record<string, string> = {
+  f: "degF",
+  c: "degC",
+  k: "K",
+  fahrenheit: "degF",
+  celsius: "degC",
+  centigrade: "degC",
+  kelvin: "K",
+};
+
+/** A number, then a temperature letter, then "to" or "in" and another letter. */
+const TEMPERATURE_RE =
+  /^\s*(-?\d[\d,]*(?:\.\d+)?|-?\.\d+)\s*(?:°|deg(?:rees?)?\s+)?\s*(f|c|k|fahrenheit|celsius|centigrade|kelvin)\s+(?:to|in|as)\s+(?:°|deg(?:rees?)?\s+)?\s*(f|c|k|fahrenheit|celsius|centigrade|kelvin)\s*$/i;
+
+/**
+ * Rewrite the way people actually type a temperature conversion ("72 f to c",
+ * "100 C in F", "20 degrees celsius to fahrenheit") into the degF / degC / K
+ * units mathjs understands. Only a whole expression of that exact shape is
+ * touched: on their own F and C mean farad and coulomb, and those stay usable
+ * everywhere else. A bare degree sign before F or C is always a temperature.
+ */
+export function normalizeTemperature(input: string): string {
+  const whole = TEMPERATURE_RE.exec(input);
+  if (whole) {
+    const from = TEMPERATURE_UNITS[whole[2].toLowerCase()];
+    const to = TEMPERATURE_UNITS[whole[3].toLowerCase()];
+    return `${whole[1].replace(/,/g, "")} ${from} to ${to}`;
+  }
+  return input.replace(/\u00b0\s*([FfCc])\b/g, (_, letter: string) =>
+    letter.toLowerCase() === "f" ? " degF" : " degC",
+  );
+}
+
 function resolvePrecision(raw: unknown): number {
   const n = typeof raw === "string" ? Number(raw) : raw;
   if (typeof n !== "number" || !Number.isFinite(n)) return 6;
@@ -86,9 +119,16 @@ export function run(input: string, opts: CalcOpts = {}): CalcResult {
 
   let value: unknown;
   try {
-    value = math.evaluate(expr);
+    value = math.evaluate(normalizeTemperature(expr));
   } catch (e) {
     const message = (e instanceof Error ? e.message : String(e)).trim();
+    if (/^Undefined symbol [fc]$/i.test(message)) {
+      throw new ToolError(
+        "bad-expression",
+        message,
+        'For a temperature, write it as "72 degF to degC" or "72 f to c".',
+      );
+    }
     throw new ToolError(
       "bad-expression",
       message || "That expression could not be evaluated.",
@@ -114,6 +154,12 @@ export function run(input: string, opts: CalcOpts = {}): CalcResult {
       out.Value = formatted.slice(0, formatted.length - suffix.length);
       out.Unit = units;
     }
+  }
+
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    out.Note = Number.isNaN(value)
+      ? "This expression has no defined numeric value."
+      : "Not a finite number: this usually means a division by zero.";
   }
 
   if (mentionsCurrency(expr)) out["Rates as of"] = FX_DATE;

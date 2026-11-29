@@ -12,11 +12,11 @@ import { ToolError } from "../types";
 
 describe("BEACON_TIERS", () => {
   it("matches the known block counts per layer", () => {
-    expect(BEACON_TIERS.map((t) => t.layerBlocks)).toEqual([9, 34, 83, 164]);
+    expect(BEACON_TIERS.map((t) => t.layerBlocks)).toEqual([9, 25, 49, 81]);
   });
 
   it("cumulative totals sum the layers so far", () => {
-    expect(BEACON_TIERS.map((t) => t.cumulativeBlocks)).toEqual([9, 43, 126, 290]);
+    expect(BEACON_TIERS.map((t) => t.cumulativeBlocks)).toEqual([9, 34, 83, 164]);
   });
 
   it("ranges grow by 10 blocks per layer", () => {
@@ -27,7 +27,7 @@ describe("BEACON_TIERS", () => {
 describe("tierForLayers", () => {
   it("returns the matching tier", () => {
     expect(tierForLayers(1).cumulativeBlocks).toBe(9);
-    expect(tierForLayers(4).cumulativeBlocks).toBe(290);
+    expect(tierForLayers(4).cumulativeBlocks).toBe(164);
   });
 
   it("rejects layer counts outside 1 to 4", () => {
@@ -63,8 +63,8 @@ describe("materialCost", () => {
 
   it("computes the full pyramid cost", () => {
     const cost = materialCost(4, "diamond");
-    expect(cost.blocks).toBe(290);
-    expect(cost.ingots).toBe(2610);
+    expect(cost.blocks).toBe(164);
+    expect(cost.ingots).toBe(1476);
   });
 });
 
@@ -83,18 +83,22 @@ describe("sharedBaseBlocks", () => {
     expect(result.blocksSaved).toBe(0);
   });
 
-  it("two adjacent layer 1 beacons share exactly one column", () => {
+  it("two side by side layer 1 beacons sit on one 4x3 slab", () => {
     const result = sharedBaseBlocks(2, 1, 1);
     expect(result.beaconCount).toBe(2);
     expect(result.soloBlocks).toBe(18);
-    expect(result.totalBlocks).toBe(15);
-    expect(result.blocksSaved).toBe(3);
+    expect(result.totalBlocks).toBe(12);
+    expect(result.blocksSaved).toBe(6);
   });
 
   it("a 2x3 grid of 6 beacons saves blocks over building them solo", () => {
     const result = sharedBaseBlocks(2, 3, 4);
     expect(result.beaconCount).toBe(6);
-    expect(result.soloBlocks).toBe(6 * 290);
+    expect(result.soloBlocks).toBe(6 * 164);
+    // 4x5 + 6x7 + 8x9 + 10x11, the well known 244 block six beacon pyramid.
+    expect(result.totalBlocks).toBe(244);
+    expect(result.baseWidth).toBe(10);
+    expect(result.baseDepth).toBe(11);
     expect(result.totalBlocks).toBeLessThan(result.soloBlocks);
     expect(result.blocksSaved).toBeGreaterThan(0);
   });
@@ -114,7 +118,7 @@ describe("run", () => {
       gridCols: 1,
       gridRows: 1,
     });
-    expect(out["Total blocks (all layers)"]).toBe("126");
+    expect(out["Total blocks (all layers)"]).toBe("83");
     expect(out["Effect range"]).toContain("40 blocks");
     expect(out["Primary powers unlocked"]).toContain("Strength");
     expect(out["Secondary power (full pyramid)"]).toBeUndefined();
@@ -151,8 +155,8 @@ describe("run", () => {
       gridCols: 2,
       gridRows: 1,
     });
-    expect(out["Shared base blocks"]).toBe("15");
-    expect(out["Blocks saved by sharing"]).toBe("3");
+    expect(out["Shared pyramid blocks"]).toBe("12");
+    expect(out["Blocks saved by sharing"]).toBe("6");
   });
 
   it("throws for an unknown material", () => {

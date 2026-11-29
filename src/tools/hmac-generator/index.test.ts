@@ -170,7 +170,7 @@ describe("hmac-generator errors", () => {
     } catch (err) {
       expect(err).toBeInstanceOf(ToolError);
       expect((err as ToolError).code).toBe("empty-key");
-      expect((err as ToolError).fix).toContain("Key option");
+      expect((err as ToolError).fix).toContain("Key field");
     }
   });
 
@@ -190,7 +190,7 @@ describe("hmac-generator errors", () => {
 
   it("throws on an unknown output encoding and an unknown key format", () => {
     expect(() => run(MESSAGE, { ...KEY, encoding: "base32" })).toThrow(/encoding/);
-    expect(() => run(MESSAGE, { ...KEY, keyEncoding: "ascii85" })).toThrow(/keyEncoding/);
+    expect(() => run(MESSAGE, { ...KEY, keyEncoding: "ascii85" })).toThrow(/Key encoding option/);
   });
 
   it("throws when a hex or base64 key cannot be decoded", () => {

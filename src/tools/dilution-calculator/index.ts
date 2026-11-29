@@ -87,12 +87,12 @@ const VOLUME_UNITS: Record<string, number> = {
   cl: 0.01,
   ml: 1e-3,
   ul: 1e-6,
-  "µl": 1e-6,
-  "μl": 1e-6,
+  µl: 1e-6,
+  μl: 1e-6,
   nl: 1e-9,
   kl: 1e3,
   cc: 1e-3,
-  "cm3": 1e-3,
+  cm3: 1e-3,
 };
 
 export interface Concentration {
@@ -297,7 +297,8 @@ function fmt(value: number, decimals: number): string {
   if (value === 0) return "0";
   const abs = Math.abs(value);
   if (abs < 10 ** -decimals || abs >= 1e7) return value.toExponential(Math.max(2, decimals - 1));
-  return value.toFixed(decimals);
+  // Decimal places are a ceiling, not padding: "100 mL", not "100.0000 mL".
+  return String(Number(value.toFixed(decimals)));
 }
 
 function clampDecimals(value: unknown, fallback = 4): number {
@@ -332,7 +333,8 @@ function ratioOf(a: Concentration, b: Concentration, molarMass?: number): number
       "One concentration is molar and the other is a mass per volume, which only convert through the compound's molar mass.",
       'Add the molar mass, such as "molarMass=58.44", or write both concentrations in the same family of unit.',
     );
-  const toMolar = (c: Concentration) => (c.family === "mass" ? c.canonical / molarMass : c.canonical);
+  const toMolar = (c: Concentration) =>
+    c.family === "mass" ? c.canonical / molarMass : c.canonical;
   return toMolar(a) / toMolar(b);
 }
 
@@ -464,7 +466,16 @@ export function serialDilution(fields: DilutionFields): {
 export function run(input: string, opts?: Partial<DilutionOpts>): Record<string, string> {
   const fields = parseFields(input);
   const d = clampDecimals(opts?.decimals ?? 4);
-  const mode = String(opts?.mode ?? "solve") === "serial" ? "serial" : "solve";
+  // The mode option is a starting point, not a trap: a factor or a step count
+  // without three of the four C1V1 = C2V2 values can only be a series, and
+  // three of the four with neither can only be a single dilution.
+  const fourGiven = [fields.c1, fields.v1, fields.c2, fields.v2].filter(
+    (v) => v !== undefined,
+  ).length;
+  const seriesGiven = fields.factor !== undefined || fields.steps !== undefined;
+  let mode: "serial" | "solve" = String(opts?.mode ?? "solve") === "serial" ? "serial" : "solve";
+  if (mode === "solve" && seriesGiven && fourGiven < 3) mode = "serial";
+  else if (mode === "serial" && !seriesGiven && fourGiven >= 3) mode = "solve";
 
   if (mode === "serial") {
     const plan = serialDilution(fields);
@@ -502,8 +513,15 @@ export function run(input: string, opts?: Partial<DilutionOpts>): Record<string,
     "How to prepare": `Measure ${showVolume(r.v1.liters, r.v1, d)} of the ${showConcentration(r.c1.canonical, r.c1, d)} stock, then add solvent up to a final volume of ${showVolume(r.v2.liters, r.v2, d)} and mix.`,
     Equation: `C1 V1 = C2 V2, so ${showConcentration(r.c1.canonical, r.c1, d)} x ${showVolume(r.v1.liters, r.v1, d)} = ${showConcentration(r.c2.canonical, r.c2, d)} x ${showVolume(r.v2.liters, r.v2, d)}`,
   };
+  if (r.dilutionFactor < 1) {
+    out["Check the direction"] =
+      "The final concentration is higher than the stock, which adding solvent cannot do. These numbers describe concentrating a solution (removing solvent), so check that C1 and C2 are the right way round.";
+    out["How to prepare"] =
+      "Not a dilution: the target is stronger than the stock. Swap C1 and C2, or start from a more concentrated stock.";
+  }
   if (r.c1.unit === "%" || r.c2.unit === "%")
-    out["Percent reading"] = "Percent is read as weight in volume: 1% is 1 gram in 100 millilitres.";
+    out["Percent reading"] =
+      "Percent is read as weight in volume: 1% is 1 gram in 100 millilitres.";
   if (r.c1.unit.toLowerCase() === "ppm" || r.c2.unit.toLowerCase() === "ppm")
     out["Parts per million reading"] =
       "Parts per million is read as the aqueous convention of 1 milligram per liter.";

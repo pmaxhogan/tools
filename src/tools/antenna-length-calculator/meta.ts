@@ -83,15 +83,32 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "customVf",
-      label: "Custom velocity factor (0 uses the conductor preset)",
+      label: "Custom velocity factor",
+      hint: "Leave at 0 to use the conductor preset. Otherwise above 0, up to 1.",
       default: 0,
       min: 0,
       max: 1,
       step: 0.001,
     },
   ],
+  inputStyle: "line",
+  inputPlaceholder: "146.52 MHz",
+  primaryOutput: [
+    "Half wave dipole length",
+    "Quarter wave length",
+    "5/8 wave length",
+    "Full wave length",
+    "Driven element (half-wave dipole)",
+  ],
   examples: [
     { label: "2m half-wave dipole", input: "146.52 MHz", opts: { mode: "half-wave-dipole" } },
+    { label: "2m 5/8 wave vertical", input: "146 MHz", opts: { mode: "five-eighth-wave" } },
+    { label: "40m full wave loop", input: "7.15 MHz", opts: { mode: "full-wave" } },
+    {
+      label: "70cm 3 element Yagi in tubing",
+      input: "435 MHz",
+      opts: { mode: "yagi-3-element", conductor: "tubing" },
+    },
     {
       label: "40m quarter-wave vertical",
       input: "7.1 MHz",

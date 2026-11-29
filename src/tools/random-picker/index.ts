@@ -62,7 +62,7 @@ function randomInt(next: () => number, maxExclusive: number): number {
 }
 
 /** Fisher-Yates shuffle; returns a new array, does not mutate the input. */
-function shuffle<T>(items: T[], next: () => number): T[] {
+export function shuffle<T>(items: T[], next: () => number): T[] {
   const arr = items.slice();
   for (let i = arr.length - 1; i > 0; i--) {
     const j = randomInt(next, i + 1);
@@ -75,7 +75,7 @@ function shuffle<T>(items: T[], next: () => number): T[] {
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-function parseLines(input: string | undefined): string[] {
+export function parseLines(input: string | undefined): string[] {
   return (input ?? "")
     .split(/\r?\n/)
     .map((s) => s.trim())

@@ -163,3 +163,20 @@ describe("airport-code-lookup", () => {
     });
   });
 });
+
+describe("route separators", () => {
+  it("reads two codes joined by a dash, arrow, slash or space as a route", () => {
+    for (const q of ["JFK-LAX", "JFK > LAX", "JFK->LAX", "JFK/LAX", "JFK LAX"]) {
+      expect(splitPairQuery(q), q).toEqual(["JFK", "LAX"]);
+    }
+  });
+
+  it("keeps a two word city name as one query", () => {
+    expect(splitPairQuery("San Jose")).toBeUndefined();
+    expect(splitPairQuery("Winston-Salem airport")).toBeUndefined();
+  });
+
+  it("says when one end of a route is missing", () => {
+    expect(() => splitPairQuery("ORD to")).toThrowError(/only one end of a route/);
+  });
+});

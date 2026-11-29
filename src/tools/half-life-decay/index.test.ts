@@ -195,3 +195,45 @@ describe("isotope presets", () => {
     }
   });
 });
+
+describe("labeled fields", () => {
+  it("every example fills the labeled form with nothing left over", async () => {
+    const { meta } = await import("./meta");
+    const { parseFields: parseForm } = await import("../../lib/fields");
+    for (const example of meta.examples ?? []) {
+      expect(parseForm(example.input ?? "", meta.fields!, meta.fieldsFormat).extras).toEqual([]);
+    }
+  });
+});
+
+describe("audit regressions", () => {
+  it("keeps the figures of a small decay constant", () => {
+    const out = run("t=5700 y", { isotope: "c-14", timeUnit: "y" });
+    // ln 2 / 5700 = 1.2160e-4 per year, which four fixed decimals printed as 0.0001.
+    expect(out["Decay constant"]).toMatch(/^0\.0001216 per y/);
+  });
+
+  it("drops the preset row once a half-life is typed", () => {
+    const out = run("halfLife=8 d, t=16 d", { isotope: "c-14", timeUnit: "d" });
+    expect(out["Isotope"]).toBeUndefined();
+    expect(out["Remaining fraction"]).toMatch(/^25\.00/);
+  });
+
+  it("infers the direction from what was given", () => {
+    const forward = solveDecay("halfLife=5730 y, t=11460 y, N0=100", { mode: "time" });
+    expect(forward.mode).toBe("remaining");
+    expect(forward.remainingFraction).toBeCloseTo(0.25, 10);
+    const back = solveDecay("halfLife=5730 y, remaining=25%", { mode: "remaining" });
+    expect(back.mode).toBe("time");
+    expect(back.elapsed / 31557600).toBeCloseTo(11460, 6);
+  });
+
+  it("says how to write minutes", () => {
+    try {
+      run("halfLife=30 m, t=1 h", {});
+      throw new Error("expected a ToolError");
+    } catch (e) {
+      expect((e as ToolError).fix).toMatch(/"min"/);
+    }
+  });
+});

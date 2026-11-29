@@ -94,7 +94,9 @@ function parseUnitNumber(raw: string, label: string): number {
 /** Fixed-decimal formatting with trailing zeros trimmed, e.g. 100000 -> "100000", 2.2 -> "2.2". */
 function formatPlain(n: number): string {
   if (!Number.isFinite(n)) return String(n);
-  let s = n.toFixed(6);
+  // Ten significant digits first, so 4.7 pF reads "0.0000047 uF" and not the
+  // "0.000005 uF" a plain toFixed(6) rounds it to.
+  let s = Number(n.toPrecision(10)).toFixed(12);
   if (s.includes(".")) {
     s = s.replace(/0+$/, "");
     s = s.replace(/\.$/, "");
@@ -201,10 +203,10 @@ function decodeCodeValue(code: string): { pF: number; breakdown: string } {
     const d2 = Number(code[1]);
     const d3 = Number(code[2]);
     const sig = d1 * 10 + d2;
-    const isException = d3 === 9;
-    const mult = isException ? 0.1 : 10 ** d3;
-    const pF = sig * mult;
-    const multLabel = isException ? "0.1" : `10^${d3}`;
+    // EIA-198: digits 0 to 7 are a power of ten; 8 means x0.01 and 9 means x0.1.
+    const mult = d3 === 8 ? 0.01 : d3 === 9 ? 0.1 : 10 ** d3;
+    const pF = Number((sig * mult).toPrecision(12));
+    const multLabel = d3 === 8 ? "0.01" : d3 === 9 ? "0.1" : `10^${d3}`;
     let breakdown = `${sig} x ${multLabel} pF = ${formatPlain(pF)} pF`;
     const nice = niceUnitSuffix(pF);
     if (nice) breakdown += ` = ${nice}`;
@@ -317,6 +319,13 @@ function decode(raw: string): CapacitorResult {
   }
 
   const { pF, breakdown } = decodeCodeValue(primaryCode);
+  if (!(pF > 0)) {
+    throw new ToolError(
+      "bad-code",
+      `"${primaryCode}" decodes to 0 pF, which is not a capacitor value.`,
+      'Check the marking. A real code has nonzero leading digits, like "104" or "4R7".',
+    );
+  }
   const farads = pF * 1e-12;
 
   const result: CapacitorResult = {
@@ -377,24 +386,25 @@ function encode(raw: string, opts: CapacitorOpts): CapacitorResult {
     exp -= 1;
   }
 
-  if (exp > 8) {
+  // Third digit 0 to 7 is a power of ten; 8 and 9 are the x0.01 and x0.1 codes.
+  if (exp > 7) {
     throw new ToolError(
       "bad-value",
       `"${raw}" is too large to represent as a standard 3-digit EIA-198 code.`,
       "Very large capacitance values (electrolytics, tantalums) are usually printed in plain microfarads on the case instead of a 3-digit code.",
     );
   }
-  if (exp < -1) {
+  if (exp < -2) {
     throw new ToolError(
       "bad-value",
       `"${raw}" (${formatPlain(pF)} pF) is too small to represent as a 3-digit EIA-198 code.`,
-      'The smallest representable value is about 1 pF. For values under that, capacitors are usually marked in plain pF, like "0.5pF" printed directly.',
+      'The smallest representable value is 0.1 pF. For values under that, capacitors are usually marked in plain pF, like "0.5pF" printed directly.',
     );
   }
 
-  const thirdDigit = exp === -1 ? 9 : exp;
+  const thirdDigit = exp === -1 ? 9 : exp === -2 ? 8 : exp;
   const code = `${mantissa}${thirdDigit}`;
-  const encodedPF = mantissa * (thirdDigit === 9 ? 0.1 : 10 ** exp);
+  const encodedPF = Number((mantissa * 10 ** exp).toPrecision(12));
   const encodedFarads = encodedPF * 1e-12;
   const errPct = farads === 0 ? 0 : (Math.abs(encodedFarads - farads) / farads) * 100;
 
@@ -413,9 +423,61 @@ function encode(raw: string, opts: CapacitorOpts): CapacitorResult {
 
 // ---------------------------------------------------------------------------
 
+/** A capacitance written with its unit, like "4.7uF", "100 nF", or "220pF". */
+const VALUE_WITH_UNIT = /^[+-]?\d*\.?\d+\s*(p|n|u|µ|m)?F$/i;
+
+/**
+ * Reads the keyed form the labeled fields write ("code=104J voltage=50V" or
+ * "value=4.7uF") and works out the direction from what was given, so the Mode
+ * option only has to break a tie. Bare input ("104J", "4.7uF") passes through.
+ */
+function resolveInput(raw: string, mode: string): { text: string; mode: string } {
+  const KEYS: Record<string, "code" | "value" | "voltage" | "tempco"> = {
+    code: "code",
+    marking: "code",
+    value: "value",
+    cap: "value",
+    capacitance: "value",
+    voltage: "voltage",
+    v: "voltage",
+    tempco: "tempco",
+    dielectric: "tempco",
+  };
+  let code = "";
+  let value = "";
+  const rest: string[] = [];
+  for (const token of raw.split(/[\s,]+/).filter(Boolean)) {
+    const eq = token.indexOf("=");
+    const key = eq > 0 ? KEYS[token.slice(0, eq).toLowerCase()] : undefined;
+    if (!key) {
+      rest.push(token);
+      continue;
+    }
+    const val = token.slice(eq + 1);
+    if (!val) continue;
+    if (key === "code") code = val;
+    else if (key === "value") value = val;
+    else rest.push(val);
+  }
+  if (value && !code) return { text: value, mode: "encode" };
+  if (code) return { text: [code, ...rest].join(" "), mode: "decode" };
+  const text = rest.join(" ");
+  // A unit suffix can only be a value to encode; a unitless marking in encode
+  // mode ("104J") can only be a code to decode.
+  if (VALUE_WITH_UNIT.test(text)) return { text, mode: "encode" };
+  if (mode === "encode" && /^\d{2,3}[A-Za-z]?$/.test(text)) return { text, mode: "decode" };
+  return { text, mode };
+}
+
 export function run(input: string, opts: CapacitorOpts): CapacitorResult {
-  const raw = (input ?? "").trim();
-  const mode = (opts.mode || "decode").toLowerCase();
+  const given = (input ?? "").trim();
+  const optMode = (opts.mode || "decode").toLowerCase();
+  const resolved =
+    optMode === "decode" || optMode === "encode"
+      ? resolveInput(given, optMode)
+      : { text: given, mode: optMode };
+  const raw = resolved.text;
+  const mode = resolved.mode;
   if (mode !== "decode" && mode !== "encode") {
     throw new ToolError(
       "bad-option",

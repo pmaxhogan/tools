@@ -16,14 +16,14 @@ function byId(id: string): Recipe {
 describe("search", () => {
   it("finds the suspend recipe from plain English", () => {
     const out = run("suspend user", BASE);
-    expect(out.Task).toContain("user-suspend");
+    expect(out["Recipe id"]).toBe("user-suspend");
     expect(out.Command).toBe(byId("user-suspend").template);
   });
 
   it("does not confuse suspending with unsuspending", () => {
     const suspend = run("suspend user", BASE);
     const unsuspend = run("unsuspend user", BASE);
-    expect(unsuspend.Task).toContain("user-unsuspend");
+    expect(unsuspend["Recipe id"]).toBe("user-unsuspend");
     expect(suspend.Command).toBe("gam update user <user> suspended on");
     expect(unsuspend.Command).toBe("gam update user <user> suspended off");
   });
@@ -340,5 +340,24 @@ describe("data integrity", () => {
         }
       }
     }
+  });
+});
+
+describe("weak matches", () => {
+  it("never expands a recipe whose title does not match the query", () => {
+    const out = run("export drive files", { category: "all", gamadv: false });
+    expect(out.Command).toBeUndefined();
+    expect(out["No exact match"]).toMatch(/No recipe is named for/);
+    // The destructive recipe may be listed by name, but never with its command.
+    for (const [key, value] of Object.entries(out)) {
+      if (key === "No exact match") continue;
+      if (value.includes("Destructive")) expect(value).not.toMatch(/^gam /);
+    }
+  });
+
+  it("keeps the internal id out of the Task row", () => {
+    const out = run("suspend user", { category: "all", gamadv: false });
+    expect(out.Task).not.toContain("id:");
+    expect(Object.keys(out)[0]).toBe("Command");
   });
 });

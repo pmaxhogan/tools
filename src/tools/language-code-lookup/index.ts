@@ -245,6 +245,62 @@ function pickBestScript(matches: ScriptMatch[], raw: string): Script {
   return top.script;
 }
 
+/**
+ * A BCP 47 locale tag such as en-US, pt_BR or zh-Hant-TW, which is what a
+ * developer usually has in hand. The language subtag is resolved to its full
+ * record and the script and region subtags are spelled out in extra rows.
+ * Returns undefined for anything that is not a tag with at least two
+ * subtags, or whose first subtag is not a known ISO 639 code, so a hyphenated
+ * language name still goes through the normal search.
+ */
+export function describeLocaleTag(raw: string): Record<string, string> | undefined {
+  const parts = raw.trim().split(/[-_]/);
+  if (parts.length < 2 || !/^[A-Za-z]{2,3}$/.test(parts[0]!)) return undefined;
+  if (!parts.every((part) => /^[A-Za-z0-9]{1,8}$/.test(part))) return undefined;
+
+  const code = parts[0]!.toLowerCase();
+  const language = LANGUAGES.find(
+    (l) =>
+      l.iso1?.toLowerCase() === code ||
+      l.iso2?.toLowerCase() === code ||
+      l.iso3?.toLowerCase() === code,
+  );
+  if (!language) return undefined;
+
+  const rest = parts.slice(1);
+  let script: string | undefined;
+  let region: string | undefined;
+  const other: string[] = [];
+  for (const part of rest) {
+    if (!script && !region && /^[A-Za-z]{4}$/.test(part)) {
+      script = part[0]!.toUpperCase() + part.slice(1).toLowerCase();
+    } else if (!region && /^(?:[A-Za-z]{2}|\d{3})$/.test(part)) {
+      region = part.toUpperCase();
+    } else {
+      other.push(part);
+    }
+  }
+
+  const out: Record<string, string> = {
+    "Locale tag": [language.iso1 ?? code, script, region, ...other].filter(Boolean).join("-"),
+  };
+  if (script) {
+    const known = SCRIPTS.find((s) => s.code.toLowerCase() === script!.toLowerCase());
+    out["Script subtag"] = known ? `${script} (${known.name})` : `${script} (not a known script)`;
+  }
+  if (region) {
+    let name: string | undefined;
+    try {
+      name = new Intl.DisplayNames(["en"], { type: "region" }).of(region);
+    } catch {
+      name = undefined;
+    }
+    out["Region subtag"] = name && name !== region ? `${region} (${name})` : region;
+  }
+  if (other.length) out["Other subtags"] = other.join(", ");
+  return { ...out, ...describeLanguage(language) };
+}
+
 export function run(input: string, _opts?: Record<string, unknown>): Record<string, string> {
   const raw = String(input ?? "").trim();
   if (!raw)
@@ -253,6 +309,9 @@ export function run(input: string, _opts?: Record<string, unknown>): Record<stri
       "No language to look up.",
       'Type an ISO 639 code like "ja", a language name like "Swahili", or a script name or ISO 15924 code like "Cyrillic" or "Cyrl".',
     );
+
+  const tag = describeLocaleTag(raw);
+  if (tag) return tag;
 
   const langMatches = findLanguage(raw, 10);
   const scriptMatches = findScript(raw, 10);

@@ -25,6 +25,7 @@ export const meta: ToolMeta = {
     "tropopause temperature",
   ],
   input: "none",
+  regenerate: false,
   output: "application/json",
   options: [
     {
@@ -49,7 +50,9 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "stationPressure",
+      visibleWhen: { option: "mode", equals: "forward" },
       label: "Station pressure",
+      hint: "In the pressure unit picked below. Switching the unit relabels this number, it does not convert it.",
       default: 1013.25,
       min: 1,
       max: 1100,
@@ -58,7 +61,9 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "elevation",
+      visibleWhen: { option: "mode", equals: "forward" },
       label: "Field elevation",
+      hint: "In the altitude unit picked below.",
       default: 0,
       min: 0,
       max: 36000,
@@ -67,7 +72,9 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "temperature",
+      visibleWhen: { option: "mode", equals: "forward" },
       label: "Outside air temperature",
+      hint: "In the temperature unit picked below.",
       default: 15,
       min: -90,
       max: 150,
@@ -76,7 +83,9 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "altitude",
-      label: "Altitude (reverse mode)",
+      visibleWhen: { option: "mode", equals: "reverse" },
+      label: "Altitude",
+      hint: "In the altitude unit picked below.",
       default: 0,
       min: 0,
       max: 65600,
@@ -98,6 +107,7 @@ export const meta: ToolMeta = {
       kind: "select",
       id: "altitudeUnit",
       label: "Altitude unit",
+      hint: "Sets the unit of the elevation and altitude you type. Results show both meters and feet.",
       default: "m",
       ui: "segmented",
       options: [
@@ -108,6 +118,7 @@ export const meta: ToolMeta = {
     {
       kind: "select",
       id: "temperatureUnit",
+      visibleWhen: { option: "mode", equals: "forward" },
       label: "Temperature unit",
       default: "C",
       ui: "segmented",

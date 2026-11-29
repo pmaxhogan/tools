@@ -122,11 +122,12 @@ describe("subtitle-editor convert", () => {
     expect(out).not.toContain("chapter-two");
     expect(out).toContain("00:00:01,000 --> 00:00:03,000");
     expect(out).toContain("<i>Later that day</i>");
-    // NOTE and STYLE have no SRT equivalent, so they are dropped with a notice.
-    expect(out).toContain("NOTE Removed 2 WebVTT NOTE or STYLE blocks");
+    // NOTE and STYLE have no SRT equivalent, so they are dropped. No status
+    // text may land in the SRT itself: a NOTE line there is a malformed cue.
+    expect(out).not.toContain("NOTE");
     expect(out).not.toContain("::cue");
     // Cues are renumbered from one.
-    expect(out).toMatch(/\n1\n00:00:01,000/);
+    expect(out).toMatch(/^1\n00:00:01,000/);
     expect(out).toMatch(/\n2\n01:00:03,500/);
   });
 });
@@ -148,8 +149,15 @@ describe("subtitle-editor shift", () => {
     const bigDoc = parseSubtitles(big);
     expect(bigDoc.cues[0].start).toBe(0);
     expect(bigDoc.cues[0].end).toBe(1000);
-    expect(bigDoc.blocks[0].kind).toBe("NOTE");
-    expect(bigDoc.blocks[0].text).toContain("Held 1 cue at 00:00:00");
+    // SRT has no comment syntax, so the clamp notice stays out of the file.
+    expect(big).not.toContain("NOTE");
+    expect(bigDoc.blocks).toEqual([]);
+    // WebVTT does, so the same clamp is recorded as a real NOTE block there.
+    const vtt = run("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHello\n", {
+      operation: "shift",
+      offset: "-2000",
+    });
+    expect(vtt).toContain("NOTE Held 1 cue at 00:00:00");
   });
 
   it("accepts mm:ss and hh:mm:ss.mmm offsets", () => {

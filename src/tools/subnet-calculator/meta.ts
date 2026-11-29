@@ -5,7 +5,8 @@ export const meta: ToolMeta = {
   matrixSlug: "cidr",
   icon: "Network",
   name: "Subnet Calculator",
-  description: "CIDR math, address ranges, splitting, and supernetting for IPv4 and IPv6.",
+  description:
+    "CIDR math for IPv4 and IPv6: host ranges, a live bit view, equal splits, VLSM plans, route aggregation, and membership checks.",
   category: "Network",
   keywords: [
     "subnet calculator",
@@ -27,6 +28,13 @@ export const meta: ToolMeta = {
     "ip address range calculator",
     "usable hosts calculator",
     "cidr notation calculator",
+    "subnet mask calculator",
+    "aggregate cidr",
+    "summarize routes",
+    "is ip in subnet",
+    "subnet by number of hosts",
+    "prefix length slider",
+    "ip binary",
   ],
   input: "text/plain",
   output: "application/json",
@@ -49,21 +57,21 @@ export const meta: ToolMeta = {
   ],
   http: { method: "GET", contentType: "application/json" },
   copy: {
-    what: "Parses an IPv4 or IPv6 address, CIDR block, or address plus netmask and reports the network address, broadcast address, usable host range, host count, and address type. It can also split a network into equal subnets or compare two CIDRs to check containment, overlap, and their smallest common supernet.",
-    how: "Paste a CIDR like 192.168.1.0/24, an address and mask like 192.168.1.37 255.255.255.0, or a bare address to see it treated as a single host. Enter two CIDRs separated by a comma or space to compare them. Set Split into subnets above zero to break a network into that many equal pieces.",
-    why: "Most online subnet calculators only handle IPv4, bury the answer under ads, or cap how many subnets you can split into. This one covers IPv4 and IPv6 with the same input box, runs entirely offline, and has no limits on how many times you use it.",
+    what: "Works out everything about an IPv4 or IPv6 network: network and broadcast address, usable host range, host count, netmask, wildcard mask, class, and scope such as private, carrier-grade NAT, link-local, or documentation. A bit view draws the boundary between network and host bits, and a slider moves the prefix length live. It also splits a network into equal subnets, plans variable length subnets (VLSM) from a list of host counts, merges a list of CIDRs into the fewest routes, checks whether an address belongs to a network, and shows the neighboring blocks.",
+    how: "Type a CIDR like 192.168.1.0/24 or 2001:db8::/48, an address and mask like 192.168.1.37 255.255.255.0, or a bare address. Drag the prefix slider to resize the network, or enter how many hosts you need and apply the suggested prefix. Then pick a planning tool: split into a number of equal subnets, list host counts one per line for a VLSM plan, paste CIDRs to aggregate, or enter an address to test. Any subnet in a result can be clicked to calculate it, and tables copy or download as CSV.",
+    why: "Most online subnet calculators only handle IPv4, bury the answer under ads, or cap how many subnets you can split into. This one covers IPv4 and IPv6 in the same box, shows the bits so the math is visible, plans VLSM and supernets in the same place, works offline, and your files and inputs never leave your device.",
     faq: [
       {
         q: "Why does a /31 show 2 usable hosts instead of 0?",
         a: "RFC 3021 allows /31 networks on point-to-point links to use both addresses as hosts, since there is no room for a separate network and broadcast address. This tool follows that rule, and a /32 is treated as a single host address.",
       },
       {
-        q: "How does the two-CIDR comparison work?",
-        a: "Enter two CIDRs separated by a comma or space, such as 10.0.0.0/24, 10.0.1.0/24. The tool masks both to their network addresses, checks whether one range fully contains the other or whether they only partially overlap, and reports the smallest single network that covers both.",
+        q: "How does the VLSM planner choose subnet sizes?",
+        a: "Each line is a host count, optionally after a name. Every subnet gets the smallest block whose usable addresses cover that count, the blocks are placed largest first from the start of the network so they stay aligned with no gaps, and whatever is left over is listed as free CIDR blocks. If the counts do not fit, it says which subnet ran out of room.",
       },
       {
-        q: "Does anything leave my browser?",
-        a: "No. All the address math runs locally in JavaScript and your inputs never leave your device. A GET endpoint at /api/subnet-calculator exists for scripts and curl, since the calculation is cheap and stateless either way.",
+        q: "Is there an API, and does anything leave my browser?",
+        a: "On the page all the address math runs locally in JavaScript, so your files and inputs never leave your device. A GET endpoint at /api/subnet-calculator exists for scripts and curl: it takes the same network text, or two CIDRs separated by a comma to compare them, and a split parameter for equal subnets.",
       },
     ],
   },

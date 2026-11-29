@@ -189,7 +189,7 @@ export async function run(input: Uint8Array | string, opts: CompressOpts): Promi
   if (bytes.length === 0) {
     throw new ToolError(
       "empty-input",
-      "Provide text or a file to run through compression.",
+      "Add text or a file to see how well it compresses.",
       "Paste some text or drop a file into the input.",
     );
   }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
-import { ChevronLeft, ChevronRight, Download, Play, Search, X } from "lucide-vue-next";
+import { ChevronLeft, ChevronRight, Download, Play, Search, Sparkles, X } from "lucide-vue-next";
 import { ToolError, type SelectOptionSpec, type ToolMeta } from "@/tools/types";
 import {
   MAX_INPUT_BYTES,
@@ -27,6 +27,7 @@ import CopyButton from "../CopyButton.vue";
 import ErrorBanner from "../ErrorBanner.vue";
 import FileDrop from "../FileDrop.vue";
 import { Button } from "@/components/ui/button";
+import { fetchSampleFile } from "@/lib/sample-file";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -280,6 +281,12 @@ async function readFile(file: File) {
   } finally {
     busy.value = false;
   }
+}
+
+/** Loads a bundled sample so a first visit can try the tool without hunting for a file. */
+async function loadSample(): Promise<void> {
+  const file = await fetchSampleFile("sample.png", "image/png");
+  if (file) onFiles([file]);
 }
 
 function onFiles(files: File[]) {
@@ -866,7 +873,13 @@ onUnmounted(() => {
           <span class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase">
             Bytes
           </span>
-          <Button variant="ghost" size="sm" @click="open"> Open a file… </Button>
+          <span class="flex items-center gap-1">
+            <Button v-if="!bytes" variant="ghost" size="sm" @click.stop="loadSample">
+              <Sparkles class="size-3.5" aria-hidden="true" />
+              Load sample
+            </Button>
+            <Button variant="ghost" size="sm" @click="open"> Open a file… </Button>
+          </span>
         </div>
 
         <div v-if="bytes">

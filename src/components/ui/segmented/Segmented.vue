@@ -27,6 +27,8 @@ const props = withDefaults(
     options: SegmentedOption[];
     /** Accessible name for the group. Renders as `aria-label`. */
     label?: string;
+    /** Id of a visible element that names the group. Wins over `label`. */
+    ariaLabelledby?: string;
     /** "md" matches a small Button (32px); "sm" is the compact 24px row. */
     size?: "sm" | "md";
     /** Let options wrap onto another row rather than overflow horizontally. */
@@ -37,6 +39,7 @@ const props = withDefaults(
   }>(),
   {
     label: undefined,
+    ariaLabelledby: undefined,
     size: "md",
     wrap: true,
     id: undefined,
@@ -72,7 +75,14 @@ function itemClass(option: SegmentedOption): string {
     // push the group past its container, so segments wrap their own text and
     // grow taller instead, keeping the row inside the column it sits in.
     "min-w-0 py-1 whitespace-normal",
-    props.size === "sm" ? "h-auto min-h-6" : "h-auto min-h-8",
+    // A finger needs more than a mouse does: on a coarse pointer the rows grow
+    // to a comfortable target without changing the desktop density.
+    props.size === "sm"
+      ? "h-auto min-h-6 pointer-coarse:min-h-8"
+      : "h-auto min-h-8 pointer-coarse:min-h-9",
+    // The label may be one unbroken token (a hash name, a file extension), so
+    // let it break rather than push the group past a 375px pane.
+    "[overflow-wrap:anywhere]",
     active &&
       "bg-primary text-primary-foreground bg-[image:var(--grad-brand)] shadow-[var(--sh-sm)] hover:bg-primary hover:text-primary-foreground hover:bg-[image:var(--grad-brand-strong)] dark:hover:bg-primary",
   );
@@ -136,7 +146,8 @@ function onKeydown(event: KeyboardEvent, index: number): void {
   <div
     :id="props.id"
     role="radiogroup"
-    :aria-label="props.label"
+    :aria-label="props.ariaLabelledby ? undefined : props.label"
+    :aria-labelledby="props.ariaLabelledby"
     :class="
       cn(
         'inline-flex w-fit max-w-full justify-self-start items-center gap-1 rounded-[10px] bg-secondary p-1 shadow-[var(--sh-inset)]',

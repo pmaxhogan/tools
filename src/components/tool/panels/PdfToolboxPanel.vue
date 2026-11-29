@@ -207,6 +207,23 @@ const activeFile = computed(() => files.value.find((f) => f.id === activeId.valu
 
 const canMerge = computed(() => readyFiles.value.length >= 2);
 
+/**
+ * Merge needs two files, so with a single PDF loaded it is a dead end as the
+ * first tab a visitor sees. Until they pick a tab themselves, the panel opens
+ * on Pages for one file and on Merge once there are several.
+ */
+let operationChosen = false;
+function onOperationPicked() {
+  operationChosen = true;
+}
+watch(
+  () => readyFiles.value.length,
+  (count) => {
+    if (operationChosen || count === 0) return;
+    operation.value = count >= 2 ? "merge" : "pages";
+  },
+);
+
 const activePageCount = computed(() => activeFile.value?.pageCount ?? 0);
 
 const orderText = computed(() => order.value.join(", "));
@@ -422,6 +439,18 @@ async function addFiles(list: File[]) {
   } finally {
     busy.value = false;
     busyLabel.value = "";
+  }
+}
+
+/** Builds the sample document in the tab and loads it like a dropped file. */
+async function loadSample() {
+  try {
+    const lib = logic.value ?? (await loadLogic());
+    logic.value = lib;
+    const bytes = await lib.buildSamplePdf();
+    await addFiles([new File([bytes.slice()], "sample.pdf", { type: "application/pdf" })]);
+  } catch (e) {
+    error.value = toToolError(e);
   }
 }
 
@@ -1181,6 +1210,15 @@ onUnmounted(() => {
           </span>
           <div class="flex items-center gap-1">
             <Button v-if="files.length" variant="ghost" size="sm" @click="clearAll"> Clear </Button>
+            <Button
+              v-if="!files.length"
+              variant="ghost"
+              size="sm"
+              :disabled="busy"
+              @click="loadSample"
+            >
+              Load sample
+            </Button>
             <Button variant="ghost" size="sm" @click="open"> Open files </Button>
           </div>
         </div>
@@ -1279,7 +1317,12 @@ onUnmounted(() => {
     <p v-if="busy" class="text-sm text-muted-foreground" aria-live="polite">{{ busyLabel }}.</p>
 
     <!-- Operations -->
-    <Tabs v-if="readyFiles.length" v-model="operation" class="w-full">
+    <Tabs
+      v-if="readyFiles.length"
+      v-model="operation"
+      class="w-full"
+      @update:model-value="onOperationPicked"
+    >
       <TabsList class="flex w-full flex-wrap">
         <TabsTrigger value="merge"> Merge </TabsTrigger>
         <TabsTrigger value="split"> Split </TabsTrigger>
@@ -1299,7 +1342,7 @@ onUnmounted(() => {
           </p>
           <div class="flex flex-wrap items-center gap-2">
             <Button size="sm" :disabled="!canMerge || busy" @click="runMerge">
-              Merge {{ readyFiles.length }} files
+              {{ canMerge ? `Merge ${readyFiles.length} files` : "Merge files" }}
             </Button>
             <span v-if="!canMerge" class="text-xs text-muted-foreground">
               Add a second PDF to merge.

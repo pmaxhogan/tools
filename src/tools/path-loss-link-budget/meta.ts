@@ -44,18 +44,74 @@ export const meta: ToolMeta = {
       ],
     },
   ],
+  fields: [
+    {
+      key: "freq",
+      label: "Frequency",
+      placeholder: "915MHz",
+      hint: "Units: kHz, MHz, GHz.",
+      options: ["433MHz", "868MHz", "915MHz", "2.4GHz", "5.8GHz"],
+      aliases: ["frequency", "f"],
+    },
+    {
+      key: "distance",
+      label: "Distance",
+      placeholder: "5km",
+      hint: "Units: m, km, ft, mi.",
+      aliases: ["dist", "d", "range"],
+    },
+    {
+      key: "txpower",
+      label: "Transmit power",
+      placeholder: "20dBm",
+      hint: "Optional. Starts the link budget. dBm or W.",
+      aliases: ["power", "tx"],
+    },
+    {
+      key: "txgain",
+      label: "Transmit antenna gain",
+      placeholder: "6",
+      unit: "dBi",
+      hint: "Optional. Defaults to 0.",
+      aliases: ["tgain"],
+    },
+    {
+      key: "rxgain",
+      label: "Receive antenna gain",
+      placeholder: "6",
+      unit: "dBi",
+      hint: "Optional. Defaults to 0.",
+      aliases: ["rgain"],
+    },
+    {
+      key: "cableloss",
+      label: "Cable and connector loss",
+      placeholder: "1",
+      unit: "dB",
+      hint: "Optional. Defaults to 0.",
+      aliases: ["loss"],
+    },
+    {
+      key: "sensitivity",
+      label: "Receiver sensitivity",
+      placeholder: "-100dBm",
+      hint: "Optional. Adds fade margin and a verdict.",
+      aliases: ["sens", "rxsens"],
+    },
+  ],
   examples: [
-    { label: "FSPL only", input: "915 MHz 5 km" },
+    { label: "FSPL only", input: "freq=915MHz distance=5km" },
     {
       label: "Full link budget",
       input:
         "freq=915MHz distance=5km txpower=20dBm txgain=6 rxgain=6 cableloss=1 sensitivity=-100dBm",
     },
   ],
+  primaryOutput: ["Free space path loss", "Link"],
   http: { method: "GET", contentType: "application/json" },
   copy: {
-    what: 'Calculates free space path loss (FSPL) from a frequency and distance, and, when transmit power and receiver sensitivity are given, a complete link budget: EIRP, received power, and fade margin with a pass or fail verdict. Input is plain text like "915 MHz 5 km" for FSPL alone, or key=value tokens like "freq=915MHz distance=5km txpower=20dBm txgain=6 rxgain=6 cableloss=1 sensitivity=-100dBm" for the full budget.',
-    how: 'Type a frequency and distance, either as bare tokens ("2.4GHz 1km") or as freq= and distance= keys. Add txpower, txgain, rxgain, cableloss, and sensitivity keys to get the full link budget; any omitted gain or loss defaults to zero. Pick the distance display unit from the dropdown; the FSPL figure and every other value stay accurate regardless of the display unit chosen.',
+    what: "Calculates free space path loss (FSPL) from a frequency and distance, and, when transmit power and receiver sensitivity are given, a complete link budget: EIRP, received power, and fade margin with a pass or fail verdict. Fill in the frequency and distance for FSPL alone, and the power, gain, loss, and sensitivity boxes for the full budget.",
+    how: 'Enter a frequency and a distance with their units. Add the transmit power, antenna gains, cable loss, and receiver sensitivity to get the full link budget; any omitted gain or loss counts as zero, and a missing power or sensitivity is named in the result. Pick the distance display unit from the dropdown; the FSPL figure and every other value stay accurate regardless of the display unit chosen. Choose "Type it instead" to enter the same values as text, either bare ("2.4GHz 1km") or keyed ("freq=915MHz distance=5km txpower=20dBm sensitivity=-100dBm"), which is also the form the curl API takes.',
     why: "Free online path loss calculators usually stop at a single FSPL number and make you do the link budget arithmetic by hand in a spreadsheet. This one does both in one pass, from parsed text rather than a dozen separate form fields, and shows the reference FSPL at 1 km and 10 km so you can sanity check the scaling. Your inputs never leave your device.",
     faq: [
       {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { PDFDocument, StandardFonts, degrees, rgb } from "pdf-lib";
 import { ToolError } from "../types";
 import {
+  buildSamplePdf,
   deletePages,
   extractPages,
   fillForm,
@@ -937,5 +938,15 @@ describe("run, on the signing copy", () => {
     const text = await run("hello");
     expect(text).toContain("place a signature on a page");
     expect(text).toContain("not a cryptographic signature");
+  });
+});
+
+describe("buildSamplePdf", () => {
+  it("builds a three page document every operation can open", async () => {
+    const bytes = await buildSamplePdf();
+    const info = await getPdfInfo(bytes);
+    expect(info.pageCount).toBe(3);
+    const parts = await splitPdf(bytes, "1,2-3");
+    expect(parts).toHaveLength(2);
   });
 });

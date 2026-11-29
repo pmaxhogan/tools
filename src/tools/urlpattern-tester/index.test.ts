@@ -12,9 +12,7 @@ describe("urlpattern-tester", () => {
     });
 
     expect(out["Match"]).toBe("yes");
-    expect(out["URL"]).toBe("https://example.com/users/42");
     expect(out["pathname.groups.id"]).toBe("42");
-    expect(out["Base URL"]).toBe("https://example.com");
     expect(out["Pattern"]).toContain("pathname=/users/:id");
   });
 
@@ -169,6 +167,30 @@ describe("urlpattern-tester", () => {
       expect.unreachable();
     } catch (err) {
       expect((err as ToolError).code).toBe("empty-input");
+    }
+  });
+});
+
+describe("a URL that does not match", () => {
+  it("names the component that failed", () => {
+    const out = run("https://example.com/posts/42", {
+      pattern: "/users/:id",
+      baseURL: "https://example.com",
+    });
+    expect(out["Match"]).toBe("no");
+    expect(out["Why not"]).toContain("pathname: expected /users/:id, got /posts/42");
+    expect(Object.keys(out)[0]).toBe("Match");
+    expect(out["URL"]).toBeUndefined();
+  });
+
+  it("does not leak the engine error text for a broken pattern", () => {
+    try {
+      run("https://example.com/x", { pattern: "((", baseURL: "https://example.com" });
+      expect.unreachable();
+    } catch (err) {
+      expect((err as Error).message).toBe(
+        String.fromCodePoint(34) + "((" + String.fromCodePoint(34) + " is not a valid URLPattern.",
+      );
     }
   });
 });

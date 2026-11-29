@@ -274,12 +274,24 @@ describe("print-cost-calculator: run", () => {
     }
   });
 
-  it("throws bad-paste for pasted text with no recognizable numbers", () => {
-    expect(() => run("just some random notes", { ...base })).toThrowError(ToolError);
-    try {
-      run("just some random notes", { ...base });
-    } catch (err) {
-      expect((err as ToolError).code).toBe("bad-paste");
-    }
+  it("falls back to the form when the quick entry text is unreadable", () => {
+    const fromForm = run("", { ...base });
+    const withJunk = run("just some random notes", { ...base });
+    expect(withJunk.Total).toBe(fromForm.Total);
+    expect(withJunk["Quick entry"]).toMatch(/fields above were used/);
+    expect(fromForm["Quick entry"]).toBeUndefined();
+  });
+
+  it("reads hand typed shorthand in the quick entry box", () => {
+    expect(parseSlicerSummary("25g")).toEqual({ grams: 25 });
+    expect(parseSlicerSummary("grams=100")).toEqual({ grams: 100 });
+    expect(parseSlicerSummary("40 g, 3h")).toEqual({ grams: 40, hours: 3, minutes: 0 });
+    expect(parseSlicerSummary("45 min")).toEqual({ hours: 0, minutes: 45 });
+  });
+
+  it("says what it read from the quick entry text and leads with the total", () => {
+    const out = run("filament used [g] = 24.6", { ...base });
+    expect(out["Quick entry"]).toMatch(/24.6 g of filament/);
+    expect(Object.keys(out)[0]).toBe("Total");
   });
 });

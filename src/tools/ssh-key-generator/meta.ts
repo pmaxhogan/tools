@@ -31,6 +31,7 @@ export const meta: ToolMeta = {
   ],
   input: "none",
   output: "application/json",
+  regenerate: "manual",
   // No http entry: a curl endpoint would mean a server generating and briefly
   // holding your private key, which is the one thing this tool exists to avoid.
   options: [

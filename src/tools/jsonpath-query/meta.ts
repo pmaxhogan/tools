@@ -31,6 +31,7 @@ export const meta: ToolMeta = {
   icon: "Braces",
   input: "application/json",
   output: "application/json",
+  inputPlaceholder: "Paste the JSON document to query",
   options: [
     {
       kind: "text",

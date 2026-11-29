@@ -22,21 +22,52 @@ const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frid
 const ISO_DATE_RE =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 
-/** Parse input into a UTC midnight Date for the target calendar day. */
-function parseDate(raw: string): Date {
+/**
+ * Parse input into a UTC midnight Date for the target calendar day. `now` is
+ * injected so "today" is testable; it is read with the local getters.
+ */
+export function parseDate(raw: string, now: Date = new Date()): Date {
   const s = (raw ?? "").trim();
 
-  if (!s) {
-    const now = new Date();
-    return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  // "Today" is the visitor's own calendar day, read from the local clock. It
+  // used to be the UTC day, which is already tomorrow for anyone west of
+  // Greenwich in the evening.
+  const relative = /^(today|now|tomorrow|yesterday)?$/i.exec(s);
+  if (relative) {
+    const word = (relative[1] ?? "today").toLowerCase();
+    const shift = word === "tomorrow" ? 1 : word === "yesterday" ? -1 : 0;
+    return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + shift));
   }
 
-  const m = ISO_DATE_RE.exec(s);
+  // An ISO week such as 2024-W01 or 2024-W01-3: the reverse lookup. Without a
+  // day it resolves to that week's Monday.
+  const wk = /^(\d{4})-?W(\d{1,2})(?:-?([1-7]))?$/i.exec(s);
+  if (wk) {
+    const weekYear = Number(wk[1]);
+    const week = Number(wk[2]);
+    const jan4 = new Date(Date.UTC(weekYear, 0, 4));
+    const week1Monday = isoWeekMonday(jan4);
+    const d = new Date(
+      week1Monday.getTime() + ((week - 1) * 7 + (Number(wk[3] ?? 1) - 1)) * DAY_MS,
+    );
+    if (week < 1 || isoWeek(d).year !== weekYear) {
+      throw new ToolError(
+        "invalid-date",
+        `${weekYear} has no ISO week ${week}.`,
+        "ISO years have 52 or 53 weeks, so use a week from 01 to 52, or 53 in a long year.",
+      );
+    }
+    return d;
+  }
+
+  // The US month/day/year form, which is what many people type first.
+  const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
+  const m = us ? [s, us[3], us[1], us[2]] : ISO_DATE_RE.exec(s);
   if (!m) {
     throw new ToolError(
       "unparseable-date",
-      `Could not parse "${s}" as a date.`,
-      "Use an ISO 8601 date like 2026-08-06, or a full datetime like 2026-08-06T21:00:00Z. Leave empty for today.",
+      `Could not read "${s}" as a date.`,
+      'Use a date like 2026-08-06 or 8/6/2026, an ISO week like 2026-W32, or the word "today". Leave it empty for today.',
     );
   }
 
@@ -112,8 +143,12 @@ function format(d: Date): WeekNumberResult {
   const sunday = new Date(monday.getTime() + 6 * DAY_MS);
 
   return {
+    // The date that was actually evaluated, so "today" and a typed week are
+    // never a guess about which day the numbers below describe.
+    Date: `${isoDateStr(d)} (${DAY_NAMES[d.getUTCDay()]})`,
     "ISO week": `W${String(week).padStart(2, "0")}`,
     "ISO week-year": String(year),
+    "ISO week date": `${year}-W${String(week).padStart(2, "0")}-${isoDayNumber(d)}`,
     "Day of year": String(doy),
     "Day of week": `${DAY_NAMES[d.getUTCDay()]} (${isoDayNumber(d)})`,
     Quarter: `Q${quarter}`,

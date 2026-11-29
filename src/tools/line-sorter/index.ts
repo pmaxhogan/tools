@@ -12,7 +12,12 @@ export interface LineSorterOpts {
 }
 
 /** Locale-aware line comparator; `natural` makes item2 < item10. */
-function compareLines(a: string, b: string, natural: boolean, caseInsensitive: boolean): number {
+export function compareLines(
+  a: string,
+  b: string,
+  natural: boolean,
+  caseInsensitive: boolean,
+): number {
   return a.localeCompare(b, undefined, {
     numeric: natural,
     sensitivity: caseInsensitive ? "base" : "variant",
@@ -59,7 +64,7 @@ function cryptoRandom(): number {
   return buf[0]! / 4294967296;
 }
 
-function shuffleLines(lines: string[], seed: string): string[] {
+export function shuffleLines(lines: string[], seed: string): string[] {
   const out = [...lines];
   const rand = seed ? mulberry32(hashSeed(seed)) : cryptoRandom;
   for (let i = out.length - 1; i > 0; i--) {

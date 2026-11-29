@@ -56,22 +56,57 @@ export const meta: ToolMeta = {
     {
       kind: "boolean",
       id: "compareAll",
-      label: "Compare all cable types at this length and frequency",
+      label: "Compare all cable types",
+      hint: "Ranks every cable for this run and marks the one you selected.",
       default: false,
     },
   ],
-  examples: [
-    { label: "100 ft of LMR-400 at 446 MHz", input: "100ft 446MHz", opts: { cable: "lmr400" } },
+  fields: [
     {
-      label: "30 m of RG-8X at 915 MHz with 5W input",
-      input: "30m 915MHz power=5W",
-      opts: { cable: "rg8x" },
+      key: "length",
+      label: "Cable length",
+      placeholder: "100ft",
+      hint: "Units: ft, m, km, mi.",
+      aliases: ["len", "l", "distance"],
+    },
+    {
+      key: "freq",
+      label: "Frequency",
+      placeholder: "446MHz",
+      hint: "Units: kHz, MHz, GHz. Data covers 30 MHz to 5.8 GHz.",
+      options: ["28MHz", "50MHz", "146MHz", "446MHz", "915MHz", "1.2GHz", "2.4GHz", "5.8GHz"],
+      aliases: ["frequency", "f"],
+    },
+    {
+      key: "power",
+      label: "Input power",
+      placeholder: "5W",
+      hint: "Optional. Watts or dBm, like 5W or 37dBm.",
+      aliases: ["p", "txpower"],
     },
   ],
+  examples: [
+    {
+      label: "100 ft of LMR-400 at 446 MHz",
+      input: "length=100ft freq=446MHz",
+      opts: { cable: "lmr400" },
+    },
+    {
+      label: "30 m of RG-8X at 915 MHz with 5W input",
+      input: "length=30m freq=915MHz power=5W",
+      opts: { cable: "rg8x" },
+    },
+    {
+      label: "Compare every cable for a 50 ft 2.4 GHz run",
+      input: "length=50ft freq=2.4GHz",
+      opts: { cable: "lmr400", compareAll: "true" },
+    },
+  ],
+  primaryOutput: ["Total loss over this length"],
   http: { method: "GET", contentType: "application/json" },
   copy: {
-    what: 'Calculates the loss over a run of coax at a given frequency and length, for eleven common cable types from thin RG-174 patch cable up to 1/2 inch Heliax hardline. Attenuation figures come from a bundled table at 30, 50, 150, 450, 900, 1500, 2400, and 5800 MHz, log-log interpolated for any frequency in between (and extrapolated outside that range). Input is plain text like "100ft 446MHz" or "length=30m freq=915MHz power=5W", and an optional compare mode ranks every cable type at once.',
-    how: 'Type a length and a frequency, either as bare tokens ("100ft 446MHz") or as length= and freq= keys, and pick a cable type from the dropdown. Add power=5W or power=37dBm to also see the power delivered to the load and the percent lost in the cable. Turn on compare mode to see every bundled cable type ranked from lowest to highest loss for the same run.',
+    what: "Calculates the loss over a run of coax at a given frequency and length, for eleven common cable types from thin RG-174 patch cable up to 1/2 inch Heliax hardline. Attenuation figures come from a bundled table at 30, 50, 150, 450, 900, 1500, 2400, and 5800 MHz, log-log interpolated for any frequency in between (and extrapolated outside that range). Fill in the length and frequency, and an optional compare mode ranks every cable type at once.",
+    how: 'Enter a cable length and a frequency with their units, and pick a cable type from the dropdown. Add an input power such as 5W or 37dBm to also see the power delivered to the load and the percent lost in the cable. Turn on compare mode to see every bundled cable type ranked from lowest to highest loss for the same run. Choose "Type it instead" to enter the same values as text, either bare ("100ft 446MHz") or keyed ("length=30m freq=915MHz power=5W"), which is also the form the curl API takes.',
     why: "Most coax loss calculators cover two or three popular cable types and use a flat line between chart points instead of the log-log curve real attenuation actually follows. This one covers eleven cable types side by side, interpolates properly, and adds a power-delivered figure so you can see the real world impact of a lossy run, not just a dB number. Your inputs never leave your device.",
     faq: [
       {

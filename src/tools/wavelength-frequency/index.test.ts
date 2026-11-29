@@ -101,3 +101,28 @@ describe("wavelength-frequency: errors", () => {
     expect(() => run("0nm", optsFor())).toThrow(ToolError);
   });
 });
+
+describe("wavelength-frequency: keyed form and audit regressions (2026-11-28)", () => {
+  it("reads the keyed form the labeled fields write", () => {
+    expect(run("freq=146.52MHz", optsFor())).toEqual(run("146.52 MHz", optsFor()));
+    expect(run("wavelength=550nm", optsFor())).toEqual(run("550nm", optsFor()));
+    expect(() => run("speed=3", optsFor())).toThrow(ToolError);
+  });
+
+  it("formats light sensibly: femtoseconds and plain electronvolts", () => {
+    // 550 nm: f = 545.077 THz, T = 1.83460 fs, E = 1239.84 / 550 = 2.254 eV
+    const out = run("550nm", optsFor());
+    expect(out["Period"]).toBe("1.83460 fs");
+    expect(out["Photon energy"]).toMatch(/^2\.254 eV/);
+  });
+
+  it("keeps radio periods readable", () => {
+    expect(run("50Hz", optsFor())["Period"]).toBe("20.0000 ms");
+    expect(run("146.52 MHz", optsFor())["Period"]).toBe("6.82501 ns");
+  });
+
+  it("says so when the velocity factor is out of range", () => {
+    expect(run("146.52 MHz", optsFor(2))["Velocity factor"]).toMatch(/outside the valid range/);
+    expect(run("146.52 MHz", optsFor(0.66))["Velocity factor"]).toBeUndefined();
+  });
+});

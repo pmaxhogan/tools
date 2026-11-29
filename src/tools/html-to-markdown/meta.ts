@@ -15,6 +15,7 @@ export const meta: ToolMeta = {
     "paste to markdown",
     "rich text to markdown converter",
     "html markdown converter",
+    "copy web page as markdown",
   ],
   searchTerms: [
     "turndown online",
@@ -30,6 +31,9 @@ export const meta: ToolMeta = {
     "html2markdown",
     "paste from word to markdown",
     "confluence to markdown",
+    "rich paste to markdown",
+    "markdown preview",
+    "web page to markdown",
   ],
   input: "text/html",
   output: "text/plain",
@@ -65,7 +69,7 @@ export const meta: ToolMeta = {
   ],
   copy: {
     what: "Converts HTML and rich text from Google Docs, Word, Outlook, or any web page into clean Markdown. Headings, lists, blockquotes, code blocks, links, and images all come across, and tables, strikethrough, and task lists convert to GitHub Flavored Markdown. Before the conversion runs, a cleanup pass removes the junk those editors leave behind: the Google Docs wrapper tag, Word conditional comments and o:p tags, mso styles, class and id attributes, and runs of non-breaking spaces used as layout.",
-    how: "Paste the HTML source into the input box, or drop an .html file onto the page. Pasting formatted text works too, and plain text passes straight through untouched; a future update will capture rich clipboard content automatically, so for now the HTML source or the file drop gives the most complete result. Pick a bullet marker, decide whether to keep links and images, then copy the Markdown out.",
+    how: "Copy formatted text from a web page, Google Docs, Word, or an email and paste it into the left pane: the page reads the rich version from your clipboard, so headings, links, lists, and tables come across instead of flat text. You can also paste raw HTML source or drop an .html file. The Markdown appears live on the right, with a Preview tab that shows how it renders. Pick a bullet marker, decide whether to keep links and images, then copy or download the Markdown.",
     why: "Most HTML to Markdown converters are ad-heavy sites that upload your document to a server before converting it. This one runs entirely in your browser, so your files and inputs never leave your device, and it actually cleans up Google Docs and Word markup instead of passing it through as inline HTML. No sign-up, no file size limit, no upsell.",
     faq: [
       {

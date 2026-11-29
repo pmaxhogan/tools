@@ -1,6 +1,10 @@
 import { ToolError, type ToolLogic } from "../types";
 
-/** The line that splits the original text from the unified diff in the single input box. */
+/**
+ * The line that splits the original text from the unified diff when both
+ * arrive as one string: the curl API, a pipeline step, and links shared before
+ * the page had two boxes. The page itself passes the two texts separately.
+ */
 export const SEPARATOR = "=====";
 
 export interface PatchOpts {
@@ -16,22 +20,38 @@ export interface PatchOpts {
 export type PatchResult = Record<string, string>;
 
 /* ------------------------------------------------------------------ *
- * Splitting the single input box
+ * Splitting the single string form
  * ------------------------------------------------------------------ */
+
+/** Index of the first line that is exactly the separator, or -1. */
+function separatorIndex(lines: string[]): number {
+  return lines.findIndex((line) => line.replace(/\r$/, "") === SEPARATOR);
+}
+
+/**
+ * The two panes for a single string, for the page restoring an old shared
+ * link. Never throws: a string with no separator is all original, no diff.
+ */
+export function splitInput(input: string): string[] {
+  const lines = (input ?? "").split("\n");
+  const idx = separatorIndex(lines);
+  if (idx === -1) return [input ?? "", ""];
+  return [lines.slice(0, idx).join("\n"), lines.slice(idx + 1).join("\n")];
+}
 
 /**
  * Split on the first line whose content (ignoring a trailing \r) is exactly
  * `=====`. Everything before it is the original text, everything after it is
  * the unified diff. Same convention as the diff checker.
  */
-function splitInput(input: string): [string, string] {
+function splitSeparated(input: string): [string, string] {
   const lines = input.split("\n");
-  const idx = lines.findIndex((line) => line.replace(/\r$/, "") === SEPARATOR);
+  const idx = separatorIndex(lines);
   if (idx === -1) {
     throw new ToolError(
       "missing-separator",
       "Could not find the ===== separator line between the original text and the diff.",
-      "Paste the original text, then a line with just =====, then the unified diff.",
+      "Send the original text, then a line with just =====, then the unified diff.",
     );
   }
   return [lines.slice(0, idx).join("\n"), lines.slice(idx + 1).join("\n")];
@@ -398,7 +418,7 @@ function applyHunks(
       throw new ToolError(
         "hunk-past-end",
         `Hunk ${hunk.index} starts at original line ${hunk.oldStart}, but the original text only has ${plural(original.lines.length, "line")}.`,
-        "The diff was almost certainly made from a longer file. Paste that full original above the ===== line.",
+        "The diff was almost certainly made from a longer file. Use that full original as the text to patch.",
       );
     }
     if (start < cursor) {
@@ -488,22 +508,30 @@ function readEndingOption(value: unknown): "preserve" | Ending {
  * run
  * ------------------------------------------------------------------ */
 
-export function run(input: string, opts: PatchOpts): PatchResult {
-  const raw = input ?? "";
-  if (raw.trim() === "") {
+/**
+ * `input` is either the two texts as `[original, diff]` (what the page sends,
+ * so an original that itself contains a ===== line is never cut in two) or
+ * the single string form with the separator line between them.
+ */
+export function run(input: string | string[], opts: PatchOpts): PatchResult {
+  const paired = Array.isArray(input);
+  const whole = paired ? input.join("") : (input ?? "");
+  if (whole.trim() === "") {
     throw new ToolError(
       "empty-input",
       "There is nothing to patch yet.",
-      "Paste the original text, then a line with just =====, then the unified diff.",
+      "Put the original text in the first box and the unified diff in the second.",
     );
   }
 
-  const [originalRaw, diffRaw] = splitInput(raw);
+  const [originalRaw, diffRaw] = paired
+    ? [input[0] ?? "", input[1] ?? ""]
+    : splitSeparated(input ?? "");
   if (diffRaw.trim() === "") {
     throw new ToolError(
       "empty-diff",
-      "The half after the ===== separator is empty, so there is no diff to apply.",
-      "Paste the unified diff below the ===== line, including its @@ hunk header.",
+      "There is no diff to apply yet.",
+      "Add the unified diff, including its @@ hunk header, in the Unified diff box.",
     );
   }
 
@@ -549,4 +577,4 @@ export function run(input: string, opts: PatchOpts): PatchResult {
   };
 }
 
-export default { run } satisfies ToolLogic<string, PatchResult, PatchOpts>;
+export default { run, splitInput } satisfies ToolLogic<string | string[], PatchResult, PatchOpts>;

@@ -64,10 +64,48 @@ export const meta: ToolMeta = {
         },
         {
           value: "custom",
-          label: "Custom (enter vf=)",
+          label: "Custom (enter Vf)",
           synonyms: ["custom forward voltage", "enter my own vf", "manual vf"],
         },
       ],
+    },
+  ],
+  fields: [
+    {
+      key: "vin",
+      label: "Supply voltage (Vin)",
+      placeholder: "9",
+      unit: "V",
+      aliases: ["vs", "supply"],
+    },
+    {
+      key: "vf",
+      label: "LED forward voltage (Vf)",
+      placeholder: "2.1",
+      unit: "V",
+      hint: "Only needed with the Custom preset. From the datasheet.",
+      aliases: ["forward"],
+    },
+    {
+      key: "if",
+      label: "LED current (If)",
+      placeholder: "20mA",
+      hint: "Optional. Defaults to 20 mA.",
+      aliases: ["current", "iled"],
+    },
+    {
+      key: "series",
+      label: "LEDs in series",
+      placeholder: "1",
+      hint: "Optional. LEDs per string.",
+      aliases: ["count", "n"],
+    },
+    {
+      key: "parallel",
+      label: "Parallel strings",
+      placeholder: "1",
+      hint: "Optional. Each string gets its own resistor.",
+      aliases: ["strings", "p"],
     },
   ],
   examples: [
@@ -81,11 +119,17 @@ export const meta: ToolMeta = {
       input: "vin=12 vf=3.2 series=3",
       opts: { color: "custom" },
     },
+    {
+      label: "Two parallel strings of two blue LEDs on 12V",
+      input: "vin=12 if=15mA series=2 parallel=2",
+      opts: { color: "blue-white" },
+    },
   ],
+  primaryOutput: ["Exact resistor value"],
   http: { method: "GET", contentType: "application/json" },
   copy: {
-    what: 'Calculates the current-limiting resistor for one or more LEDs from a supply voltage, LED forward voltage, and target current, using either a color preset or a custom forward voltage. Input is plain text like "vin=9 if=20mA" or "vin=12 vf=3.2 series=3", not a form. For every calculation it shows the nearest E12, E24, and E96 standard resistor values both at or above and at or below the exact result, each with the current, power, and recommended wattage that value actually produces.',
-    how: "Pick an LED color preset, or choose custom and add a vf= token with the forward voltage from the datasheet. Then type the supply voltage as vin= and, optionally, the target current as if= (defaults to 20 mA), how many LEDs are wired in series as series=, and how many parallel resistor-and-LED strings as parallel=. The result shows the exact resistor value plus the nearest standard part in both directions across three series densities.",
+    what: "Calculates the current-limiting resistor for one or more LEDs from a supply voltage, LED forward voltage, and target current, using either a color preset or a custom forward voltage. For every calculation it shows the nearest E12, E24, and E96 standard resistor values both at or above and at or below the exact result, each with the current, power, and recommended wattage that value actually produces.",
+    how: 'Pick an LED color preset, or choose Custom and fill in the forward voltage from the datasheet. Enter the supply voltage and, optionally, the target current (defaults to 20 mA), how many LEDs are wired in series, and how many parallel resistor-and-LED strings. The result shows the exact resistor value plus the nearest standard part in both directions across three series densities. Choose "Type it instead" to enter the same values as text, such as vin=12 vf=3.2 series=3, which is also the form the curl API takes.',
     why: "Most LED resistor calculators online show only one rounded value from one series and a single direction, so you never see what happens if the nearest standard part is smaller than the exact calculation instead of larger. This one covers E12, E24, and E96 in both directions with the resulting current and power for each candidate, flags when the resistor needs more than a quarter-watt rating, and your files and inputs never leave your device.",
     faq: [
       {

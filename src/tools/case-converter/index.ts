@@ -125,6 +125,196 @@ function convertLine(line: string): Record<Label, string> {
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* the panel's richer view: every case, with options                   */
+/* ------------------------------------------------------------------ */
+
+export interface CaseOptions {
+  /**
+   * How an acronym is written inside camelCase and PascalCase. "word" treats
+   * it as any other word (parseHttpResponse, the common style guide choice);
+   * "upper" keeps it capitalized (parseHTTPResponse).
+   */
+  acronyms: "word" | "upper";
+  /** Split a word where letters meet digits, so "response2xx" is two words. */
+  splitDigits: boolean;
+  /** Convert each line on its own; off treats the whole input as one phrase. */
+  perLine: boolean;
+}
+
+export const DEFAULT_CASE_OPTIONS: CaseOptions = {
+  acronyms: "word",
+  splitDigits: false,
+  perLine: true,
+};
+
+export interface CaseRow {
+  id: string;
+  /** The row's name, written in its own case where that is possible. */
+  label: string;
+  /** "identifier" rows rebuild the text from its words; "text" rows keep punctuation. */
+  group: "identifier" | "text";
+  value: string;
+}
+
+function splitDigitRuns(token: string): string[] {
+  return token
+    .replace(/(\p{L})(\p{N})/gu, "$1\0$2")
+    .replace(/(\p{N})(\p{L})/gu, "$1\0$2")
+    .split("\0")
+    .filter(Boolean);
+}
+
+/** The words the converter sees in one line, exactly as the identifier cases will use them. */
+export function wordsOf(line: string, splitDigits = false): string[] {
+  const tokens = tokenize(line);
+  return splitDigits ? tokens.flatMap(splitDigitRuns) : tokens;
+}
+
+function isAcronym(token: string): boolean {
+  return token.length > 1 && /\p{Lu}/u.test(token) && token === token.toUpperCase();
+}
+
+const TITLE_SMALL_WORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "as",
+  "at",
+  "but",
+  "by",
+  "for",
+  "in",
+  "nor",
+  "of",
+  "on",
+  "or",
+  "per",
+  "the",
+  "to",
+  "via",
+  "vs",
+]);
+
+const WORD_IN_TEXT = /[\p{L}\p{N}]+(?:['\u2019][\p{L}]+)*/gu;
+
+/** Title Case over running text: punctuation kept, small words lowered except at the edges. */
+function titleText(line: string): string {
+  const matches = Array.from(line.matchAll(WORD_IN_TEXT));
+  const last = matches.length - 1;
+  let index = -1;
+  return line.replace(WORD_IN_TEXT, (word) => {
+    index++;
+    const lower = word.toLowerCase();
+    if (index !== 0 && index !== last && TITLE_SMALL_WORDS.has(lower)) return lower;
+    // An all caps word in mixed case text is an acronym; leave it alone.
+    if (isAcronym(word) && line !== line.toUpperCase()) return word;
+    return lower.charAt(0).toUpperCase() + lower.slice(1);
+  });
+}
+
+function capitalizeWords(line: string): string {
+  return line.replace(WORD_IN_TEXT, (word) => word.charAt(0).toUpperCase() + word.slice(1));
+}
+
+/** Sentence case over running text: lower everything, then raise the first letter of each sentence. */
+function sentenceText(line: string): string {
+  return line.toLowerCase().replace(/(^\s*|[.!?]\s+)(\p{L})/gu, (_m, lead: string, ch: string) => {
+    return lead + ch.toUpperCase();
+  });
+}
+
+function alternating(line: string): string {
+  let upper = false;
+  let out = "";
+  for (const ch of line) {
+    if (/\p{L}/u.test(ch)) {
+      out += upper ? ch.toUpperCase() : ch.toLowerCase();
+      upper = !upper;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function inverse(line: string): string {
+  let out = "";
+  for (const ch of line) {
+    const lower = ch.toLowerCase();
+    out += ch === lower ? ch.toUpperCase() : lower;
+  }
+  return out;
+}
+
+const ROWS: { id: string; label: string; group: CaseRow["group"] }[] = [
+  { id: "camel", label: "camelCase", group: "identifier" },
+  { id: "pascal", label: "PascalCase", group: "identifier" },
+  { id: "snake", label: "snake_case", group: "identifier" },
+  { id: "constant", label: "SCREAMING_SNAKE_CASE", group: "identifier" },
+  { id: "kebab", label: "kebab-case", group: "identifier" },
+  { id: "train", label: "Train-Case", group: "identifier" },
+  { id: "cobol", label: "COBOL-CASE", group: "identifier" },
+  { id: "dot", label: "dot.case", group: "identifier" },
+  { id: "path", label: "path/case", group: "identifier" },
+  { id: "flat", label: "flatcase", group: "identifier" },
+  { id: "slug", label: "URL slug", group: "identifier" },
+  { id: "title", label: "Title Case", group: "text" },
+  { id: "sentence", label: "Sentence case", group: "text" },
+  { id: "capitalized", label: "Capitalized Words", group: "text" },
+  { id: "lower", label: "lowercase", group: "text" },
+  { id: "upper", label: "UPPERCASE", group: "text" },
+  { id: "alternating", label: "aLtErNaTiNg", group: "text" },
+  { id: "inverse", label: "iNVERSE", group: "text" },
+];
+
+function convertUnit(text: string, opts: CaseOptions): Record<string, string> {
+  const tokens = wordsOf(text, opts.splitDigits);
+  const lower = tokens.map((t) => t.toLowerCase());
+  const upper = tokens.map((t) => t.toUpperCase());
+  const hump = (t: string) => (opts.acronyms === "upper" && isAcronym(t) ? t : cap(t));
+  const first = tokens[0] ?? "";
+  // A leading acronym still starts lowercase in camelCase (httpRequest), in either style.
+  const camel = tokens.length === 0 ? "" : first.toLowerCase() + tokens.slice(1).map(hump).join("");
+  return {
+    camel,
+    pascal: tokens.map(hump).join(""),
+    snake: lower.join("_"),
+    constant: upper.join("_"),
+    kebab: lower.join("-"),
+    train: tokens.map(hump).join("-"),
+    cobol: upper.join("-"),
+    dot: lower.join("."),
+    path: lower.join("/"),
+    flat: lower.join(""),
+    slug: slugify(tokens),
+    title: titleText(text),
+    sentence: sentenceText(text),
+    capitalized: capitalizeWords(text),
+    lower: text.toLowerCase(),
+    upper: text.toUpperCase(),
+    alternating: alternating(text),
+    inverse: inverse(text),
+  };
+}
+
+/**
+ * Every case at once, for the panel. The identifier rows rebuild the text from
+ * its detected words; the text rows keep spacing and punctuation as typed.
+ * With `perLine` each line is converted on its own and rejoined; without it
+ * line breaks are just more word separators for the identifier rows.
+ */
+export function convertAll(input: string, options: Partial<CaseOptions> = {}): CaseRow[] {
+  const opts: CaseOptions = { ...DEFAULT_CASE_OPTIONS, ...options };
+  const raw = input ?? "";
+  const units = opts.perLine ? raw.split(/\r?\n/) : [raw];
+  const converted = units.map((unit) => convertUnit(unit, opts));
+  return ROWS.map((row) => ({
+    ...row,
+    value: converted.map((c) => c[row.id] ?? "").join("\n"),
+  }));
+}
+
 export function run(input: string, _opts: CaseOpts): CaseResult {
   const raw = input ?? "";
   if (!raw.trim())

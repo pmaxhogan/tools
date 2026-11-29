@@ -109,6 +109,7 @@ export const meta: ToolMeta = {
     {
       kind: "boolean",
       id: "demoKey",
+      visibleWhen: { option: "alg", equals: ["RS256", "ES256"] },
       label: "Generate a demo key pair for RS256 or ES256",
       default: false,
     },
@@ -117,6 +118,7 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "expiresIn",
+      visibleWhen: { option: "mode", equals: "sign" },
       label: "Expires in seconds (0 for no exp)",
       default: 0,
       min: 0,

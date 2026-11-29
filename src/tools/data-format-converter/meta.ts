@@ -95,6 +95,12 @@ export const meta: ToolMeta = {
       label: "First CSV row is a header",
       default: true,
     },
+    {
+      kind: "boolean",
+      id: "sortKeys",
+      label: "Sort keys",
+      default: false,
+    },
   ],
   examples: [
     {
@@ -117,9 +123,9 @@ env:
   ],
   http: { method: "POST", contentType: "text/plain" },
   copy: {
-    what: "Converts data between CSV, JSON, YAML and TOML in all twelve directions. Paste any of the four and it works out which one you gave it, or pick the source format yourself. CSV parsing types its values, so 30 becomes a number and true becomes a boolean instead of a quoted string, and the delimiter is sniffed so tab separated and semicolon separated files work too.",
-    how: 'Paste or drop your data, leave "From" on auto detect, and choose the target format. Set the indent to control the width of pretty printed JSON and YAML, or set it to 0 to minify JSON. Turn off the CSV header switch when your file starts straight in on the data, and the columns are named col1, col2 and so on instead.',
-    why: "Most converters online handle exactly one pair, which means bookmarking four sites, and they pay for themselves by pushing your file through an upload box surrounded by ads. This one does every direction on one page, and it is honest about the lossy corners: nested data going to CSV is flattened rather than quietly mangled, and keys that TOML cannot hold are listed in a comment rather than silently dropped.",
+    what: "Converts data between CSV, JSON, YAML and TOML in all twelve directions, live, with the source on the left and the result on the right. Paste any of the four and it works out which one you gave it, or pick the source format yourself. CSV parsing types its values, so 30 becomes a number and true becomes a boolean instead of a quoted string, and the delimiter is sniffed so tab separated and semicolon separated files work too. When the source does not parse, the offending line is marked, and anything a conversion cannot carry across (comments, TOML dates, nulls, nested CSV cells) is listed under the result.",
+    how: 'Paste your data into the left pane or drop a file on it, leave "From" on auto detect, and choose the target format. The detected format is shown next to the picker. Set the indent to control the width of pretty printed JSON and YAML, or set it to 0 to minify JSON, and turn on Sort keys for a stable key order. Turn off the CSV header switch when your file starts straight in on the data, and the columns are named col1, col2 and so on instead. Swap makes the result the new source so you can convert it back or onward, and Download saves it with the right extension.',
+    why: "Most converters online handle exactly one pair, which means bookmarking four sites, and they pay for themselves by pushing your file through an upload box surrounded by ads. This one does every direction on one page, and it is honest about the lossy corners: nested data going to CSV is flattened rather than quietly mangled, keys that TOML cannot hold are listed in a comment rather than silently dropped, and a note under the result says what did not survive the trip. Your files and inputs never leave your device.",
     faq: [
       {
         q: "How does auto detect decide which format I pasted?",

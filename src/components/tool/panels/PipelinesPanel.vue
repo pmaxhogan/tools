@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import type { ToolMeta, OptionSpec } from "@/tools/types";
-import { getTool, loaders } from "@/tools/registry";
+import { getTool } from "@/tools/registry";
+import { loaders } from "@/tools/loaders";
 import { readFragment, writeFragment } from "@/lib/fragment";
 import {
   runPipeline,

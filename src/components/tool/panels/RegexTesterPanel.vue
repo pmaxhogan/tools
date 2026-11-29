@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { ToolError, type ToolMeta } from "@/tools/types";
+import type { ToolMeta } from "@/tools/types";
 import {
-  applyReplacement,
-  buildRegex,
   CHEAT_SHEET,
+  evaluateRegex,
+  EVALUATION_TIMEOUT_MS,
   explainPattern,
-  findMatches,
   FLAG_MEANINGS,
   MAX_MATCHES,
+  TIMEOUT_EVALUATION,
+  type RegexEvaluation,
   type RegexMatch,
 } from "@/tools/regex-tester/index";
 import { readFragment, writeFragment } from "@/lib/fragment";
@@ -142,30 +143,105 @@ function clearResults() {
 }
 
 /**
+ * The JavaScript regex engine cannot be interrupted from the thread it runs
+ * on, so every evaluation happens in a worker this panel can terminate. A
+ * pattern that backtracks catastrophically, including one that arrives in a
+ * shared link, then costs a stopped worker and a message instead of a frozen
+ * tab. Where workers are unavailable the same pure function runs inline.
+ */
+let worker: Worker | null = null;
+let workerBroken = false;
+let pendingId = 0;
+let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+/** True while a result is outstanding, so a newer request replaces the worker. */
+let busy = false;
+const evaluating = ref(false);
+
+function stopWorker() {
+  clearTimeout(pendingTimer);
+  worker?.terminate();
+  worker = null;
+  busy = false;
+}
+
+function ensureWorker(): Worker | null {
+  if (workerBroken || typeof Worker === "undefined") return null;
+  if (worker) return worker;
+  try {
+    const created = new Worker(new URL("../../../lib/regex-worker.ts", import.meta.url), {
+      type: "module",
+    });
+    created.onmessage = (event: MessageEvent<{ id: number; result: RegexEvaluation }>) => {
+      if (event.data.id !== pendingId) return;
+      clearTimeout(pendingTimer);
+      busy = false;
+      evaluating.value = false;
+      applyEvaluation(event.data.result);
+    };
+    created.onerror = () => {
+      // The worker script failed to load or crashed: fall back to running
+      // inline from now on, and answer the request that was waiting.
+      workerBroken = true;
+      stopWorker();
+      evaluating.value = false;
+      evaluate();
+    };
+    worker = created;
+    return created;
+  } catch {
+    workerBroken = true;
+    return null;
+  }
+}
+
+function applyEvaluation(result: RegexEvaluation) {
+  if (result.ok) {
+    matches.value = result.matches;
+    truncated.value = result.truncated;
+    replaced.value = result.replaced;
+    error.value = null;
+    return;
+  }
+  clearResults();
+  error.value = { message: result.message, hint: result.fix };
+}
+
+/**
  * An empty pattern is a tester waiting for input, not a failure, so it clears
  * the results without the red banner that buildRegex would raise.
  */
 function evaluate() {
   if (pattern.value === "") {
+    stopWorker();
+    evaluating.value = false;
     error.value = null;
     clearResults();
     return;
   }
-  try {
-    const regex = buildRegex(pattern.value, flags.value);
-    const set = findMatches(regex, text.value);
-    matches.value = set.matches;
-    truncated.value = set.truncated;
-    replaced.value =
-      replacement.value === "" ? null : applyReplacement(regex, text.value, replacement.value);
-    error.value = null;
-  } catch (e) {
-    clearResults();
-    error.value =
-      e instanceof ToolError
-        ? { message: e.message, hint: e.fix }
-        : { message: e instanceof Error ? e.message : String(e) };
+  const request = {
+    pattern: pattern.value,
+    flags: flags.value,
+    text: text.value,
+    replacement: replacement.value,
+  };
+  // A worker still chewing on the previous request would make this one wait
+  // behind it, so it is replaced rather than queued.
+  if (busy) stopWorker();
+  const target = ensureWorker();
+  if (!target) {
+    applyEvaluation(evaluateRegex(request));
+    return;
   }
+  const id = ++pendingId;
+  busy = true;
+  evaluating.value = true;
+  pendingTimer = setTimeout(() => {
+    if (id !== pendingId) return;
+    stopWorker();
+    evaluating.value = false;
+    applyEvaluation(TIMEOUT_EVALUATION);
+  }, EVALUATION_TIMEOUT_MS);
+  target.postMessage({ id, ...request });
 }
 
 /**
@@ -209,7 +285,10 @@ onMounted(() => {
   evaluate();
 });
 
-onUnmounted(() => clearTimeout(debounce));
+onUnmounted(() => {
+  clearTimeout(debounce);
+  stopWorker();
+});
 </script>
 
 <template>
@@ -303,7 +382,7 @@ onUnmounted(() => clearTimeout(debounce));
             Highlighted
           </span>
           <span class="text-sm text-muted-foreground" aria-live="polite">
-            {{ matchCountLabel }}
+            {{ evaluating ? "Matching" : matchCountLabel }}
           </span>
         </div>
         <div

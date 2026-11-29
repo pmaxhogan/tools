@@ -29,6 +29,7 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "text/plain",
+  outputStyle: "preformatted",
   options: [
     {
       kind: "boolean",

@@ -25,10 +25,10 @@ import { categoryByLabel, categoryPath, categoryRank } from "@/tools/categories"
  * Three things here only exist after hydration, because all three read
  * localStorage and none of them may change the server-rendered HTML: the Pinned
  * row, the Recent row, and every card's star. The star costs nothing to add
- * (the cards already reserve its gutter), but the two rows are inserted above
- * the categorized list, so a returning visitor does see that list shift down
- * once. The alternative, holding blank space for rows that are empty for every
- * first time visitor, is worse for more people.
+ * (the cards already reserve its gutter). The two rows are inserted above the
+ * categorized list, so until mount a placeholder holds their place: BaseLayout
+ * sizes it before paint from the stored lists, which makes it zero tall for a
+ * first time visitor and about right for a returning one.
  */
 export type GridTool = SearchTool & { icon?: string };
 
@@ -38,6 +38,12 @@ const props = defineProps<{
   category?: string;
   /** Force the larger card layout without restricting to one category. */
   large?: boolean;
+  /**
+   * Seed the search box from the address the visitor asked for (the 404 page):
+   * /json-formater becomes the query "json formater", but only when that finds
+   * something, so a nonsense address still shows the whole catalog.
+   */
+  queryFromPath?: boolean;
 }>();
 
 const query = ref("");
@@ -55,6 +61,8 @@ interface GridSection {
   label: string;
   /** Category page href, omitted for a label that is not in the registry. */
   path?: string;
+  /** In-page anchor id for the jump list, set on category sections only. */
+  anchor?: string;
   icon?: string;
   /** Lucide component for the rows that are not categories. */
   lead?: Component;
@@ -120,6 +128,20 @@ function refreshRecents(): void {
 }
 
 onMounted(() => {
+  if (props.queryFromPath) {
+    const last = window.location.pathname.split("/").filter(Boolean).pop() ?? "";
+    let guess = last;
+    try {
+      guess = decodeURIComponent(last);
+    } catch {
+      // A malformed escape: search for the raw text instead.
+    }
+    guess = guess
+      .replace(/[-_+.]+/g, " ")
+      .trim()
+      .slice(0, 80);
+    if (guess && searchTools(scoped.value, guess).length > 0) query.value = guess;
+  }
   mounted.value = true;
   refreshFavorites();
   refreshRecents();
@@ -176,6 +198,7 @@ const sections = computed<GridSection[]>(() => {
         key: `category:${label}`,
         label,
         path: category && categoryPath(category),
+        anchor: category && `cat-${category.slug}`,
         icon: category?.icon,
         items,
         counted: true,
@@ -202,6 +225,18 @@ const sections = computed<GridSection[]>(() => {
   }
   return out;
 });
+
+/**
+ * The jump list under the search box: the full grid is around 18,000px tall,
+ * and without this the only way to reach a late category is to scroll or to
+ * already know its name. Category sections only, and only while the grid is
+ * showing everything (a search already answers "where is it").
+ */
+const jumpTargets = computed(() =>
+  props.category || query.value.trim() !== ""
+    ? []
+    : sections.value.filter((section) => section.anchor !== undefined),
+);
 
 const searchLabel = computed(() =>
   props.category ? `Search ${props.category} tools` : "Search tools",
@@ -246,7 +281,7 @@ function openRandom(): void {
           type="button"
           aria-label="Search tools"
           aria-keyshortcuts="Control+K"
-          class="absolute top-1/2 right-3 -translate-y-1/2 cursor-pointer rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          class="absolute top-1/2 right-3 -translate-y-1/2 cursor-pointer rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:hidden"
           @click="openPalette"
         >
           <kbd class="block">Ctrl K</kbd>
@@ -265,11 +300,50 @@ function openRandom(): void {
       </Button>
     </div>
 
+    <nav
+      v-if="jumpTargets.length > 1"
+      aria-label="Jump to a category"
+      class="jump-list mx-auto mt-5 flex max-w-4xl gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:justify-center sm:overflow-visible"
+    >
+      <a
+        v-for="section in jumpTargets"
+        :key="section.key"
+        :href="`#${section.anchor}`"
+        class="inline-flex shrink-0 items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-sm text-muted-foreground shadow-[var(--sh-sm)] transition-colors hover:border-[color:var(--brand-hairline)] hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+      >
+        <component
+          :is="iconFor(section.icon)"
+          class="size-3.5"
+          :stroke-width="2"
+          aria-hidden="true"
+        />
+        {{ section.label }}
+        <span class="tabular-nums opacity-70">{{ section.items.length }}</span>
+      </a>
+    </nav>
+
     <p v-if="filtered.length === 0" class="mt-10 text-center text-muted-foreground">
       {{ emptyMessage }}
     </p>
 
-    <section v-for="section in sections" :key="section.key" class="mt-10">
+    <!--
+      Stands in for the Pinned and Recent rows until they are read on mount.
+      BaseLayout's inline script sizes it before paint from the stored lists
+      (zero for a first visit), so the category grid does not jump a row or
+      two down the moment the page hydrates.
+    -->
+    <div
+      v-if="!mounted && !category"
+      aria-hidden="true"
+      style="height: var(--home-shortcuts-h, 0px)"
+    />
+
+    <section
+      v-for="section in sections"
+      :id="section.anchor"
+      :key="section.key"
+      class="mt-10 scroll-mt-20"
+    >
       <h2
         v-if="!category"
         class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase"

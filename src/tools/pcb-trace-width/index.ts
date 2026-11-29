@@ -78,7 +78,9 @@ function unitMultiplier(prefix: string | undefined): number {
 /** Parse "4.7k", "100n", "20mA", "10", "5V" etc into a plain number, unit-prefix aware. */
 function parseUnitNumber(raw: string, label: string): number {
   const s = raw.trim();
-  const m = s.match(/^([+-]?\d*\.?\d+)\s*(p|n|u|µ|m|k|K|M|G)?[A-Za-zΩ%°]*$/);
+  // Only a known unit name may follow the prefix. An unknown letter used to be
+  // discarded as "some unit", which silently changed the value by a power of ten.
+  const m = s.match(/^([+-]?\d*\.?\d+)\s*(p|n|u|µ|m|k|K|M|G)?(?:A|amps?|C|degC|°C)?$/);
   if (!m || m[1] === "" || m[1] === "+" || m[1] === "-") {
     throw new ToolError(
       "bad-token",
@@ -112,14 +114,16 @@ function parseWidthValue(v: string, tokenForError: string): number {
   return num;
 }
 
-/** Parse a trace length: a number with an optional m/meter(s) or ft/feet/foot suffix, default meters. Returns meters. */
+/** Parse a trace length with a unit (m, cm, mm, mil, in, ft), default meters. Returns meters. */
 function parseLengthValue(v: string, tokenForError: string): number {
-  const m = v.match(/^([+-]?\d*\.?\d+)\s*(meters|meter|m|feet|foot|ft)?$/i);
+  const m = v.match(
+    /^([+-]?\d*\.?\d+)\s*(meters|meter|mm|cm|mils|mil|inches|inch|in|m|feet|foot|ft)?$/i,
+  );
   if (!m || m[1] === "") {
     throw new ToolError(
       "bad-token",
       `Could not parse length "${tokenForError}".`,
-      "Use a number with m or ft, like 0.1m or 4ft.",
+      "Use a number with mm, cm, m, mil, in, or ft, like 50mm or 4in.",
     );
   }
   const num = Number(m[1]);
@@ -129,6 +133,10 @@ function parseLengthValue(v: string, tokenForError: string): number {
   const unit = (m[2] || "m").toLowerCase();
   if (unit.startsWith("ft") || unit.startsWith("feet") || unit.startsWith("foot"))
     return num * 0.3048;
+  if (unit === "mm") return num / 1000;
+  if (unit === "cm") return num / 100;
+  if (unit.startsWith("mil")) return num * 0.0000254;
+  if (unit.startsWith("in")) return num * 0.0254;
   return num;
 }
 
@@ -178,6 +186,14 @@ function parseTraceTokens(raw: string): Fields {
 
   for (const token of tokens) {
     const eq = token.indexOf("=");
+    if (eq <= 0 && /^\d*\.?\d+(m|u)?(A|amps?)$/.test(token)) {
+      fields.current = parseUnitNumber(token, "current");
+      continue;
+    }
+    if (eq <= 0 && /^\d*\.?\d+(mils?|mm)$/i.test(token)) {
+      fields.widthMils = parseWidthValue(token, token);
+      continue;
+    }
     if (eq <= 0) {
       throw new ToolError(
         "bad-token",
@@ -219,7 +235,14 @@ function parseTraceTokens(raw: string): Fields {
 // ---------------------------------------------------------------------------
 
 /** IPC-2221 empirical constant k: external (surface) traces dissipate heat far better than internal ones. */
-const LAYER_K: Record<string, number> = { external: 0.0647, internal: 0.0021 };
+const LAYER_K: Record<string, number> = { external: 0.048, internal: 0.024 };
+
+/**
+ * IPC-2221 exponents: I = k * dT^B * A^C, with A in square mils. Both layers
+ * share them; only k differs (0.048 external, 0.024 internal).
+ */
+const TEMP_EXPONENT = 0.44;
+const AREA_EXPONENT = 0.725;
 
 /** Standard copper weight (oz/ft^2) to thickness (mils): 1 oz = 1.378 mils. */
 const COPPER_THICKNESS_MILS: Record<string, number> = { "0.5": 0.689, "1": 1.378, "2": 2.756 };
@@ -276,7 +299,7 @@ function computeResistancePerLength(widthMils: number, thicknessMils: number): R
 /** Reference table of required width across a fixed current range, at the same temp rise / layer / copper weight. */
 function buildTable(k: number, tempRiseC: number, thicknessMils: number): [string, string][] {
   return TABLE_CURRENTS.map((amps) => {
-    const areaMils2 = (amps / (k * Math.pow(tempRiseC, 0.4281))) ** (1 / 0.6732);
+    const areaMils2 = (amps / (k * Math.pow(tempRiseC, TEMP_EXPONENT))) ** (1 / AREA_EXPONENT);
     const widthMils = areaMils2 / thicknessMils;
     const widthMm = widthMils * 0.0254;
     return [`Table: ${amps} A`, `${widthMils.toFixed(1)} mil (${widthMm.toFixed(3)} mm)`] as [
@@ -319,7 +342,7 @@ function runWidthForCurrent(raw: string, opts: PcbTraceOpts): PcbTraceResult {
   const { k, label: layerLabel } = resolveLayer(opts.layer);
   const { thicknessMils, label: cwLabel } = resolveCopperWeight(opts.copperWeight);
 
-  const areaMils2 = (f.current / (k * Math.pow(tempRiseC, 0.4281))) ** (1 / 0.6732);
+  const areaMils2 = (f.current / (k * Math.pow(tempRiseC, TEMP_EXPONENT))) ** (1 / AREA_EXPONENT);
   const widthMils = areaMils2 / thicknessMils;
   const widthMm = widthMils * 0.0254;
 
@@ -369,7 +392,7 @@ function runCurrentForWidth(raw: string, opts: PcbTraceOpts): PcbTraceResult {
 
   const widthMils = f.widthMils;
   const areaMils2 = widthMils * thicknessMils;
-  const maxCurrent = k * Math.pow(tempRiseC, 0.4281) * Math.pow(areaMils2, 0.6732);
+  const maxCurrent = k * Math.pow(tempRiseC, TEMP_EXPONENT) * Math.pow(areaMils2, AREA_EXPONENT);
   const widthMm = widthMils * 0.0254;
 
   const out: PcbTraceResult = {};
@@ -405,7 +428,15 @@ export function run(input: string, opts: PcbTraceOpts): PcbTraceResult {
     );
   }
 
-  const mode = opts.mode || "width-for-current";
+  let mode = opts.mode || "width-for-current";
+  // The keys say which direction is meant: a width with no current can only be
+  // "current for a width", and the reverse. Follow them instead of erroring.
+  if (mode === "width-for-current" || mode === "current-for-width") {
+    const given = parseTraceTokens(raw);
+    if (given.current === undefined && given.widthMils !== undefined) mode = "current-for-width";
+    else if (given.widthMils === undefined && given.current !== undefined)
+      mode = "width-for-current";
+  }
   if (mode === "current-for-width") return runCurrentForWidth(raw, opts);
   if (mode === "width-for-current") return runWidthForCurrent(raw, opts);
   throw new ToolError(

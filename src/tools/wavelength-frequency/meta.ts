@@ -35,21 +35,46 @@ export const meta: ToolMeta = {
     {
       kind: "number",
       id: "velocityFactor",
-      label: "Velocity factor for wavelength in cable (1 = free space)",
+      label: "Velocity factor",
+      hint: "1 is free space. Use 0.66 for solid polyethylene coax, 0.82 to 0.87 for foam.",
       default: 1,
       min: 0.1,
       max: 1,
       step: 0.01,
     },
   ],
+  fields: [
+    {
+      key: "freq",
+      label: "Frequency",
+      placeholder: "146.52MHz",
+      hint: "Fill in one box. Units: Hz, kHz, MHz, GHz, THz.",
+      options: ["60Hz", "7.1MHz", "146.52MHz", "433MHz", "915MHz", "2.4GHz", "5.8GHz"],
+      aliases: ["f", "frequency"],
+    },
+    {
+      key: "wavelength",
+      label: "Wavelength",
+      placeholder: "550nm",
+      hint: "Units: nm, um, mm, cm, m, km.",
+      options: ["550nm", "1550nm", "21cm", "2m", "20m", "40m"],
+      aliases: ["lambda", "wl", "length"],
+    },
+  ],
   examples: [
-    { label: "2m band frequency to wavelength", input: "146.52 MHz" },
-    { label: "Green light wavelength to frequency", input: "550nm" },
+    { label: "2m band frequency to wavelength", input: "freq=146.52MHz" },
+    { label: "Green light wavelength to frequency", input: "wavelength=550nm" },
+    { label: "Hydrogen line, 21 cm", input: "wavelength=21.106cm" },
+    {
+      label: "2.4 GHz inside 0.66 velocity factor coax",
+      input: "freq=2.4GHz",
+      opts: { velocityFactor: "0.66" },
+    },
   ],
   http: { method: "GET", contentType: "application/json" },
   copy: {
-    what: 'Converts between frequency and wavelength in either direction, for anything from ELF radio up through visible light and beyond, and reports the ITU band designation, the wave period, and the photon energy in electronvolts. Input is a frequency like "146.52 MHz" or "2.4GHz", or a wavelength like "550nm" or "21cm"; the tool figures out which one you typed from the unit.',
-    how: "Type a frequency (Hz, kHz, MHz, GHz, or THz) or a wavelength (nm, um, mm, cm, m, or km) and the result shows the other value along with the ITU band name, period, and photon energy. Set a velocity factor below 1 to also see the shortened wavelength inside a cable or medium instead of free space.",
+    what: "Converts between frequency and wavelength in either direction, for anything from ELF radio up through visible light and beyond, and reports the ITU band designation, the wave period, and the photon energy in electronvolts. Fill in either the frequency or the wavelength, with its unit, and the other is worked out.",
+    how: 'Fill in a frequency (Hz, kHz, MHz, GHz, or THz) or a wavelength (nm, um, mm, cm, m, or km) and the result shows the other value along with the ITU band name, period, and photon energy. Set a velocity factor below 1 to also see the shortened wavelength inside a cable or medium instead of free space. Choose "Type it instead" to enter a bare value such as "146.52 MHz" or "550nm", which is also the form the curl API takes.',
     why: "Most wavelength converters handle only radio frequencies or only optical wavelengths, never both, and skip the ITU band name and photon energy that put the number in context. This one spans the same log axis from ELF up through visible light in one box, with the full band table and physics constants computed exactly, and your inputs never leave your device.",
     faq: [
       {

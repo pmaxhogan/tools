@@ -68,3 +68,22 @@ describe("fresnel-zone", () => {
     expect(() => run("freq=5.8GHz distance=10km bogus=1", optsFor())).toThrow(ToolError);
   });
 });
+
+describe("fresnel-zone: audit regressions (2026-11-28)", () => {
+  const opts = { kFactor: "4/3" } as never;
+
+  it("reads a bare obstacle height as meters, not kilometers", () => {
+    const bare = run("freq=915MHz distance=20km obstacle=8km obstacleheight=12", opts);
+    const unit = run("freq=915MHz distance=20km obstacle=8km obstacleheight=12m", opts);
+    expect(bare).toEqual(unit);
+  });
+
+  it("prints the frequency without trailing noise", () => {
+    expect(run("5.8GHz 10km", opts)["Frequency"]).toBe("5.8 GHz");
+    expect(run("915MHz 5km", opts)["Frequency"]).toBe("915 MHz");
+  });
+
+  it("gives the same result for the keyed and the bare form", () => {
+    expect(run("freq=5.8GHz distance=10km", opts)).toEqual(run("5.8GHz 10km", opts));
+  });
+});

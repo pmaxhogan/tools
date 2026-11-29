@@ -33,6 +33,20 @@ export const meta: ToolMeta = {
   ],
   input: "application/json",
   output: "application/json",
+  inputs: [
+    {
+      id: "schema",
+      label: "Schema",
+      placeholder: 'Paste or drop a JSON Schema, like {"type": "object", "required": ["name"]}…',
+      accept: ".json,application/json,text/*",
+    },
+    {
+      id: "document",
+      label: "Document",
+      placeholder: 'Paste or drop the JSON to check, like {"name": "Ada"}…',
+      accept: ".json,application/json,text/*",
+    },
+  ],
   options: [
     {
       kind: "select",
@@ -60,29 +74,29 @@ export const meta: ToolMeta = {
   examples: [
     {
       label: "Order with two errors",
-      input: `{
-  "schema": {
-    "type": "object",
-    "required": ["customerName", "email", "total"],
-    "properties": {
-      "customerName": { "type": "string" },
-      "email": { "type": "string", "pattern": "^[^@\\\\s]+@[^@\\\\s]+\\\\.[^@\\\\s]+$" },
-      "total": { "type": "number", "minimum": 0 }
-    }
-  },
-  "data": {
-    "customerName": "Dana Whitfield",
-    "email": "dana.whitfield",
-    "total": -5
+      inputs: [
+        `{
+  "type": "object",
+  "required": ["customerName", "email", "total"],
+  "properties": {
+    "customerName": { "type": "string" },
+    "email": { "type": "string", "pattern": "^[^@\\\\s]+@[^@\\\\s]+\\\\.[^@\\\\s]+$" },
+    "total": { "type": "number", "minimum": 0 }
   }
 }`,
+        `{
+  "customerName": "Dana Whitfield",
+  "email": "dana.whitfield",
+  "total": -5
+}`,
+      ],
       opts: { draft: "2020-12" },
     },
   ],
   http: { method: "POST", contentType: "application/json" },
   copy: {
     what: "Validates a JSON document against a JSON Schema and reports every failure with the exact path in your data, the failing keyword, and the schema location that rejected it. Supports drafts 2020-12, 2019-09, 7, and 4, and filters out the nested wrapper noise that raw validator output usually buries the real error inside.",
-    how: 'Paste a single JSON object with two keys, "schema" for your JSON Schema and "data" for the document to check, for example {"schema": {"type": "object", "required": ["name"]}, "data": {"age": 3}}. Pick the draft your schema was written for, and optionally stop at the first error instead of collecting all of them. Each result row is keyed by the instance path that failed, like #/name or #/items/2.',
+    how: "Paste or drop your JSON Schema into the Schema box and the JSON to check into the Document box; each box has its own Open file button. Pick the draft your schema was written for, and optionally stop at the first error instead of collecting all of them. Each result row is keyed by the instance path that failed, like #/name or #/items/2.",
     why: "Most online JSON Schema validators upload your document to a server and dump raw validator output full of internal jargon (allOf, anyOf branch numbers, duplicated wrapper errors). This one validates locally, so your files and inputs never leave your device, and it collapses the output down to the specific failing paths instead of the schema internals that produced them.",
     faq: [
       {
@@ -91,7 +105,7 @@ export const meta: ToolMeta = {
       },
       {
         q: "How do I provide the schema and the data to check?",
-        a: 'Paste one JSON object with exactly two keys: "schema" holds your JSON Schema, and "data" holds the document to validate against it, like {"schema": {...}, "data": {...}}.',
+        a: 'On this page they go in two separate boxes: the schema on the left and the document to check on the right. The curl API takes one JSON object instead, with exactly two keys: "schema" holds your JSON Schema and "data" holds the document, like {"schema": {...}, "data": {...}}.',
       },
       {
         q: "Is my data uploaded anywhere?",

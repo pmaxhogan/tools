@@ -32,6 +32,10 @@ export const meta: ToolMeta = {
     "format sql query",
     "sql indenter",
     "tsql formatter",
+    "sql minifier",
+    "minify sql",
+    "sql one line",
+    "strip sql comments",
   ],
   input: "text/plain",
   output: "text/plain",
@@ -152,6 +156,29 @@ export const meta: ToolMeta = {
       min: 0,
       max: 5,
     },
+    {
+      kind: "number",
+      id: "expressionWidth",
+      label: "Line width",
+      default: 50,
+      min: 20,
+      max: 200,
+      hint: "Longest parenthesized expression kept on one line.",
+    },
+    {
+      kind: "select",
+      id: "mode",
+      label: "Mode",
+      default: "format",
+      options: [
+        { value: "format", label: "Format", synonyms: ["beautify", "pretty print", "indent"] },
+        {
+          value: "minify",
+          label: "Minify",
+          synonyms: ["compress", "one line", "strip comments", "compact"],
+        },
+      ],
+    },
   ],
   examples: [
     {
@@ -163,8 +190,8 @@ export const meta: ToolMeta = {
   ],
   http: { method: "POST", contentType: "text/plain" },
   copy: {
-    what: "Formats and normalizes SQL for nine dialects, including Standard SQL, PostgreSQL, MySQL, SQLite, SQL Server, BigQuery, Snowflake, MariaDB, and Oracle PL/SQL. Reindents clauses, breaks long statements onto readable lines, and lets you set keyword case and indent width. Handles multiple semicolon-separated statements in one paste.",
-    how: "Paste a query or a batch of statements into the input, pick the dialect that matches your database, and adjust keyword case, indent width, or spacing between queries. The formatted SQL appears instantly with a copy button, and the URL updates so you can share exactly what you see.",
+    what: "Formats and normalizes SQL for nine dialects, including Standard SQL, PostgreSQL, MySQL, SQLite, SQL Server, BigQuery, Snowflake, MariaDB, and Oracle PL/SQL. Reindents clauses, breaks long statements onto readable lines, and lets you set keyword case, indent width, and line width. A minify mode does the reverse: it strips comments and collapses a query onto one line without touching anything inside quotes. Handles multiple semicolon-separated statements in one paste.",
+    how: "Paste a query or a batch of statements into the left pane, or drop a .sql file on it, and the result appears live on the right. Pick the dialect that matches your database, then adjust keyword case, indent width, line width, or spacing between queries in the toolbar. Switch Mode to Minify for a one-line version. If the query does not parse, the offending line is marked and Go to line selects it. Copy or download the result, and the URL updates so you can share exactly what you see.",
     why: "Most online SQL formatters cap how much you can paste, run ads next to the output, or push a signup wall after a few uses, and all of them send your query to a server first. This one runs the formatter locally in your browser: your files and inputs never leave your device, there is no length cap, and no ads.",
     faq: [
       {
@@ -173,7 +200,7 @@ export const meta: ToolMeta = {
       },
       {
         q: "Does it validate or run my SQL?",
-        a: "No. It only reformats whitespace and casing, it does not check the query against a schema or execute it, so a formatted query can still fail at the database if the SQL itself is wrong.",
+        a: "No. It only reformats whitespace and casing, it does not check the query against a schema or execute it, so a formatted query can still fail at the database if the SQL itself is wrong. Minify mode does not parse the query at all: it removes comments and extra whitespace and leaves string literals and quoted identifiers exactly as written.",
       },
       {
         q: "Is my query uploaded anywhere?",

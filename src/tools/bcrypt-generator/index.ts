@@ -105,7 +105,7 @@ function intOption(
   if (!Number.isFinite(n) || !Number.isInteger(n) || n < min || n > max) {
     throw new ToolError(
       "bad-option",
-      `The option "${id}" (${label}) must be a whole number from ${min} to ${max}.`,
+      `${label} must be a whole number from ${min} to ${max}.`,
       `Set ${label} to a value between ${min} and ${max}. The default is ${fallback}.`,
     );
   }

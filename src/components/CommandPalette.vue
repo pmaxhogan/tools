@@ -69,7 +69,28 @@ interface PreviewView {
   chipLabel: string;
 }
 
-const props = defineProps<{ tools: PaletteTool[] }>();
+/**
+ * `tools` is optional on purpose. The sidebar island on every page already
+ * carries the same list as its own props, and serializing a second copy into
+ * every page's HTML cost roughly 290 KB per page. When the prop is absent the
+ * palette takes the list the sidebar publishes on `window.__toolIndex` (see
+ * SidebarNav.vue), or waits for its "tools:index-ready" event. The palette
+ * renders nothing until it is opened, so an empty list before then is invisible.
+ */
+const props = defineProps<{ tools?: PaletteTool[] }>();
+const tools = ref<PaletteTool[]>(props.tools ?? []);
+
+function adoptSharedIndex(): void {
+  if (props.tools) return;
+  const shared = (window as unknown as { __toolIndex?: PaletteTool[] }).__toolIndex;
+  if (Array.isArray(shared)) tools.value = shared;
+}
+
+/** The sidebar hydrated after this island: take its list, then redo the visit check that needed it. */
+function onSharedIndexReady(): void {
+  adoptSharedIndex();
+  recordVisit();
+}
 const open = ref(false);
 const query = ref("");
 const activeIndex = ref(0);
@@ -77,11 +98,11 @@ const inputEl = ref<HTMLInputElement | null>(null);
 const itemEls = ref<HTMLAnchorElement[]>([]);
 const recent = ref<string[]>([]);
 
-const bySlug = computed(() => new Map(props.tools.map((tool) => [tool.slug, tool])));
+const bySlug = computed(() => new Map(tools.value.map((tool) => [tool.slug, tool])));
 
 const countByCategory = computed(() => {
   const counts = new Map<string, number>();
-  for (const tool of props.tools) counts.set(tool.category, (counts.get(tool.category) ?? 0) + 1);
+  for (const tool of tools.value) counts.set(tool.category, (counts.get(tool.category) ?? 0) + 1);
   return counts;
 });
 
@@ -159,7 +180,7 @@ const model = computed<{ sections: Section[]; flat: Row[] }>(() => {
   }
 
   if (query.value.trim()) {
-    const results = searchAll(props.tools, CATEGORIES, query.value, { recent: recent.value });
+    const results = searchAll(tools.value, CATEGORIES, query.value, { recent: recent.value });
     push(
       "results",
       null,
@@ -180,7 +201,7 @@ const model = computed<{ sections: Section[]; flat: Row[] }>(() => {
   push("categories", "Categories", undefined, CATEGORIES.map(categoryView));
 
   const groups = new Map<string, PaletteTool[]>();
-  for (const tool of props.tools) {
+  for (const tool of tools.value) {
     const list = groups.get(tool.category);
     if (list) list.push(tool);
     else groups.set(tool.category, [tool]);
@@ -334,6 +355,8 @@ onMounted(() => {
   window.addEventListener("keydown", onKeydown);
   document.addEventListener("tools:open-palette", onOpenRequest);
   document.addEventListener("astro:page-load", recordVisit);
+  document.addEventListener("tools:index-ready", onSharedIndexReady);
+  adoptSharedIndex();
   recordVisit();
 });
 
@@ -341,6 +364,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
   document.removeEventListener("tools:open-palette", onOpenRequest);
   document.removeEventListener("astro:page-load", recordVisit);
+  document.removeEventListener("tools:index-ready", onSharedIndexReady);
 });
 </script>
 

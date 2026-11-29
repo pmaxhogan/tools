@@ -51,6 +51,22 @@ describe("installToolShortcuts", () => {
     uninstall();
   });
 
+  it("tells onClearInput whether the key was pressed inside a text field", () => {
+    const onClearInput = vi.fn();
+    const uninstall = installToolShortcuts({ onClearInput });
+
+    fireKeydown({ key: "Escape" }, document.body);
+    expect(onClearInput).toHaveBeenLastCalledWith({ typing: false });
+
+    const box = document.createElement("textarea");
+    document.body.appendChild(box);
+    fireKeydown({ key: "Escape" }, box);
+    expect(onClearInput).toHaveBeenLastCalledWith({ typing: true });
+
+    box.remove();
+    uninstall();
+  });
+
   it("blocks clear-input when isDialogOpen reports true", () => {
     const onClearInput = vi.fn();
     const uninstall = installToolShortcuts({ onClearInput, isDialogOpen: () => true });

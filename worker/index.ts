@@ -907,6 +907,53 @@ async function handleModelAsset(
   return new Response(readable, { status: 200, headers });
 }
 
+/**
+ * Serves everything that is neither the API nor a model file. The asset store
+ * answers first; this only adds what it cannot do on a miss:
+ *
+ *  - a page shaped path with capitals in it (/Voltage-Divider, or
+ *    /category/Electronics as the breadcrumb prints it) is redirected to its
+ *    lower case spelling when that one exists, since every real page is lower
+ *    case;
+ *  - any other miss on a page shaped path gets the site's own 404 page
+ *    (src/pages/404.astro, built to /404.html) instead of an empty body, still
+ *    with a 404 status.
+ *
+ * A miss on a file shaped path (it has an extension) is passed through as is:
+ * an HTML body in answer to a missing script or image helps nobody.
+ */
+async function servePage(request: Request, url: URL, env: Env): Promise<Response> {
+  const direct = await env.ASSETS.fetch(request);
+  if (direct.status !== 404) return direct;
+  if (request.method !== "GET" && request.method !== "HEAD") return direct;
+
+  const path = url.pathname;
+  const last = path.slice(path.lastIndexOf("/") + 1);
+  if (last.includes(".")) return direct;
+
+  const lower = path.toLowerCase();
+  if (lower !== path) {
+    const target = new URL(lower + url.search, url.origin);
+    const probe = await env.ASSETS.fetch(new Request(target.toString(), { method: "HEAD" }));
+    if (probe.status !== 404) return Response.redirect(target.toString(), 301);
+  }
+
+  // The asset store may serve the built file at either spelling, depending on
+  // its HTML handling mode, and may answer the other with a redirect.
+  for (const candidate of ["/404.html", "/404"]) {
+    const page = await env.ASSETS.fetch(new Request(new URL(candidate, url.origin).toString()));
+    if (page.status !== 200) continue;
+    return new Response(request.method === "HEAD" ? null : page.body, {
+      status: 404,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+  return direct;
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -920,7 +967,7 @@ export default {
       ) {
         return handleModelAsset(request, url, env, ctx);
       }
-      return env.ASSETS.fetch(request);
+      return servePage(request, url, env);
     }
 
     if (request.method === "OPTIONS") {

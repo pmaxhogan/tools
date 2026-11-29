@@ -30,6 +30,8 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "application/json",
+  inputStyle: "line",
+  inputPlaceholder: "5f4dcc3b5aa765d61d8327deb882cf99",
   options: [
     {
       kind: "boolean",

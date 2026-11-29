@@ -29,6 +29,7 @@ export const meta: ToolMeta = {
   icon: "Route",
   input: "text/plain",
   output: "application/json",
+  inputPlaceholder: "https://example.com/users/42",
   options: [
     {
       kind: "text",

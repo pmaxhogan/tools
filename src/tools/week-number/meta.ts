@@ -34,6 +34,8 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "application/json",
+  inputStyle: "line",
+  inputPlaceholder: "2026-11-28, today, or 2026-W48",
   examples: [
     {
       label: "Year boundary edge case",
@@ -43,7 +45,7 @@ export const meta: ToolMeta = {
   http: { method: "GET", contentType: "application/json" },
   copy: {
     what: "Looks up the ISO 8601 week number, day-of-year, quarter, and weekday for any date. Handles the tricky year-boundary cases correctly: a date near Jan 1 or Dec 31 can belong to a week number from the adjacent calendar year, and this tool gets that right instead of just counting weeks from Jan 1.",
-    how: "Paste a date like 2026-08-06 (or a full ISO datetime) into the input, or leave it empty to use today. You get the ISO week, the ISO week-year, day-of-year, weekday name with its ISO number, quarter, days remaining in the year, and the Monday-Sunday date range of that week.",
+    how: "Type a date like 2026-08-06 or 8/6/2026 (or a full ISO datetime), or leave the box empty to use today in your own time zone. An ISO week such as 2026-W32 works in reverse and gives you the dates of that week. You get the date that was evaluated, the ISO week, the ISO week-year, day-of-year, weekday name with its ISO number, quarter, days remaining in the year, and the Monday-Sunday date range of that week.",
     why: "Most week-number calculators get the year boundary wrong: they'll happily tell you Jan 1 is week 1 of its own calendar year even when ISO 8601 says otherwise. This one implements the real ISO 8601 rule (week 1 is the week containing the year's first Thursday), runs entirely on your device, and has no ads or rate limits.",
     faq: [
       {

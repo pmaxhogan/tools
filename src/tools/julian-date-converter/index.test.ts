@@ -299,3 +299,30 @@ describe("run", () => {
     expect(() => run("2026-08-30", { longitude: "east a bit" })).toThrow(ToolError);
   });
 });
+
+describe("audit regressions: bare years, compact dates, month lengths", () => {
+  it("reads a bare four digit number as a year, not a Julian Date", () => {
+    const out = run("2026", {});
+    expect(out["ISO 8601"]).toMatch(/^2026-01-01T00:00:00/);
+    expect(out["Input read as"]).toMatch(/bare year/);
+  });
+
+  it("reads an eight digit number as YYYYMMDD", () => {
+    expect(run("20260830", {})["ISO 8601"]).toMatch(/^2026-08-30T00:00:00/);
+  });
+
+  it("still reads an explicit JD or unix prefix", () => {
+    expect(run("JD 2026", {})["Julian Date (JD)"]).toMatch(/^2026\./);
+    expect(run("unix 20260830", {})["ISO 8601"]).toMatch(/^1970-08-23/);
+  });
+
+  it("reads month/day/year", () => {
+    expect(run("11/28/2026", {})["ISO 8601"]).toMatch(/^2026-11-28T00:00:00/);
+  });
+
+  it("rejects a day the month does not have", () => {
+    expect(() => run("2026-02-31", {})).toThrow(/has 28 days/);
+    expect(() => run("2024-02-30", {})).toThrow(/has 29 days/);
+    expect(run("2024-02-29", {})["ISO 8601"]).toMatch(/^2024-02-29/);
+  });
+});

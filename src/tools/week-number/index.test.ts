@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { run } from "./index";
+import { parseDate, run } from "./index";
 import { ToolError } from "../types";
 
 describe("week-number", () => {
@@ -66,7 +66,7 @@ describe("week-number", () => {
       run("not a date", {});
     } catch (e) {
       expect((e as ToolError).code).toBe("unparseable-date");
-      expect((e as ToolError).fix).toMatch(/ISO 8601/);
+      expect((e as ToolError).fix).toMatch(/2026-W32/);
     }
   });
 
@@ -77,5 +77,31 @@ describe("week-number", () => {
     } catch (e) {
       expect((e as ToolError).code).toBe("invalid-date");
     }
+  });
+});
+
+describe("today, weeks and loose formats", () => {
+  it("reads today from the local clock, not the UTC day", () => {
+    // 20:33 local on the 28th. In any zone west of Greenwich this instant is
+    // already the 29th in UTC, which is the bug this guards.
+    const now = new Date(2026, 10, 28, 20, 33);
+    expect(parseDate("", now).toISOString().slice(0, 10)).toBe("2026-11-28");
+    expect(parseDate("today", now).toISOString().slice(0, 10)).toBe("2026-11-28");
+    expect(parseDate("tomorrow", now).toISOString().slice(0, 10)).toBe("2026-11-29");
+  });
+
+  it("shows the date it evaluated as the first row", () => {
+    const out = run("2026-11-28", {});
+    expect(Object.keys(out)[0]).toBe("Date");
+    expect(out.Date).toBe("2026-11-28 (Saturday)");
+    expect(out["ISO week date"]).toBe("2026-W48-6");
+  });
+
+  it("accepts month/day/year and an ISO week", () => {
+    expect(run("11/28/2026", {}).Date).toBe("2026-11-28 (Saturday)");
+    expect(run("2024-W01", {}).Date).toBe("2024-01-01 (Monday)");
+    expect(run("2020-W53-7", {}).Date).toBe("2021-01-03 (Sunday)");
+    expect(() => run("2026-W54", {})).toThrowError(/no ISO week 54/);
+    expect(() => run("2021-W53", {})).toThrowError(/no ISO week 53/);
   });
 });

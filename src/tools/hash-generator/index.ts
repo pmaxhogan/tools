@@ -11,7 +11,7 @@ export type HashResult = Record<string, string>;
 /**
  * MD5 (RFC 1321), pure TypeScript. Kept alongside the WebCrypto-backed
  * algorithms below because SubtleCrypto does not implement MD5 (it's
- * cryptographically broken — this exists only for legacy checksum
+ * cryptographically broken: this exists only for legacy checksum
  * comparison, never for security).
  */
 const MD5_SHIFTS = [
@@ -130,7 +130,7 @@ async function subtleHex(
 
 export async function run(input: string, opts: HashOpts): Promise<HashResult> {
   // The empty string is a valid, well-known input (hashes of "" are
-  // documented, common test vectors) — never rejected.
+  // documented, common test vectors): never rejected.
   const text = input ?? "";
   const data = new TextEncoder().encode(text);
 

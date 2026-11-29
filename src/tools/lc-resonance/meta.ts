@@ -28,14 +28,47 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "application/json",
+  fields: [
+    {
+      key: "L",
+      label: "Inductance (L)",
+      placeholder: "10uH",
+      hint: "Fill any two of L, C, and f. Units: nH, uH, mH, H.",
+      aliases: ["ind", "inductance"],
+    },
+    {
+      key: "C",
+      label: "Capacitance (C)",
+      placeholder: "100pF",
+      hint: "Units: pF, nF, uF, F.",
+      aliases: ["cap", "capacitance"],
+    },
+    {
+      key: "f",
+      label: "Frequency (f)",
+      placeholder: "7.1MHz",
+      hint: "Units: Hz, kHz, MHz, GHz.",
+      aliases: ["freq", "frequency"],
+    },
+    {
+      key: "R",
+      label: "Series resistance (R)",
+      placeholder: "5",
+      unit: "ohm",
+      hint: "Optional. Adds Q factor and bandwidth.",
+      aliases: ["res", "resistance"],
+    },
+  ],
   examples: [
     { label: "Frequency from L and C", input: "L=10uH C=100pF" },
-    { label: "Capacitance from L and f", input: "L=10uH f=7.1MHz R=5" },
+    { label: "Capacitance from L and f, with Q", input: "L=10uH f=7.1MHz R=5" },
+    { label: "Inductance from C and f", input: "C=470pF f=455kHz" },
   ],
+  primaryOutput: ["Resonant frequency"],
   http: { method: "GET", contentType: "application/json" },
   copy: {
-    what: 'Solves the resonant frequency of an LC circuit from any two of inductance, capacitance, and frequency, and reports the third. Also shows the reactance at resonance (XL equals XC there), and, when a series resistance is given, the Q factor and the -3dB bandwidth of the resonance. Input is key=value pairs like "L=10uH C=100pF" or "L=10uH f=7.1MHz R=5".',
-    how: "Type two of L (inductance, with nH, uH, mH, or H), C (capacitance, with pF, nF, uF, or F), and f (frequency, with Hz, kHz, MHz, or GHz) as key=value pairs separated by spaces. Add R (series resistance in ohms, or a k suffix for kilo-ohms) to also get the Q factor and bandwidth. Giving all three checks that they agree within 1% instead of silently ignoring one.",
+    what: "Solves the resonant frequency of an LC circuit from any two of inductance, capacitance, and frequency, and reports the third. Also shows the reactance at resonance (XL equals XC there), and, when a series resistance is given, the Q factor and the -3dB bandwidth of the resonance. Fill in two of the three boxes and leave the one you want blank.",
+    how: 'Type two of L (inductance, with nH, uH, mH, or H), C (capacitance, with pF, nF, uF, or F), and f (frequency, with Hz, kHz, MHz, or GHz) into the labeled boxes, leaving the unknown one blank. Add R (series resistance in ohms, or a k suffix for kilo-ohms) to also get the Q factor and bandwidth. Giving all three checks that they agree within 1% instead of silently ignoring one. Choose "Type it instead" to enter the same values as text, such as L=10uH C=100pF, which is also the form the curl API takes.',
     why: "Most LC resonance calculators only solve for frequency and stop there, leaving Q and bandwidth to a separate tool. This one solves in any direction (frequency, capacitance, or inductance, whichever you are missing), shows the reactance at resonance, and adds the Q factor and bandwidth in the same pass when you give a series resistance. Your inputs never leave your device.",
     faq: [
       {

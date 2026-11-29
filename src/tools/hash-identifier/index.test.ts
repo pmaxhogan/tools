@@ -62,3 +62,9 @@ describe("hash-identifier", () => {
     expect(identify("")).toEqual([]);
   });
 });
+
+describe("charset of a plain word", () => {
+  it("does not call a lowercase word base64", () => {
+    expect(run("hello", { hashcatMode: false }).Charset).toBe("letters only");
+  });
+});

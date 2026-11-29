@@ -25,4 +25,46 @@ describe("KeyValueGrid", () => {
 
     expect(wrapper.findAll("dt")).toHaveLength(0);
   });
+
+  it("links a value that is a web address and keeps its text intact", () => {
+    const wrapper = mount(KeyValueGrid, {
+      props: { record: { Homepage: "https://example.com/docs" }, copy: false },
+    });
+    const link = wrapper.get("a");
+
+    expect(link.attributes("href")).toBe("https://example.com/docs");
+    expect(link.attributes("rel")).toContain("noopener");
+    expect(link.attributes("target")).toBe("_blank");
+    expect(wrapper.get("dd").text()).toBe("https://example.com/docs");
+  });
+
+  it("shows a swatch beside a color value", () => {
+    const wrapper = mount(KeyValueGrid, {
+      props: { record: { Brand: "#5B4BD6", Name: "violet" }, copy: false },
+    });
+
+    expect(wrapper.findAll("[data-swatch]")).toHaveLength(1);
+    expect(wrapper.findAll("dd").map((dd) => dd.text())).toEqual(["#5B4BD6", "violet"]);
+  });
+
+  it("scrolls an aligned multi line value instead of wrapping it", () => {
+    const wrapper = mount(KeyValueGrid, {
+      props: { record: { Table: "Vin   Vout\n3.3   2.2\n5     3.3" }, copy: false },
+    });
+
+    expect(wrapper.get('[role="group"]').classes()).toContain("whitespace-pre");
+  });
+
+  it("renders plain text for everything when rich is off", () => {
+    const wrapper = mount(KeyValueGrid, {
+      props: {
+        record: { Homepage: "https://example.com", Brand: "#fff" },
+        copy: false,
+        rich: false,
+      },
+    });
+
+    expect(wrapper.find("a").exists()).toBe(false);
+    expect(wrapper.find("[data-swatch]").exists()).toBe(false);
+  });
 });

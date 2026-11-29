@@ -25,9 +25,9 @@ export interface BeaconTier {
 
 export const BEACON_TIERS: readonly BeaconTier[] = [
   { layer: 1, layerBlocks: 9, cumulativeBlocks: 9, range: 20 },
-  { layer: 2, layerBlocks: 34, cumulativeBlocks: 43, range: 30 },
-  { layer: 3, layerBlocks: 83, cumulativeBlocks: 126, range: 40 },
-  { layer: 4, layerBlocks: 164, cumulativeBlocks: 290, range: 50 },
+  { layer: 2, layerBlocks: 25, cumulativeBlocks: 34, range: 30 },
+  { layer: 3, layerBlocks: 49, cumulativeBlocks: 83, range: 40 },
+  { layer: 4, layerBlocks: 81, cumulativeBlocks: 164, range: 50 },
 ];
 
 export type BeaconMaterial = "iron" | "gold" | "diamond" | "emerald" | "netherite";
@@ -109,24 +109,26 @@ export interface SharedBaseResult {
   beaconCount: number;
   layers: number;
   /**
-   * Blocks required for the shared base: layer-4 footprints tiled edge to
-   * edge share their outer 7 rows/columns of blocks with neighbors, so the
-   * total is well under `beaconCount * cumulativeBlocks`. Computed by
-   * rasterizing the union of every pyramid's footprint layer by layer
-   * rather than guessing at an overlap formula, so any grid arrangement is
-   * exact.
+   * Blocks in one combined pyramid under a solid cols by rows block of
+   * beacons. Each beacon needs its own 3x3, 5x5, ... squares centered beneath
+   * it, and for beacons standing side by side the union of those squares at
+   * depth k is one (cols + 2k) by (rows + 2k) rectangle.
    */
   totalBlocks: number;
   /** What the same beacons would cost with no shared base at all. */
   soloBlocks: number;
   blocksSaved: number;
+  /** Width and depth of the bottom layer, in blocks. */
+  baseWidth: number;
+  baseDepth: number;
 }
 
 /**
- * Beacons arranged in a grid, `cols` wide by `rows` tall, spaced the minimum
- * distance apart that still lets every beacon's full pyramid activate
- * (layer N's footprint is `2N+1` blocks wide, centered on the beacon), so
- * adjacent pyramids' bottom layers interlock into one shared base.
+ * Beacons placed side by side in a solid `cols` by `rows` rectangle on top
+ * of one combined pyramid, the layout that uses the fewest blocks. Layer k
+ * (counting down from the beacons) is a (cols + 2k) by (rows + 2k) rectangle,
+ * so a single beacon gives the familiar 3x3, 5x5, 7x7, 9x9 and a 2 by 3 group
+ * on a full pyramid needs 20 + 42 + 72 + 110 = 244 blocks.
  */
 export function sharedBaseBlocks(cols: number, rows: number, layers: number): SharedBaseResult {
   if (!Number.isInteger(cols) || cols < 1 || !Number.isInteger(rows) || rows < 1)
@@ -137,37 +139,18 @@ export function sharedBaseBlocks(cols: number, rows: number, layers: number): Sh
     );
   const tier = tierForLayers(layers);
   const beaconCount = cols * rows;
-
-  // Beacon i (0-based) along an axis sits at position i * spacing, where
-  // spacing is the largest footprint width for the deepest layer this
-  // beacon's pyramid reaches (always `layers` here, since every beacon in
-  // the base is built the same height). Adjacent pyramids' outermost layer
-  // touches edge to edge with no gap and no overlap between beacon centers.
-  const footprintWidth = 2 * layers + 1;
-  const spacing = footprintWidth - 1;
-
-  // Track every occupied (x, y) cell across every layer of every beacon by
-  // rasterizing into a Set, which makes the shared-edge overlap exact for
-  // any grid shape without deriving a closed-form overlap formula.
-  const occupied = new Set<string>();
-  for (let by = 0; by < rows; by++) {
-    for (let bx = 0; bx < cols; bx++) {
-      const cx = bx * spacing;
-      const cy = by * spacing;
-      for (let layer = 1; layer <= layers; layer++) {
-        const half = layer; // layer N's footprint extends N blocks from center
-        for (let dx = -half; dx <= half; dx++) {
-          for (let dy = -half; dy <= half; dy++) {
-            occupied.add(`${cx + dx},${cy + dy}`);
-          }
-        }
-      }
-    }
-  }
-
-  const totalBlocks = occupied.size;
+  let totalBlocks = 0;
+  for (let k = 1; k <= layers; k++) totalBlocks += (cols + 2 * k) * (rows + 2 * k);
   const soloBlocks = beaconCount * tier.cumulativeBlocks;
-  return { beaconCount, layers, totalBlocks, soloBlocks, blocksSaved: soloBlocks - totalBlocks };
+  return {
+    beaconCount,
+    layers,
+    totalBlocks,
+    soloBlocks,
+    blocksSaved: soloBlocks - totalBlocks,
+    baseWidth: cols + 2 * layers,
+    baseDepth: rows + 2 * layers,
+  };
 }
 
 export interface BeaconOpts {
@@ -208,9 +191,12 @@ export function run(_input: undefined, opts: BeaconOpts): BeaconResult {
     const tier = tierForLayers(opts.layers);
     const powers = primaryPowersUpTo(opts.layers);
     const out: BeaconResult = {
-      "Pyramid layers": String(tier.layer),
-      "Blocks this layer": fmt(tier.layerBlocks),
       "Total blocks (all layers)": fmt(tier.cumulativeBlocks),
+      "Blocks per layer, top to bottom": BEACON_TIERS.slice(0, tier.layer)
+        .map((t) => `${t.layerBlocks} (${2 * t.layer + 1}x${2 * t.layer + 1})`)
+        .join(", "),
+      "Bottom layer": `${fmt(tier.layerBlocks)} blocks, ${2 * tier.layer + 1} x ${2 * tier.layer + 1}`,
+      "Pyramid layers": String(tier.layer),
       "Effect range": `${tier.range} blocks in every horizontal direction, from the beacon up to the world height limit`,
       "Primary powers unlocked": powers.length ? powers.join(", ") : "none yet, build layer 1",
       "Effect duration": `${effectDurationSeconds(tier.layer)} seconds per application`,
@@ -226,22 +212,23 @@ export function run(_input: undefined, opts: BeaconOpts): BeaconResult {
     const material = asMaterial(opts.material);
     const cost = materialCost(opts.layers, material);
     return {
-      "Pyramid layers": String(opts.layers),
-      Material: MATERIAL_LABEL[material],
       "Blocks needed": fmt(cost.blocks),
       "Ingots or gems needed": fmt(cost.ingots),
+      "Stacks of blocks": `${Math.floor(cost.blocks / 64)} stacks and ${cost.blocks % 64} blocks`,
+      Material: MATERIAL_LABEL[material],
+      "Pyramid layers": String(opts.layers),
     };
   }
 
   if (mode === "shared") {
     const result = sharedBaseBlocks(opts.gridCols, opts.gridRows, opts.layers);
     return {
-      Beacons: fmt(result.beaconCount),
-      Grid: `${opts.gridCols} x ${opts.gridRows}`,
-      "Pyramid layers": String(result.layers),
-      "Shared base blocks": fmt(result.totalBlocks),
+      "Shared pyramid blocks": fmt(result.totalBlocks),
       "Blocks if built solo": fmt(result.soloBlocks),
       "Blocks saved by sharing": fmt(result.blocksSaved),
+      "Bottom layer footprint": `${result.baseWidth} x ${result.baseDepth} blocks`,
+      Beacons: `${fmt(result.beaconCount)}, side by side in a ${opts.gridCols} x ${opts.gridRows} block`,
+      "Pyramid layers": String(result.layers),
     };
   }
 

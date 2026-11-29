@@ -41,7 +41,7 @@ describe("user-agent-parser", () => {
   });
 
   it('returns "Unknown" rows for unrecognized but non-empty UAs instead of throwing', () => {
-    const out = run("not a real user agent string at all", {});
+    const out = run("MyInternalApp/1.0 (custom build)", {});
     expect(out.Browser).toBe("Unknown");
     expect(out.Engine).toBe("Unknown");
     expect(out.OS).toBe("Unknown");
@@ -57,5 +57,22 @@ describe("user-agent-parser", () => {
       expect((e as ToolError).code).toBe("empty-input");
       expect((e as ToolError).fix).toMatch(/what is my user agent/);
     }
+  });
+});
+
+describe("clients that are not browsers", () => {
+  it("names curl as a command line client", () => {
+    const out = run("curl/8.7.1", {});
+    expect(out.Client).toBe("curl 8.7.1");
+    expect(out.Kind).toMatch(/not a browser/);
+    expect(out.Browser).toBeUndefined();
+  });
+
+  it("names an HTTP library", () => {
+    expect(run("python-requests/2.32.3", {}).Client).toBe("Python Requests 2.32.3");
+  });
+
+  it("rejects text that is not a User-Agent at all", () => {
+    expect(() => run("hello", {})).toThrowError(/Nothing in this text looks like a User-Agent/);
   });
 });

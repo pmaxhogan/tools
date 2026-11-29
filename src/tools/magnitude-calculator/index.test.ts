@@ -214,3 +214,17 @@ describe("run", () => {
     expect(() => run("apparent: 5\nparallax: 0 mas")).toThrow(ToolError);
   });
 });
+
+describe("labeled fields", () => {
+  it("every example fills the labeled form with nothing left over", async () => {
+    const { meta } = await import("./meta");
+    const { parseFields: parseForm, composeFields } = await import("../../lib/fields");
+    for (const example of meta.examples ?? []) {
+      const parsed = parseForm(example.input ?? "", meta.fields!, meta.fieldsFormat);
+      expect(parsed.extras).toEqual([]);
+      // What the form writes back must still run.
+      const composed = composeFields(parsed.values, meta.fields!, meta.fieldsFormat);
+      expect(() => run(composed, { distanceUnit: "auto", pupil: 7 })).not.toThrow();
+    }
+  });
+});

@@ -152,8 +152,45 @@ interface ParsedNumber {
   decimalDigits: string;
 }
 
+/**
+ * Turns the ways people actually write a number into plain digits: a currency
+ * sign, thousands separators (commas, spaces, underscores, apostrophes), and
+ * scientific notation, which is expanded exactly as text so 1e21 does not go
+ * through a float.
+ */
+export function normalizeNumericText(raw: string): string {
+  let text = raw.trim().replace(/^([-+]?)\s*[$]\s*/, "$1");
+  if (text.startsWith("+")) text = text.slice(1);
+  // A comma is a thousands separator only in the 1,234,567 pattern.
+  if (/^-?\d{1,3}([,_' ]\d{3})+(\.\d+)?$/.test(text)) text = text.replace(/[,_' ]/g, "");
+  const sci = /^(-?)(\d+)(?:\.(\d+))?e([-+]?\d+)$/i.exec(text);
+  if (sci) {
+    const exponent = Number(sci[4]);
+    if (Math.abs(exponent) > 400) return text;
+    const digits = sci[2]! + (sci[3] ?? "");
+    // Position of the decimal point within `digits`, after applying the exponent.
+    const point = sci[2]!.length + exponent;
+    let whole: string;
+    let fraction: string;
+    if (point <= 0) {
+      whole = "0";
+      fraction = "0".repeat(-point) + digits;
+    } else if (point >= digits.length) {
+      whole = digits + "0".repeat(point - digits.length);
+      fraction = "";
+    } else {
+      whole = digits.slice(0, point);
+      fraction = digits.slice(point);
+    }
+    whole = whole.replace(/^0+(?=\d)/, "");
+    fraction = fraction.replace(/0+$/, "");
+    text = `${sci[1]}${whole}${fraction ? `.${fraction}` : ""}`;
+  }
+  return text;
+}
+
 function parseNumericInput(raw: string): ParsedNumber {
-  const trimmed = raw.trim();
+  const trimmed = normalizeNumericText(raw);
   if (!/^-?\d+(\.\d+)?$/.test(trimmed)) {
     throw new ToolError(
       "invalid-number",
@@ -312,11 +349,12 @@ export function run(input: string, opts: NumberWordsOpts): NumberWordsResult {
       'Type a number like "1234" or words like "one thousand two hundred thirty-four".',
     );
 
-  const isWordsInput = /[a-zA-Z]/.test(raw);
+  // Letters mean number words, except the lone e of scientific notation.
+  const isWordsInput = /[a-zA-Z]/.test(raw) && !/^[-+]?[\d.]+e[-+]?\d+$/i.test(raw.trim());
 
   if (isWordsInput) {
     const output = wordsToNumber(raw);
-    return { Direction: "Words to number", Output: output, Input: raw.trim() };
+    return { Output: output, Direction: "Words to number" };
   }
 
   const parsed = parseNumericInput(raw);
@@ -339,7 +377,7 @@ export function run(input: string, opts: NumberWordsOpts): NumberWordsResult {
     output = words;
   }
 
-  return { Direction: "Number to words", Output: output, Style: style, Input: raw.trim() };
+  return { Output: output, Direction: "Number to words", Style: style };
 }
 
 export default { run } satisfies ToolLogic<string, NumberWordsResult, NumberWordsOpts>;

@@ -217,3 +217,30 @@ describe("555-timer-calculator: shared input handling", () => {
     }
   });
 });
+
+describe("555-timer-calculator: audit regressions (2026-11-28)", () => {
+  it("reads uppercase SI prefixes instead of dropping them", () => {
+    // Was: C=10N read as 10 farads, giving 7.44 uHz.
+    const out = astable("R1=10K R2=4.7K C=10N");
+    expect(out.Frequency).toBe("7.44 kHz");
+    expect(out.C).toBe("10.0 nF");
+    expect(astable("r1=10k r2=4.7k c=10nF").Frequency).toBe("7.44 kHz");
+    expect(astable("r1=10k r2=4.7k c=0.01U").Frequency).toBe("7.44 kHz");
+    expect(astable("r1=10k r2=4.7k c=10000P").Frequency).toBe("7.44 kHz");
+  });
+
+  it("rejects a suffix it does not understand instead of ignoring it", () => {
+    expect(() => astable("r1=10k r2=4.7k c=10x")).toThrow(ToolError);
+    expect(() => astable("r1=10q r2=4.7k c=10n")).toThrow(ToolError);
+  });
+
+  it("accepts RKM notation and the meg suffix", () => {
+    expect(astable("r1=10k r2=4k7 c=10n").R2).toBe("4.70 kohm");
+    expect(astable("r1=1meg r2=4k7 c=10n").R1).toBe("1.00 Mohm");
+  });
+
+  it("follows the keys when the circuit option disagrees with them", () => {
+    expect(astable("r=100k c=100n")["Pulse width"]).toBeDefined();
+    expect(monostable("r1=10k r2=4.7k c=10n").Frequency).toBe("7.44 kHz");
+  });
+});

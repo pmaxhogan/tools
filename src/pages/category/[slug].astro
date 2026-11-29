@@ -93,7 +93,7 @@ const jsonLd = {
       <p class="mt-2 max-w-[68ch] text-muted-foreground">{category.description}</p>
     </div>
   </div>
-  <main class="mx-auto max-w-[1140px] px-4 pt-8 pb-10">
+  <main id="main-content" tabindex="-1" class="skip-target mx-auto max-w-[1140px] px-4 pt-8 pb-10">
     <HomeGrid client:load tools={gridTools} category={category.label} />
 
     <section class="mt-16 border-t pt-6">

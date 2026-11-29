@@ -28,6 +28,8 @@ export const meta: ToolMeta = {
     "nulla zero roman numeral",
   ],
   input: "text/plain",
+  inputStyle: "line",
+  inputPlaceholder: "1994 or MCMXCIV",
   output: "application/json",
   options: [
     { kind: "boolean", id: "strict", label: "Strict canonical validation", default: true },

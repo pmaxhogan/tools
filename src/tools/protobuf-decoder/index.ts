@@ -64,7 +64,7 @@ function normalizeFormat(value: unknown): "auto" | FormatId {
 function emptyInput(): ToolError {
   return new ToolError(
     "empty-input",
-    "Provide some bytes to decode.",
+    "Add a binary payload to decode it.",
     "Drop a binary file, or paste the payload as base64 or as a hex dump.",
   );
 }

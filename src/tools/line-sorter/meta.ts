@@ -6,7 +6,7 @@ export const meta: ToolMeta = {
   matrixSlug: "lines",
   name: "Line Tools",
   description:
-    "Sort lines alphabetically or naturally, remove duplicates, reverse the order, or shuffle any block of pasted text.",
+    "Sort, dedupe, filter, trim, number, shuffle, split and join lines of text, with every step combined on one page.",
   category: "Text",
   keywords: [
     "line sorter",
@@ -30,6 +30,13 @@ export const meta: ToolMeta = {
     "sort words alphabetically",
     "remove duplicate lines online",
     "randomize order",
+    "filter lines by regex",
+    "number lines",
+    "add prefix to each line",
+    "lines to comma separated list",
+    "find duplicate lines",
+    "join lines",
+    "split by comma",
   ],
   input: "text/plain",
   output: "text/plain",
@@ -42,12 +49,12 @@ export const meta: ToolMeta = {
       options: [
         {
           value: "sort-az",
-          label: "Sort A → Z",
+          label: "Sort A to Z",
           synonyms: ["alphabetize", "ascending", "alphabetical order", "a to z"],
         },
         {
           value: "sort-za",
-          label: "Sort Z → A",
+          label: "Sort Z to A",
           synonyms: ["descending", "reverse alphabetical", "z to a"],
         },
         {
@@ -102,21 +109,21 @@ export const meta: ToolMeta = {
   ],
   http: { method: "POST", contentType: "text/plain" },
   copy: {
-    what: "Sorts, deduplicates, reverses, or shuffles the lines of any text. Sorting supports plain A-Z/Z-A order, natural order (so item2 comes before item10), and sort-by-length. Deduplication keeps the first occurrence of each line and preserves original order and casing.",
-    how: "Paste your text, pick an operation, and toggle case-insensitive, trim, or remove-empty-lines as needed. For shuffle, optionally set a seed to get the same shuffled order every time: leave it blank for a fresh random order on each run.",
-    why: "Most line-sorting sites bury this behind ads or only offer plain alphabetical sort. This one runs entirely in your browser, adds natural sort and seeded shuffling that other tools skip, and never sends your text anywhere.",
+    what: "A workbench for lists of lines. Sort alphabetically, naturally (item2 before item10), by length, or shuffle; remove duplicates keeping the first or last copy, or show only the duplicated or only the unique lines; trim spaces, drop empty lines, filter by text or regular expression, add a prefix or suffix to every line, number the lines, and split or join on any delimiter. The steps combine, and they always apply in the same order shown on the page.",
+    how: "Paste a list or drop a text file into the input box and the result appears beside it as you go. Turn on the steps you need: they are numbered in the order they run, and the active ones are highlighted. The line under the result reports how many lines went in and came out and how many each step removed. Copy or download the result, or send it back to the input to run another pass. For a repeatable shuffle, set a seed.",
+    why: "Most line sorting sites do one operation per visit, so trimming, deduplicating and sorting a list means three round trips, often past ads. This one chains every step on a single page, adds natural sort, seeded shuffling, regex filtering and duplicate reports that others skip, and tells you what each step removed. It runs entirely in your browser: your files and inputs never leave your device.",
     faq: [
       {
         q: "What is natural sort and why does it matter?",
-        a: 'Natural sort treats embedded numbers as numbers, not characters, so "item2" sorts before "item10" instead of after it, the opposite of what plain alphabetical sort produces.',
+        a: 'Natural sort treats embedded numbers as numbers rather than characters, so "item2" sorts before "item10". Plain alphabetical order compares character by character and puts "item10" first. Use natural sort for file names, version numbers, and anything else with numbers inside the text.',
       },
       {
-        q: "Does deduplicate care about uppercase and lowercase?",
-        a: 'Only if you enable case-insensitive. With it on, "Apple" and "apple" count as duplicates and only the first one you typed is kept, in its original casing.',
+        q: "How do I remove duplicate lines but keep the original order?",
+        a: "Set the Sort step to Keep order and the Duplicates step to Keep first. Each line then appears once, in the position of its first occurrence. Turn on Ignore case to treat Apple and apple as the same line, and Trim spaces so stray spaces do not hide a duplicate. The summary under the result shows how many duplicates were removed.",
       },
       {
-        q: "Can I get the same shuffle result twice?",
-        a: "Yes, enter a seed value and the shuffle becomes deterministic for that seed. The same text and seed always produce the same order; different seeds produce different orders.",
+        q: "Can I turn a column of lines into a comma separated list?",
+        a: "Yes. Type a comma and a space into the Join with step and the result becomes a single line. To go the other way, type a comma into the Split on step and each item lands on its own line. Combine both with a prefix and suffix of a quote character to build a quoted list for SQL or code.",
       },
     ],
   },

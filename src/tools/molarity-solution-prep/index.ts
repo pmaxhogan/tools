@@ -1,5 +1,6 @@
 import { ELEMENTS } from "../_generated/elements";
 import { ToolError, type ToolLogic } from "../types";
+import { STANDARD_ATOMIC_WEIGHTS } from "./weights";
 
 /**
  * The chemical formula parser below is a copy of the one in
@@ -25,10 +26,30 @@ import { ToolError, type ToolLogic } from "../types";
  * raise an unknown element error with a hint saying so.
  */
 
+/** Significant digits a published weight is quoted to. */
+function sigDigits(value: number): number {
+  return String(value).replace(".", "").replace(/^0+/, "").length;
+}
+
+/**
+ * The snapshot quotes mononuclidic elements in full (sodium 22.98976928) and
+ * rounds the rest to four figures (copper 63.55). Take the IUPAC abridged
+ * weight wherever it carries at least as many figures as the snapshot does.
+ */
+function betterWeight(
+  snapshot: number | undefined,
+  standard: number | undefined,
+): number | undefined {
+  if (standard === undefined) return snapshot;
+  if (snapshot === undefined) return standard;
+  return sigDigits(standard) >= sigDigits(snapshot) ? standard : snapshot;
+}
+
 const MASS: Record<string, number> = {};
 const ELEMENT_NAME: Record<string, string> = {};
 for (const el of ELEMENTS) {
-  if (el.atomicMass !== undefined) MASS[el.symbol] = el.atomicMass;
+  const mass = betterWeight(el.atomicMass, STANDARD_ATOMIC_WEIGHTS[el.symbol]);
+  if (mass !== undefined) MASS[el.symbol] = mass;
   ELEMENT_NAME[el.symbol] = el.name;
 }
 
@@ -278,7 +299,9 @@ export function parseFormula(raw: string): ParsedFormula {
       throw new ToolError(
         "unexpected-character",
         `${formula} contains "${ch}", which is not part of a chemical formula.`,
-        "Use element symbols, digits, brackets, and a dot for hydrates. Nothing else is read.",
+        /[a-z]/.test(ch)
+          ? "Element symbols are case sensitive: start each one with a capital letter, as in H2O, NaCl or Ca(OH)2."
+          : "Use element symbols, digits, brackets, and a dot for hydrates. Nothing else is read.",
       );
     }
 
@@ -418,8 +441,8 @@ const VOLUME_UNITS: Record<string, number> = {
   cl: 0.01,
   ml: 1e-3,
   ul: 1e-6,
-  "µl": 1e-6,
-  "μl": 1e-6,
+  µl: 1e-6,
+  μl: 1e-6,
   nl: 1e-9,
   cc: 1e-3,
 };
@@ -429,8 +452,8 @@ const CONC_EXACT: Record<string, number> = {
   M: 1,
   mM: 1e-3,
   uM: 1e-6,
-  "µM": 1e-6,
-  "μM": 1e-6,
+  µM: 1e-6,
+  μM: 1e-6,
   nM: 1e-9,
   pM: 1e-12,
 };
@@ -447,8 +470,8 @@ const CONC_LOWER: Record<string, number> = {
 const MASS_UNITS: Record<string, number> = {
   ng: 1e-9,
   ug: 1e-6,
-  "µg": 1e-6,
-  "μg": 1e-6,
+  µg: 1e-6,
+  μg: 1e-6,
   mg: 1e-3,
   g: 1,
   gram: 1,
@@ -726,6 +749,12 @@ export function solvePrep(fields: PrepFields): PrepResult {
   let solvedFor: PrepResult["solvedFor"];
 
   if (mass === undefined) {
+    if (volume! <= 0)
+      throw new ToolError(
+        "zero-volume",
+        "A volume of zero holds no solution to prepare.",
+        "Give the final volume of the solution, such as 250 mL.",
+      );
     mass = concentration! * volume! * mm;
     solvedFor = "mass";
   } else if (concentration === undefined) {
@@ -791,12 +820,16 @@ export function run(input: string, opts?: Partial<MolarityOpts>): Record<string,
     `${fmt(r.concentration / concFactor, d)} ${concUnit} (${fmt(r.concentration, d)} mol/L)`;
   out["Volume"] = `${fmt(r.volume / volumeFactor, d)} ${volumeUnit} (${fmt(r.volume, d)} L)`;
   out["Moles of solute"] = `${fmt(r.moles, d)} mol`;
-  out["Mass of solute"] = `${fmt(r.mass / massFactor, d)} ${massUnit} (${fmt(r.mass, d)} g)`;
+  out["Mass of solute"] =
+    massFactor === 1
+      ? `${fmt(r.mass, d)} g`
+      : `${fmt(r.mass / massFactor, d)} ${massUnit} (${fmt(r.mass, d)} g)`;
   if (r.purity !== 1)
     out["Mass to weigh out"] =
       `${fmt(weighOut, d)} g at ${(r.purity * 100).toFixed(2)}% assay (${fmt(r.mass, d)} g of pure compound)`;
 
-  out["Normality"] = `${fmt(r.concentration * n, d)} N at ${n} equivalent${n === 1 ? "" : "s"} per mole`;
+  out["Normality"] =
+    `${fmt(r.concentration * n, d)} N at ${n} equivalent${n === 1 ? "" : "s"} per mole`;
   out["Percent weight in volume"] = `${fmt((r.mass / (r.volume * 1000)) * 100, d)}% w/v`;
   out["Parts per million"] = `${fmt((r.mass * 1000) / r.volume, d)} ppm (mg per liter)`;
   out["Mass concentration"] = `${fmt(r.mass / r.volume, d)} g/L`;
@@ -812,7 +845,8 @@ export function run(input: string, opts?: Partial<MolarityOpts>): Record<string,
       out["Solvent mass"] = `${fmt(solventGrams, d)} g`;
       out["Molality"] = `${fmt(r.moles / (solventGrams / 1000), d)} mol/kg`;
       out["Percent weight in weight"] = `${fmt((r.mass / solutionGrams) * 100, d)}% w/w`;
-      out["Mole fraction of solute"] = `${fmt(r.moles / (r.moles + solventGrams / 18.015), d)} (taking the solvent as water)`;
+      out["Mole fraction of solute"] =
+        `${fmt(r.moles / (r.moles + solventGrams / 18.015), d)} (taking the solvent as water)`;
     }
   } else {
     out["Molality"] =

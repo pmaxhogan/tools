@@ -43,12 +43,34 @@ describe("morse-code-translator", () => {
     expect(result.Timing).toContain("dah: 180 ms");
   });
 
-  it("throws on an unsupported character when encoding", () => {
-    expect(() => run("Hello ☺", defaultOpts)).toThrow(ToolError);
+  it("keeps translating past a character with no code and names it", () => {
+    const result = run("A~B", defaultOpts);
+    expect(result.Output).toBe(".- # -...");
+    expect(result["Not translated"]).toContain("~");
   });
 
-  it("throws on an invalid Morse sequence when decoding", () => {
+  it("sends an accented letter as its base letter", () => {
+    const eAcute = String.fromCodePoint(0xe9);
+    expect(run(`caf${eAcute}`, defaultOpts).Output).toBe("-.-. .- ..-. .");
+    expect(run(`caf${eAcute}`, defaultOpts)["Not translated"]).toBeUndefined();
+  });
+
+  it("throws when nothing in the text can be encoded", () => {
+    expect(() => run("~~", defaultOpts)).toThrow(ToolError);
+  });
+
+  it("marks one bad Morse run and still decodes the rest", () => {
+    const result = run("... .-.-.-.-.-.- ...", defaultOpts);
+    expect(result.Output).toBe("S#S");
+    expect(result["Not translated"]).toContain(".-.-.-.-.-.-");
+  });
+
+  it("throws when no Morse run is valid", () => {
     expect(() => run(".-.-.-.-.-.-.-.-", defaultOpts)).toThrow(ToolError);
+  });
+
+  it("does not echo the input back as a row", () => {
+    expect(Object.keys(run("SOS", defaultOpts))).toEqual(["Output", "Direction", "Timing"]);
   });
 
   it("throws ToolError on empty input", () => {

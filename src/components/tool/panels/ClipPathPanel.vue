@@ -378,7 +378,7 @@ onUnmounted(() => {
             :aria-valuemax="125"
             :aria-valuenow="point.x"
             :aria-valuetext="`${trimNumber(point.x, 1)} percent across, ${trimNumber(point.y, 1)} percent down`"
-            class="absolute size-4 -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded-full border-2 border-white bg-[var(--primary)] shadow-[var(--sh-sm)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)]"
+            class="absolute size-4 -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none before:absolute before:-inset-3.5 before:content-[''] rounded-full border-2 border-white bg-[var(--primary)] shadow-[var(--sh-sm)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)]"
             :class="index === activePoint ? 'ring-2 ring-white' : ''"
             :style="{ left: `${point.x}%`, top: `${point.y}%` }"
             @pointerdown="onPointDown(index, $event)"

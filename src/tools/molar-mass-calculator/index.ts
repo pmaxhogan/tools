@@ -1,5 +1,6 @@
 import { ELEMENTS } from "../_generated/elements";
 import { ToolError, type ToolLogic } from "../types";
+import { STANDARD_ATOMIC_WEIGHTS } from "./weights";
 
 /**
  * Molar mass and percent composition from a chemical formula.
@@ -11,19 +12,40 @@ import { ToolError, type ToolLogic } from "../types";
  * here is the mass of its neutral formula, because electron mass sits far below
  * the precision of the published atomic weights.
  *
- * Atomic weights come from the PubChem periodic table snapshot in
- * src/tools/_generated/elements.ts, which publishes rounded standard atomic
- * weights (copper 63.55, sulfur 32.07). A value computed here can therefore sit
- * a few thousandths away from one computed with full precision IUPAC weights.
+ * Atomic weights are the IUPAC abridged standard atomic weights in
+ * ./weights.ts (copper 63.546, sulfur 32.06), falling back to the PubChem
+ * snapshot in src/tools/_generated/elements.ts where that one is quoted to
+ * more figures (the mononuclidic elements) or the element has no standard
+ * weight at all.
  *
  * Isotope notation is not supported: there is no D, no T and no [2H]. Those
  * raise an unknown element error with a hint saying so.
  */
 
+/** Significant digits a published weight is quoted to. */
+function sigDigits(value: number): number {
+  return String(value).replace(".", "").replace(/^0+/, "").length;
+}
+
+/**
+ * The snapshot quotes mononuclidic elements in full (sodium 22.98976928) and
+ * rounds the rest to four figures (copper 63.55). Take the IUPAC abridged
+ * weight wherever it carries at least as many figures as the snapshot does.
+ */
+function betterWeight(
+  snapshot: number | undefined,
+  standard: number | undefined,
+): number | undefined {
+  if (standard === undefined) return snapshot;
+  if (snapshot === undefined) return standard;
+  return sigDigits(standard) >= sigDigits(snapshot) ? standard : snapshot;
+}
+
 const MASS: Record<string, number> = {};
 const ELEMENT_NAME: Record<string, string> = {};
 for (const el of ELEMENTS) {
-  if (el.atomicMass !== undefined) MASS[el.symbol] = el.atomicMass;
+  const mass = betterWeight(el.atomicMass, STANDARD_ATOMIC_WEIGHTS[el.symbol]);
+  if (mass !== undefined) MASS[el.symbol] = mass;
   ELEMENT_NAME[el.symbol] = el.name;
 }
 
@@ -278,7 +300,9 @@ export function parseFormula(raw: string): ParsedFormula {
       throw new ToolError(
         "unexpected-character",
         `${formula} contains "${ch}", which is not part of a chemical formula.`,
-        "Use element symbols, digits, brackets, and a dot for hydrates. Nothing else is read.",
+        /[a-z]/.test(ch)
+          ? "Element symbols are case sensitive: start each one with a capital letter, as in H2O, NaCl or Ca(OH)2."
+          : "Use element symbols, digits, brackets, and a dot for hydrates. Nothing else is read.",
       );
     }
 

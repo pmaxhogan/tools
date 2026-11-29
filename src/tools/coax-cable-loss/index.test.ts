@@ -102,3 +102,21 @@ describe("coax-cable-loss: errors", () => {
     expect(() => run("100ft 450MHz power=abc", optsFor("lmr400"))).toThrow(ToolError);
   });
 });
+
+describe("coax-cable-loss: audit regressions (2026-11-28)", () => {
+  it("marks the selected cable in compare mode", () => {
+    const out = run("100ft 446MHz", optsFor("lmr400", true));
+    expect(out["LMR-400"]).toMatch(/your selected cable/);
+    expect(out["RG-58"]).not.toMatch(/your selected cable/);
+  });
+
+  it("warns when the frequency is outside the published data", () => {
+    expect(run("100ft 446GHz", optsFor())["Frequency range"]).toMatch(/^Above the published data/);
+    expect(run("100ft 1.8MHz", optsFor())["Frequency range"]).toMatch(/^Below the published data/);
+    expect(run("100ft 446MHz", optsFor())["Frequency range"]).toBeUndefined();
+  });
+
+  it("reads a bare number in the power box as watts", () => {
+    expect(run("length=100ft freq=446MHz power=5", optsFor())["Input power"]).toBe("5.000 W");
+  });
+});

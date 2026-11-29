@@ -3,6 +3,7 @@ import "reflect-metadata";
 import { describe, expect, it } from "vitest";
 import { ToolError } from "../types";
 import { run } from "./index";
+import { meta } from "./meta";
 
 /*
  * Fixtures: a three certificate chain plus one Ed25519 certificate, generated
@@ -357,5 +358,15 @@ describe("certificate-decoder", () => {
     it("throws bad-der on random bytes", async () => {
       expect(await codeOf(() => run(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])))).toBe("bad-der");
     });
+  });
+});
+
+describe("the shipped sample certificate", () => {
+  it("is still valid for years, so a first visit never opens on an expired cert", async () => {
+    const sample = meta.examples?.[0]?.input ?? "";
+    // Checked against a clock well past today: the sample runs to 2046.
+    const out = await run(sample, { now: Date.UTC(2040, 0, 1) });
+    const validity = Object.entries(out).find(([key]) => key.endsWith("Validity"))?.[1] ?? "";
+    expect(validity).toMatch(/^expires in/);
   });
 });

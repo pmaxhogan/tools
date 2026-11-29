@@ -208,3 +208,32 @@ export function filterSelectTree(spec: SelectOptionSpec, query: string): Filtere
   const count = groups.reduce((n, g) => n + countGroup(g), 0) + options.length;
   return { groups, options, count };
 }
+
+/**
+ * Pick the option a typeahead buffer points at, the way a native select does.
+ *
+ * `buffer` is what the visitor has typed in quick succession. Matching is a
+ * case-insensitive prefix match on the visible label. One character typed
+ * repeatedly ("ss") cycles through the options starting with it; a single
+ * character starts looking after the current option so a second press of the
+ * same key moves on; a longer buffer starts at the current option so typing
+ * "se" does not skip a "Seconds" that "s" already landed on. Returns undefined
+ * when nothing matches or the buffer is blank.
+ */
+export function typeaheadMatch(
+  options: SelectOption[],
+  buffer: string,
+  currentValue: string,
+): SelectOption | undefined {
+  const typed = buffer.toLowerCase();
+  if (typed.trim() === "" || options.length === 0) return undefined;
+  const repeated = [...typed].every((char) => char === typed[0]);
+  const needle = repeated ? typed[0] : typed;
+  const current = options.findIndex((option) => option.value === currentValue);
+  const start = repeated ? current + 1 : Math.max(current, 0);
+  for (let i = 0; i < options.length; i += 1) {
+    const option = options[(start + i + options.length) % options.length];
+    if (option.label.toLowerCase().startsWith(needle)) return option;
+  }
+  return undefined;
+}

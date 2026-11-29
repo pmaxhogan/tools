@@ -31,6 +31,19 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "text/plain",
+  inputs: [
+    {
+      id: "original",
+      label: "Original text",
+      placeholder: "Paste or drop the file the patch was made from…",
+    },
+    {
+      id: "diff",
+      label: "Unified diff",
+      placeholder: "Paste or drop the .patch or .diff, starting at its --- or @@ line…",
+      accept: ".patch,.diff,.txt,text/*",
+    },
+  ],
   options: [
     {
       kind: "boolean",
@@ -71,13 +84,13 @@ export const meta: ToolMeta = {
   examples: [
     {
       label: "Patch a small script",
-      input: `function greet(name) {
+      inputs: [
+        `function greet(name) {
   console.log("Hello, " + name);
 }
 
-greet("world");
-=====
---- a/greet.js
+greet("world");`,
+        `--- a/greet.js
 +++ b/greet.js
 @@ -1,5 +1,6 @@
 -function greet(name) {
@@ -88,12 +101,13 @@ greet("world");
 
  greet("world");
 +greet("everyone", "Hi");`,
+      ],
       opts: { reverse: "false", lineEndings: "preserve", ignoreWhitespace: "false" },
     },
   ],
   copy: {
     what: "Applies a unified diff to text you paste, and shows the patched result alongside a report of what happened. It reads the whole patch format: diff --git and index lines, --- and +++ file headers, @@ hunk headers with or without line counts, and the no newline at end of file marker. Matching is strict, so every context line and every removed line has to line up with the original exactly, and a mismatch names the hunk, the line number, and both versions of the line. A reverse switch runs the same patch backwards, which turns a patched file back into the original.",
-    how: "Paste the original text, then a line containing just ===== on its own, then the unified diff, all into the one input box. Everything above the separator is the file being patched and everything below it is the patch. Read the patched text in the first output row, and check the hunk count, the added and removed line counts, and the file paths in the rows under it. Turn on Reverse the patch to undo a patch instead of applying one.",
+    how: "Paste or drop the file being patched into the Original text box and the patch into the Unified diff box. Each box has its own Open file button, so a .patch file never has to be pasted by hand. Read the patched text in the first output row, and check the hunk count, the added and removed line counts, and the file paths in the rows under it. Turn on Reverse the patch to undo a patch instead of applying one.",
     why: "The usual options are running git apply against a scratch repository or trusting a paste box that uploads both halves to a server. This one runs in your browser, so your files and inputs never leave your device, and it explains failures instead of printing a bare hunk failed message: you get the hunk number, the exact line it expected, the line it actually found, and where in the original that line sits. There are no ads, no sign in, and no size limit beyond what your browser can hold.",
     faq: [
       {

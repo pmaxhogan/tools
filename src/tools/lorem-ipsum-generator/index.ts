@@ -1,11 +1,11 @@
 import { ToolError, type ToolLogic } from "../types";
 
 export interface LoremOpts {
-  units: string; // "paragraphs" | "sentences" | "words"
+  units: string; // "paragraphs" | "sentences" | "words" | "characters"
   count: number;
   variant: string; // "classic" | "english"
   startWithLorem: boolean;
-  format: string; // "plain" | "html" | "markdown"
+  format: string; // "plain" | "html" | "html-list" | "html-headings" | "markdown"
   [key: string]: unknown;
 }
 
@@ -84,14 +84,63 @@ function buildParagraph(rand: () => number, bank: string[]): string {
   return sentences.join(" ");
 }
 
-function formatOutput(paragraphs: string[], format: string): string {
+function titleCase(words: string[]): string {
+  return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+}
+
+/**
+ * Wraps finished paragraphs in the chosen markup. Headings are drawn from the
+ * random source only here, after every paragraph exists, so asking for
+ * headings never changes the body text a seed produces.
+ */
+function formatOutput(
+  paragraphs: string[],
+  format: string,
+  rand: () => number,
+  bank: string[],
+): string {
   if (format === "html") return paragraphs.map((p) => `<p>${p}</p>`).join("\n");
+  if (format === "html-list")
+    return `<ul>\n${paragraphs.map((p) => `  <li>${p}</li>`).join("\n")}\n</ul>`;
+  if (format === "html-headings")
+    return paragraphs
+      .map((p) => {
+        const n = randomInt(rand, 2, 4);
+        const words: string[] = [];
+        for (let i = 0; i < n; i++) words.push(pickWord(rand, bank));
+        return `<h2>${titleCase(words)}</h2>\n<p>${p}</p>`;
+      })
+      .join("\n");
   // "markdown" and "plain" both use blank-line separated paragraphs: that IS
   // Markdown's paragraph syntax, so there is nothing extra to add.
   return paragraphs.join("\n\n");
 }
 
 const MAX_COUNT = 2000;
+/** Character counts are small units, so they get a much higher ceiling. */
+const MAX_CHARACTERS = 100_000;
+
+export const UNITS = ["paragraphs", "sentences", "words", "characters"] as const;
+
+export interface TextCounts {
+  paragraphs: number;
+  sentences: number;
+  words: number;
+  characters: number;
+}
+
+/** Counts of the visible text, with any HTML tags stripped first. */
+export function countText(text: string): TextCounts {
+  const plain = text.replace(/<[^>]+>/g, "");
+  const trimmed = plain.trim();
+  if (!trimmed) return { paragraphs: 0, sentences: 0, words: 0, characters: 0 };
+  return {
+    paragraphs: trimmed.split(/\n+/).filter((line) => line.trim()).length,
+    sentences: (trimmed.match(/[.!?](\s|$)/g) ?? []).length || 1,
+    words: trimmed.split(/\s+/).length,
+    characters: trimmed.length,
+  };
+}
 
 export function run(input: string, opts: LoremOpts): LoremResult {
   const seedStr = (input ?? "").trim();
@@ -99,9 +148,7 @@ export function run(input: string, opts: LoremOpts): LoremResult {
 
   const bank = opts.variant === "english" ? ENGLISH_WORDS : CLASSIC_WORDS;
   const starter = opts.variant === "english" ? ENGLISH_STARTER : CLASSIC_STARTER;
-  const units = ["paragraphs", "sentences", "words"].includes(opts.units)
-    ? opts.units
-    : "paragraphs";
+  const units = (UNITS as readonly string[]).includes(opts.units) ? opts.units : "paragraphs";
 
   const count = Math.floor(opts.count);
   if (!Number.isFinite(count) || count < 1) {
@@ -111,17 +158,34 @@ export function run(input: string, opts: LoremOpts): LoremResult {
       "Enter a count like 5.",
     );
   }
-  if (count > MAX_COUNT) {
+  const max = units === "characters" ? MAX_CHARACTERS : MAX_COUNT;
+  if (count > max) {
     throw new ToolError(
       "count-too-large",
-      `Count must be ${MAX_COUNT} or fewer.`,
-      `Enter a smaller count, up to ${MAX_COUNT}.`,
+      `Count must be ${max} or fewer.`,
+      `Enter a smaller count, up to ${max}.`,
     );
   }
 
   let paragraphs: string[];
 
-  if (units === "words") {
+  if (units === "characters") {
+    // Whole sentences until the length is covered, then an exact cut: a
+    // character budget (a meta description, a database column) is a hard
+    // limit, so the result is exactly `count` characters long.
+    const sentences: string[] = [];
+    let length = 0;
+    if (opts.startWithLorem) {
+      sentences.push(starter);
+      length = starter.length;
+    }
+    while (length < count) {
+      const sentence = buildSentence(rand, bank);
+      length += sentence.length + (sentences.length ? 1 : 0);
+      sentences.push(sentence);
+    }
+    paragraphs = [sentences.join(" ").slice(0, count).trimEnd()];
+  } else if (units === "words") {
     const words: string[] = [];
     if (opts.startWithLorem) {
       const starterWords = starter.replace(/[.,]/g, "").split(" ");
@@ -150,7 +214,7 @@ export function run(input: string, opts: LoremOpts): LoremResult {
     }
   }
 
-  return formatOutput(paragraphs, opts.format);
+  return formatOutput(paragraphs, opts.format, rand, bank);
 }
 
 export default { run } satisfies ToolLogic<string, LoremResult, LoremOpts>;

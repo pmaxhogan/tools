@@ -110,11 +110,49 @@ export function run(input: string, opts: FigletOpts): string {
   // own wrapper only ever breaks between whole rendered characters (it flushes
   // the accumulated line before appending one that would overflow), so a
   // glyph is never split down the middle.
-  return figlet.textSync(text, {
+  const banner = figlet.textSync(text, {
     font,
     horizontalLayout: requested as Layout,
     ...(maxWidth > MAX_WIDTH_UNLIMITED ? { width: maxWidth } : {}),
   });
+
+  // FIGlet fonts only draw the characters their author included, which for
+  // these is printable ASCII and a handful of Latin letters. figlet renders
+  // anything else as nothing at all, so text made only of such characters used
+  // to come back as an empty block with no explanation.
+  if (!banner.trim()) {
+    const missing = missingGlyphs(text, font);
+    throw new ToolError(
+      "no-glyphs",
+      missing.length
+        ? `The ${font} font has no glyphs for ${missing.join(" ")}.`
+        : `The ${font} font drew nothing for this text.`,
+      "Banner fonts cover plain letters, digits and punctuation. Use unaccented Latin text.",
+    );
+  }
+  return banner;
+}
+
+/** Whether `font` draws any ink for `ch`. A font that throws on it counts as no. */
+function rendersSomething(ch: string, font: string): boolean {
+  try {
+    return figlet.textSync(ch, { font }).trim() !== "";
+  } catch {
+    return false;
+  }
+}
+
+/** The distinct non-space characters of `text` that `font` renders as nothing. */
+export function missingGlyphs(text: string, font: string): string[] {
+  const seen = new Set<string>();
+  for (const ch of text) {
+    if (!ch.trim() || seen.has(ch)) continue;
+    const code = ch.codePointAt(0) as number;
+    // Printable ASCII is in every FIGfont; only probe what might be absent.
+    if (code >= 33 && code <= 126) continue;
+    if (!rendersSomething(ch, font)) seen.add(ch);
+  }
+  return [...seen];
 }
 
 export default { run } satisfies ToolLogic<string, string, FigletOpts>;

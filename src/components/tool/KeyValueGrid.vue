@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import CopyButton from "./CopyButton.vue";
-import { isLongValue, recordToRows, type KeyValueRow } from "@/lib/key-value";
+import { isLongValue, recordToRows, valueKind, type KeyValueRow } from "@/lib/key-value";
 
 /**
  * The shared labeled value grid. One place to render "here are twelve facts
@@ -24,6 +24,14 @@ import { isLongValue, recordToRows, type KeyValueRow } from "@/lib/key-value";
  * border color. The surface lives on the wrapper so those empty cells match the
  * filled ones exactly; `surface` picks the one that matches the box the grid was
  * dropped into.
+ *
+ * VALUES
+ * ------
+ * With `rich` on (the default) a value that is, as a whole, a web address
+ * renders as a link, a CSS color gains a swatch, and a multi line value whose
+ * lines are padded into columns scrolls sideways instead of wrapping, because
+ * wrapping an aligned table smears it. The text itself is never changed, so the
+ * copy buttons and any test reading the cell see exactly the value passed in.
  */
 
 const props = withDefaults(
@@ -44,6 +52,8 @@ const props = withDefaults(
     dense?: boolean;
     /** The surface the cells sit on. Match the box that contains the grid. */
     surface?: "secondary" | "card" | "background";
+    /** Draw links, color swatches and scrolling tables. Off renders plain text. */
+    rich?: boolean;
   }>(),
   // `rows` and `record` default to undefined on purpose: one of the two is
   // always supplied, and an empty array default would make `record` unreachable
@@ -56,6 +66,7 @@ const props = withDefaults(
     copy: true,
     dense: false,
     surface: "secondary",
+    rich: true,
   },
 );
 
@@ -90,6 +101,11 @@ function isLong(row: KeyValueRow): boolean {
   return row.long ?? isLongValue(row.value);
 }
 
+/** How to draw one value. Always "text" when `rich` is off. */
+function kindOf(row: KeyValueRow): ReturnType<typeof valueKind> {
+  return props.rich ? valueKind(row.value) : "text";
+}
+
 /** The copy button is unlabeled, so name the row it belongs to. */
 function copyLabel(row: KeyValueRow): string {
   return `Copy ${row.key}`;
@@ -110,11 +126,42 @@ function copyLabel(row: KeyValueRow): string {
           class="flex min-w-0 justify-between gap-2"
           :class="isLong(row) ? 'items-start' : 'items-center'"
         >
+          <a
+            v-if="kindOf(row) === 'url'"
+            :href="row.value.trim()"
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            class="min-w-0 flex-1 rounded-[4px] font-mono break-all text-primary underline decoration-[color:var(--brand-hairline)] underline-offset-2 outline-none transition-colors duration-[120ms] hover:decoration-current focus-visible:ring-3 focus-visible:ring-ring/50"
+            :class="valueTextClass"
+            >{{ row.value }}</a
+          >
           <span
-            class="min-w-0 flex-1 font-mono break-words whitespace-pre-wrap"
-            :class="[valueTextClass, isLong(row) ? 'max-h-40 overflow-y-auto' : '']"
+            v-else-if="kindOf(row) === 'table'"
+            tabindex="0"
+            role="group"
+            :aria-label="row.key"
+            class="max-h-64 min-w-0 flex-1 overflow-auto rounded-[4px] font-mono whitespace-pre outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            :class="valueTextClass"
             >{{ row.value }}</span
           >
+          <span
+            v-else
+            class="flex min-w-0 flex-1 gap-2"
+            :class="isLong(row) ? 'items-start' : 'items-center'"
+          >
+            <span
+              v-if="kindOf(row) === 'color'"
+              aria-hidden="true"
+              data-swatch
+              class="size-4 shrink-0 rounded-[4px] border border-border shadow-[var(--sh-inset)]"
+              :style="{ backgroundColor: row.value.trim() }"
+            />
+            <span
+              class="min-w-0 flex-1 font-mono break-words whitespace-pre-wrap"
+              :class="[valueTextClass, isLong(row) ? 'max-h-40 overflow-y-auto' : '']"
+              >{{ row.value }}</span
+            >
+          </span>
           <CopyButton v-if="copy" :text="row.value" :aria-label="copyLabel(row)" class="shrink-0" />
         </dd>
       </div>

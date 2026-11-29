@@ -44,6 +44,23 @@ function parseEnvironment(raw: string): string[] {
     .filter((line) => line.length > 0);
 }
 
+/** A user or group systemd will accept: a name or numeric id, no whitespace. */
+const ACCOUNT_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\$?$/;
+
+/** One Environment= assignment. The value may be empty or quoted. */
+const ENV_ASSIGNMENT = /^"?[A-Za-z_][A-Za-z0-9_]*=/;
+
+/**
+ * systemd splits an Environment= line on whitespace, so an assignment whose
+ * value contains a space has to be quoted as a whole or it is read as two.
+ */
+function quoteEnvironment(line: string): string {
+  if (!/\s/.test(line) || line.startsWith('"')) return line;
+  const value = line.slice(line.indexOf("=") + 1);
+  if (/^".*"$|^'.*'$/.test(value)) return line;
+  return `"${line.replace(/(["\\])/g, "\\$1")}"`;
+}
+
 function section(lines: string[]): string {
   return lines.join("\n");
 }
@@ -70,6 +87,44 @@ export function buildUnit(opts: SystemdUnitOpts): string {
   const after = (opts.after ?? "network-online.target").trim() || "network-online.target";
   const envLines = parseEnvironment(opts.environment);
 
+  // A unit that systemd refuses to load is worse than no unit, so the values
+  // systemd is strict about are checked here instead of written out verbatim.
+  if (!(restartSec >= 0)) {
+    throw new ToolError(
+      "bad-restart-sec",
+      `RestartSec cannot be negative (got ${restartSec}).`,
+      "Use 0 to restart immediately, or a number of seconds to wait.",
+    );
+  }
+  for (const [label, value] of [
+    ["User", user],
+    ["Group", group],
+  ] as const) {
+    if (value && !ACCOUNT_NAME.test(value)) {
+      throw new ToolError(
+        "bad-account",
+        `${label} "${value}" is not a valid account name.`,
+        "Use a single name or numeric id with no spaces, such as www-data or 1000.",
+      );
+    }
+  }
+  if (workingDir && workingDir !== "~" && !/^[-~]?\//.test(workingDir)) {
+    throw new ToolError(
+      "bad-working-dir",
+      `WorkingDirectory "${workingDir}" is not an absolute path.`,
+      "Start it with a slash, such as /srv/app.",
+    );
+  }
+  for (const line of envLines) {
+    if (!ENV_ASSIGNMENT.test(line)) {
+      throw new ToolError(
+        "bad-environment",
+        `Environment line "${line}" is not a KEY=value pair.`,
+        "Write one assignment per line, such as NODE_ENV=production. Names use letters, digits and underscores.",
+      );
+    }
+  }
+
   const unitLines = ["[Unit]", `Description=${description}`];
   if (after !== "none") {
     unitLines.push(`After=${after}`);
@@ -80,7 +135,7 @@ export function buildUnit(opts: SystemdUnitOpts): string {
   if (user) serviceLines.push(`User=${user}`);
   if (group) serviceLines.push(`Group=${group}`);
   if (workingDir) serviceLines.push(`WorkingDirectory=${workingDir}`);
-  for (const line of envLines) serviceLines.push(`Environment=${line}`);
+  for (const line of envLines) serviceLines.push(`Environment=${quoteEnvironment(line)}`);
   serviceLines.push(`ExecStart=${exec}`);
   if (execStop) serviceLines.push(`ExecStop=${execStop}`);
   serviceLines.push(`Restart=${restart}`);

@@ -16,6 +16,8 @@ export interface ConvertOpts {
   indent: number;
   /** First CSV row is a header. When false, columns are named col1, col2, and so on. */
   csvHeader: boolean;
+  /** Sort object keys alphabetically at every depth before writing. */
+  sortKeys?: boolean;
   [key: string]: unknown;
 }
 
@@ -424,7 +426,190 @@ function convert(parsed: unknown, to: DataFormat, indent: number): string {
  * Entry point
  * ------------------------------------------------------------------ */
 
-export function run(input: string, opts: ConvertOpts): string {
+/** Rebuild a value with object keys in alphabetical order at every depth. */
+function sortKeysDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeysDeep);
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) out[key] = sortKeysDeep(value[key]);
+    return out;
+  }
+  return value;
+}
+
+function containsDate(value: unknown, depth = 0): boolean {
+  if (value instanceof Date) return true;
+  if (depth > 40) return false;
+  if (Array.isArray(value)) return value.some((item) => containsDate(item, depth + 1));
+  if (isPlainObject(value)) {
+    return Object.values(value).some((item) => containsDate(item, depth + 1));
+  }
+  return false;
+}
+
+/** True when a row holds something CSV cannot express as a plain cell. */
+function hasNestedCells(value: unknown): boolean {
+  const rows = Array.isArray(value) ? value : [value];
+  return rows.some(
+    (row) =>
+      isPlainObject(row) &&
+      Object.values(row).some((cell) => typeof cell === "object" && cell !== null),
+  );
+}
+
+const COMMENT_LINE = /^\s*#|\s#\s/m;
+const YAML_ANCHOR = /(^|[\s[,:-])[&*][A-Za-z0-9_-]+/m;
+const LEADING_ZERO_CELL = /(^|[,;\t|])"?0\d+"?(?=$|[,;\t|\r])/m;
+const HUGE_INTEGER = /(^|[^\d.eE"\w])-?\d{17,}(?![\d.eE])/;
+
+/**
+ * Plain language notes about what a conversion could not carry across. Every
+ * note is a fact about this particular document, not a general disclaimer, so
+ * an empty list means the round trip kept everything.
+ */
+export function lossNotes(
+  text: string,
+  from: DataFormat,
+  to: DataFormat,
+  parsed: unknown,
+): string[] {
+  const notes: string[] = [];
+  if ((from === "yaml" || from === "toml") && COMMENT_LINE.test(text)) {
+    notes.push("Comments in the source are not carried over.");
+  }
+  if (from === "yaml" && YAML_ANCHOR.test(text)) {
+    notes.push("YAML anchors and aliases are written out in full.");
+  }
+  if (from === "toml" && to !== "toml" && containsDate(parsed)) {
+    notes.push("TOML dates become ISO 8601 strings.");
+  }
+  if (from === "csv" && LEADING_ZERO_CELL.test(text)) {
+    notes.push("Cells such as 007 are read as numbers, so their leading zeros are dropped.");
+  }
+  if (from === "json" && HUGE_INTEGER.test(text)) {
+    notes.push("Integers beyond 2^53 lose precision when parsed.");
+  }
+  if (to === "toml") {
+    if (!isPlainObject(parsed)) {
+      notes.push("TOML needs a table at the root, so the value was wrapped under a key.");
+    }
+    const dropped: string[] = [];
+    stripNullish(parsed, "", dropped);
+    if (dropped.length > 0) {
+      notes.push(
+        `TOML has no null, so ${dropped.length} null ${dropped.length === 1 ? "value was" : "values were"} dropped.`,
+      );
+    }
+  }
+  if (to === "csv" && hasNestedCells(parsed)) {
+    notes.push(
+      "Nested objects are flattened one level into dotted columns; deeper values and arrays become inline JSON in the cell.",
+    );
+  }
+  return notes;
+}
+
+/* ------------------------------------------------------------------ *
+ * Error positions
+ * ------------------------------------------------------------------ */
+
+export interface ErrorPosition {
+  /** 1-based line. */
+  line: number;
+  /** 1-based column, when the parser reports one. */
+  column?: number;
+}
+
+function offsetToPosition(text: string, offset: number): ErrorPosition {
+  const clamped = Math.max(0, Math.min(offset, text.length));
+  let line = 1;
+  let lineStart = 0;
+  for (let i = text.indexOf("\n"); i !== -1 && i < clamped; i = text.indexOf("\n", i + 1)) {
+    line += 1;
+    lineStart = i + 1;
+  }
+  return { line, column: clamped - lineStart + 1 };
+}
+
+/**
+ * Where a JSON.parse failure happened. Engines disagree on the wording: V8
+ * says "at position 11", Firefox says "at line 3 column 1", and some messages
+ * carry both, in which case the explicit line and column win.
+ */
+export function jsonErrorPosition(text: string, message: string): ErrorPosition | null {
+  const lineCol = /line (\d+) column (\d+)/.exec(message);
+  if (lineCol) return { line: Number(lineCol[1]), column: Number(lineCol[2]) };
+  const position = /position (\d+)/.exec(message);
+  if (position) return offsetToPosition(text, Number(position[1]));
+  if (/Unexpected end|unterminated|end of data/i.test(message)) {
+    return offsetToPosition(text, text.length);
+  }
+  return null;
+}
+
+/**
+ * Parses `text` as `format` and reports where it fails, or null when it parses
+ * (or when the parser gives no position). The panel calls this only after a
+ * conversion has already failed, to mark the offending line.
+ */
+export function errorPosition(
+  text: string,
+  format: DataFormat,
+  csvHeader = true,
+): ErrorPosition | null {
+  const source = stripBom(text ?? "");
+  try {
+    switch (format) {
+      case "json":
+        JSON.parse(source);
+        return null;
+      case "yaml":
+        YAML.parse(source);
+        return null;
+      case "toml":
+        TOML.parse(source);
+        return null;
+      case "csv": {
+        const result = Papa.parse<unknown>(source, { header: csvHeader, skipEmptyLines: true });
+        const first = result.errors.find((e) => e.code !== "UndetectableDelimiter");
+        if (!first || typeof first.row !== "number") return null;
+        return { line: first.row + (csvHeader ? 2 : 1) };
+      }
+    }
+  } catch (err) {
+    if (format === "json") {
+      return jsonErrorPosition(source, err instanceof Error ? err.message : String(err));
+    }
+    const located = err as {
+      linePos?: { line: number; col: number }[];
+      line?: number;
+      column?: number;
+    };
+    if (located.linePos?.[0]) {
+      return { line: located.linePos[0].line, column: located.linePos[0].col };
+    }
+    if (typeof located.line === "number") {
+      return { line: located.line, column: located.column };
+    }
+    return null;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Entry point
+ * ------------------------------------------------------------------ */
+
+export interface Conversion {
+  /** The source format that was used: the explicit one, or what auto detection chose. */
+  from: DataFormat;
+  to: DataFormat;
+  output: string;
+  /** What this conversion could not carry across; empty when nothing was lost. */
+  notes: string[];
+}
+
+/** Everything `run` does, plus the detected source format and the loss notes. */
+export function convertDocument(input: string, opts: ConvertOpts): Conversion {
   const text = stripBom(input ?? "").trim();
   if (!text) {
     throw new ToolError(
@@ -442,12 +627,24 @@ export function run(input: string, opts: ConvertOpts): string {
   // from === to still runs a full parse and re-serialize, which is what
   // reformats the document: json to json applies the indent, csv to csv
   // normalizes quoting and line endings.
-  const parsed =
-    fromOpt === "auto"
-      ? detect(text, csvHeader).value
-      : parseAs(text, asFormat(fromOpt, "from"), csvHeader);
+  let from: DataFormat;
+  let parsed: unknown;
+  if (fromOpt === "auto") {
+    const detected = detect(text, csvHeader);
+    from = detected.format;
+    parsed = detected.value;
+  } else {
+    from = asFormat(fromOpt, "from");
+    parsed = parseAs(text, from, csvHeader);
+  }
 
-  return convert(parsed, to, indent);
+  const notes = lossNotes(text, from, to, parsed);
+  const value = opts?.sortKeys === true ? sortKeysDeep(parsed) : parsed;
+  return { from, to, output: convert(value, to, indent), notes };
+}
+
+export function run(input: string, opts: ConvertOpts): string {
+  return convertDocument(input, opts).output;
 }
 
 export default { run } satisfies ToolLogic<string, string, ConvertOpts>;

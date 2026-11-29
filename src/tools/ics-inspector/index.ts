@@ -335,13 +335,17 @@ export function run(input: Uint8Array | string, opts: IcsOpts): Record<string, s
 
   const events = veventComps.map(buildEvent);
 
-  const calNameProp = getProp(vcalendar, "X-WR-CALNAME") ?? getProp(vcalendar, "PRODID");
-  const calName = calNameProp ? unescapeText(calNameProp.value) : "Untitled calendar";
+  // The name is X-WR-CALNAME only. PRODID identifies the program that wrote the
+  // file ("-//Google Inc//Google Calendar 70.9054//EN"), which is not a name,
+  // so it gets its own row instead of standing in for one.
+  const calNameProp = getProp(vcalendar, "X-WR-CALNAME");
+  const prodIdProp = getProp(vcalendar, "PRODID");
 
   const result: Record<string, string> = {
     Events: String(events.length),
-    "Calendar name": calName,
+    "Calendar name": calNameProp ? unescapeText(calNameProp.value) : "Untitled calendar",
   };
+  if (prodIdProp) result["Produced by"] = unescapeText(prodIdProp.value);
 
   const rawIndex =
     typeof opts.eventIndex === "number" && Number.isFinite(opts.eventIndex)

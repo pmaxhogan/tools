@@ -176,6 +176,15 @@ function isIniIsh(text: string): boolean {
   return iniLike.length / lines.length >= 0.7;
 }
 
+/** True for a bencoded dictionary that carries the keys of a torrent file. */
+export function looksLikeTorrent(bytes: Uint8Array): boolean {
+  if (bytes.length < 12 || bytes[0] !== 0x64 || bytes[bytes.length - 1] !== 0x65) return false;
+  // Latin-1 keeps every byte as one character, so binary piece hashes are safe.
+  const head = new TextDecoder("latin1").decode(bytes.subarray(0, Math.min(bytes.length, 65536)));
+  if (!/^d\d+:/.test(head)) return false;
+  return head.includes("4:info") || head.includes("8:announce");
+}
+
 function classifyText(text: string): string {
   const trimmed = text.trim();
   if (!trimmed) return "Empty text";
@@ -210,6 +219,16 @@ function classifyText(text: string): string {
 
 export async function run(input: Uint8Array | string, _opts: FileIdOpts): Promise<FileIdResult> {
   const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+
+  // A real file with nothing in it arrives as zero bytes, not as an empty
+  // string, and deserves to be told what it is rather than "nothing provided".
+  if (typeof input !== "string" && input && input.length === 0) {
+    throw new ToolError(
+      "empty-file",
+      "This file is empty (0 bytes), so there is nothing to identify.",
+      "Pick a file that has content.",
+    );
+  }
 
   if (!bytes || bytes.length === 0) {
     throw new ToolError(
@@ -258,6 +277,20 @@ export async function run(input: Uint8Array | string, _opts: FileIdOpts): Promis
       "MIME type": detected.mime,
       "Typical extension": `.${detected.ext}`,
       "Detection basis": "magic bytes",
+      Size: sizeRow,
+      "First bytes": hexRow,
+    };
+  }
+
+  // A .torrent has no magic number: it is a bencoded dictionary, so it starts
+  // with "d", a decimal key length and a colon, and carries an "info" key. A
+  // small one can even be valid UTF-8, which used to report as plain text.
+  if (looksLikeTorrent(bytes)) {
+    return {
+      "Detected type": "BitTorrent metainfo file",
+      "MIME type": "application/x-bittorrent",
+      "Typical extension": ".torrent",
+      "Detection basis": "bencoded dictionary with an info key",
       Size: sizeRow,
       "First bytes": hexRow,
     };

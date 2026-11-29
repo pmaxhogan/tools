@@ -6,7 +6,7 @@ export const meta: ToolMeta = {
   matrixSlug: "escape",
   name: "Escape / Unescape",
   description:
-    "Escape or unescape text in over thirty formats, from JSON, HTML, XML and URL to C, Python, shell, SQL, base64, ROT13, Morse and punycode.",
+    "Encode and decode Base64, URL, HTML, JSON, hex and thirty more formats side by side, with file support and errors that point at the bad character.",
   category: "Text",
   keywords: [
     "escape string",
@@ -20,6 +20,14 @@ export const meta: ToolMeta = {
   ],
   searchTerms: [
     "regex escape",
+    "base64 to image",
+    "base64 to file",
+    "file to base64",
+    "image to base64",
+    "text to hex",
+    "hex to text",
+    "base64 decoder online",
+    "data url decode",
     "shell quote escape",
     "xml entity encode",
     "percent encoding",
@@ -215,6 +223,11 @@ export const meta: ToolMeta = {
             },
             { value: "base32", label: "Base32 (RFC 4648)", synonyms: ["rfc 4648", "b32"] },
             {
+              value: "hex",
+              label: "Hex (plain bytes, 48 65 6c)",
+              synonyms: ["hexadecimal", "base16", "hex dump", "hex string", "text to hex"],
+            },
+            {
               value: "base58",
               label: "Base58 (Bitcoin alphabet)",
               synonyms: ["bitcoin", "btc", "base58check alphabet"],
@@ -302,21 +315,21 @@ Meeting starts at 3pm.`,
   ],
   http: { method: "POST", contentType: "text/plain" },
   copy: {
-    what: "One tool for over thirty text escaping and encoding formats: the common ones (JSON, HTML, XML, URL, regex) plus far more obscure territory, including C, Python, Java and JS/TS string-literal escapes, shell/batch/PowerShell/SQL/CSV/LDAP quoting, binary-to-text encodings (base64, base64url, base32, base58, ascii85, uuencode, quoted-printable), classic ciphers (ROT13, ROT47), Morse code, the NATO phonetic alphabet, and punycode for internationalized domain names. Every reversible format round-trips: escape, then unescape, and you get your original text back.",
-    how: "Paste your text, pick a format from the dropdown, and choose Escape/Encode or Unescape/Decode. The result updates instantly with its own copy button. Malformed input for any decode direction (a truncated base64 string, an unterminated escape sequence, an out-of-range punycode digit) raises a specific error explaining what is wrong and how to fix it, instead of silently returning garbage.",
-    why: "Most escaping sites online handle one format, bury the tool under ads, and quietly mangle malformed input. This one covers over thirty formats, common and obscure, in a single page, runs entirely in your browser, and never sends your text anywhere: your files and inputs never leave your device.",
+    what: "A two way encoder and decoder for over thirty formats. Plain text sits on the left, its encoded form on the right, and both sides are editable: type on the left to encode, paste on the right to decode. It covers Base64 and Base64url, URL percent encoding in four flavors, HTML and XML entities, JSON, C, Python, Java and JavaScript string escapes, hex, shell, SQL, CSV and LDAP quoting, Base32, Base58, Ascii85, uuencode, quoted-printable, ROT13, Morse code, and punycode. Drop a file to Base64 or hex encode its raw bytes, and paste Base64 that holds an image or other file to preview it and download it back.",
+    how: "Pick an encoding from the quick buttons (Base64, URL, HTML, JSON string, Hex, Unicode) or search the full list. Type or paste on either side and the other side updates as you go. Base64 has switches for the URL-safe alphabet, padding, and line wrap; URL encoding lets you choose component, whole URL, form, or every byte. When a decode fails, the message names the line and column of the offending character and a button selects it for you. Swap applies the conversion again, which is how you peel off a second layer of encoding.",
+    why: "Most encoder sites handle one format per page, make you flip a direction switch, choke on Base64 that is wrapped or missing its padding, and answer bad input with a bare error or silent garbage. This one converts in both directions at once, forgives wrapped, unpadded, URL-safe and data URL Base64, tells you exactly which character broke a decode, and handles files as well as text. It all runs in your browser: your files and inputs never leave your device.",
     faq: [
       {
-        q: "What is the difference between the URL, URL full URI, and URL form-encoded options?",
-        a: "Component encoding (encodeURIComponent) escapes everything except unreserved characters, and is right for a single query parameter or path segment. Full URI encoding (encodeURI) leaves URL structure characters like / and ? alone, for encoding a whole URL. Form-encoded matches application/x-www-form-urlencoded, the format browsers use for HTML form submissions, where a space becomes + instead of %20.",
+        q: "How do I decode Base64 back into an image or a file?",
+        a: "Choose Base64 and paste the encoded text into the right-hand box. A whole data URL works too. If the bytes are an image, PDF, ZIP, font or other recognized file rather than text, a card appears under the box naming the type and size, with a preview for images and a button that downloads the original file.",
       },
       {
-        q: "Why do some formats like ROT13 have both Escape and Unescape do the same thing?",
-        a: "ROT13 and ROT47 are self-inverse Caesar ciphers: applying the same shift twice returns the original text, so encoding and decoding are literally the same operation. Both directions are still exposed for consistency with every other format.",
+        q: "What is the difference between the URL encoding kinds?",
+        a: "Component encoding (encodeURIComponent) escapes everything except unreserved characters and is right for a single query parameter or path segment. Whole URL encoding (encodeURI) leaves structure characters such as / and ? alone. Form encoding matches application/x-www-form-urlencoded, where a space becomes + instead of %20. Every byte percent encodes each byte, including letters.",
       },
       {
-        q: "How does punycode handle a full domain name like café.com?",
-        a: "It splits on dots and encodes each label independently, only touching labels that contain non-ASCII characters and prefixing them with xn--, exactly like a browser converts an internationalized domain name before a DNS lookup. ASCII-only labels, like com, pass through untouched.",
+        q: "Why does my Base64 fail to decode on other sites but work here?",
+        a: "Strict decoders reject line breaks, missing = padding, and the - and _ characters of the URL-safe alphabet. This tool accepts all of those, plus a data: prefix, under either Base64 option. If something still fails, the error points at the exact line and column, so a stray space, quote or truncated ending is easy to find.",
       },
     ],
   },

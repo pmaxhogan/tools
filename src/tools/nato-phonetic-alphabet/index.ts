@@ -242,16 +242,57 @@ function encode(
           pairs.push(`${ch} -> ${phonetic}`);
           return phonetic;
         }
-        throw new ToolError(
-          "unsupported-character",
-          `"${ch}" has no phonetic alphabet entry.`,
-          "Use letters A-Z and digits 0-9 only.",
-        );
+        // An accented letter is spelled as its base letter (e acute as Echo).
+        const base = ch.normalize("NFD").replace(MARKS, "");
+        if (base !== ch && /^[a-zA-Z]$/.test(base)) {
+          const phonetic = wordList[base.toUpperCase().charCodeAt(0) - 65]!;
+          pairs.push(`${ch} -> ${phonetic} (spelled as ${base.toUpperCase()})`);
+          return phonetic;
+        }
+        // Punctuation is read out by name, the way radio procedure does it,
+        // and anything with no spoken name is carried through as written.
+        // Real input (names, callsigns, addresses) nearly always has some, so
+        // it must never abort the whole conversion.
+        const spoken = PUNCTUATION_WORDS[ch];
+        if (spoken) {
+          pairs.push(`${ch} -> ${spoken}`);
+          return spoken;
+        }
+        pairs.push(`${ch} -> ${ch} (no spoken form, kept as written)`);
+        return ch;
       })
       .join(" "),
   );
   return { output: encodedWords.join(" / "), breakdown: pairs.join("\n") };
 }
+
+/** Combining marks, so an accented letter can be reduced to its base letter. */
+const MARKS = /\p{M}/gu;
+
+/** Spoken names for punctuation, following common radiotelephony usage. */
+const PUNCTUATION_WORDS: Record<string, string> = {
+  ".": "Stop",
+  ",": "Comma",
+  "-": "Dash",
+  "/": "Slant",
+  "@": "At",
+  "?": "Question mark",
+  "!": "Exclamation mark",
+  ":": "Colon",
+  ";": "Semicolon",
+  "'": "Apostrophe",
+  '"': "Quote",
+  "(": "Open bracket",
+  ")": "Close bracket",
+  "&": "Ampersand",
+  "#": "Hash",
+  "+": "Plus",
+  "=": "Equals",
+  _: "Underscore",
+  "*": "Star",
+  "%": "Percent",
+  $: "Dollar",
+};
 
 function decode(
   input: string,

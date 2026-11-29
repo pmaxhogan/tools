@@ -6,7 +6,7 @@ export const meta: ToolMeta = {
   matrixSlug: "cron",
   name: "Cron Parser",
   description:
-    "Read any cron expression in plain English, catch a mistake before it ships, and preview the next ten fire times in your scheduler's time zone.",
+    "Read any cron expression in plain English field by field, catch a mistake before it ships, and preview the next fire times in your scheduler's time zone.",
   category: "Time",
   keywords: [
     "cron",
@@ -25,12 +25,16 @@ export const meta: ToolMeta = {
     "cron to human readable",
     "cron next run time",
     "quartz cron expression",
+    "aws eventbridge cron",
     "cron schedule builder",
     "crontab syntax checker",
+    "cron every 5 minutes",
     "systemd timer",
     "node-cron syntax",
+    "spring cron expression",
     "cron job scheduler",
     "kubernetes cronjob",
+    "crontab guru",
   ],
   input: "text/plain",
   output: "application/json",
@@ -54,13 +58,13 @@ export const meta: ToolMeta = {
   ],
   http: { method: "GET", contentType: "application/json" },
   copy: {
-    what: "Translates a cron expression into a plain-English sentence and shows the next ten times it will actually fire. Handles the standard five-field crontab syntax plus six-field expressions with a leading seconds column, including step values, ranges, lists, and named days and months. The run preview is computed in whichever IANA time zone you pick, so daylight-saving shifts show up in the answer instead of surprising you in production.",
-    how: "Paste an expression like */15 9-17 * * 1-5 into the input. Set the time zone field to the zone your scheduler runs in (UTC, America/Chicago, Europe/Berlin, anything IANA) and flip the seconds toggle on if your expression starts with a seconds column (Quartz, Spring, and node-cron style). The English reading appears first, followed by ten upcoming fire times as ISO 8601 timestamps with that zone's offset, each with its own copy button.",
-    why: "The popular cron sites wrap the answer in ad slots, gate the run preview behind a signup, or silently assume UTC and let you deploy a job that fires at the wrong hour. This one parses in your browser, so the expression never leaves your device, works offline after first load, has no run limits, and states the time zone in every timestamp it prints.",
+    what: "Explains a cron expression and shows when it will actually fire. The expression is split into labeled boxes, one per field, each with its own plain-English reading and its own error message, and the whole schedule is summarized in one sentence. Below that are the next ten fire times in any IANA time zone and a two week strip showing which days the job runs. It handles standard five-field crontab, six fields with a leading seconds column, Quartz with its optional year, and AWS EventBridge, including steps, ranges, lists, names, the @daily style shortcuts, and the L, W and # forms.",
+    how: "Paste an expression such as */15 9-17 * * 1-5, or build one by typing into the field boxes or picking a common schedule. Pasting an expression in another shape switches the dialect for you, and switching dialect by hand converts what you have when it can be converted. Set the time zone to the one your scheduler runs in, then read the sentence, the two week strip, and the list of upcoming runs, each with a copy button for its ISO 8601 timestamp.",
+    why: "The popular cron sites wrap the answer in ad slots, treat every dialect as crontab, or silently assume UTC and let you deploy a job that fires at the wrong hour. This one says which field is wrong and why, knows that Quartz and EventBridge number weekdays from 1 and need a question mark, prints the time zone offset in every timestamp, works offline after the first load, and your files and inputs never leave your device.",
     faq: [
       {
-        q: "Does it support six-field expressions with seconds?",
-        a: 'Yes. Turn on the "Expression includes seconds" toggle and the first field is read as seconds, so 30 0 9 * * 1-5 becomes "At 09:00:30 AM, Monday through Friday". Leave it off for classic five-field crontab lines: a mismatched field count gives you an explicit error rather than a wrong schedule.',
+        q: "What is the difference between standard, Quartz and AWS EventBridge cron?",
+        a: "Standard crontab has five fields, counts weekdays from 0 for Sunday, and runs when either day of month or day of week matches if both are restricted. Quartz adds a leading seconds field and an optional trailing year, counts weekdays from 1 for Sunday, and requires a question mark in one of the two day fields. EventBridge uses the Quartz day rules with no seconds field and a required year. Pick the dialect at the top and the boxes, validation and preview follow it.",
       },
       {
         q: "Why do some previewed times jump by an hour?",

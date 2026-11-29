@@ -175,6 +175,29 @@ function formatLength(m: number): string {
   return `${(m / 1e-9).toPrecision(6)} nm`;
 }
 
+/** A time in the unit that keeps it readable: 1.83460 fs, 6.82501 ns, 20.0000 ms. */
+function formatPeriod(seconds: number): string {
+  const scales = [
+    { exp: 0, suf: "s" },
+    { exp: -3, suf: "ms" },
+    { exp: -6, suf: "us" },
+    { exp: -9, suf: "ns" },
+    { exp: -12, suf: "ps" },
+    { exp: -15, suf: "fs" },
+    { exp: -18, suf: "as" },
+  ];
+  for (const s of scales) {
+    if (seconds >= 10 ** s.exp) return `${(seconds / 10 ** s.exp).toPrecision(6)} ${s.suf}`;
+  }
+  return `${seconds.toExponential(5)} s`;
+}
+
+/** Photon energy in plain digits where that is readable, exponent form at the extremes. */
+function formatEnergyEv(ev: number): string {
+  if (ev >= 1e-3 && ev < 1e6) return ev.toPrecision(4);
+  return ev.toExponential(4);
+}
+
 function assertPositive(name: string, value: number): void {
   if (!Number.isFinite(value) || value <= 0) {
     throw new ToolError(
@@ -193,6 +216,32 @@ function parseAnyInput(raw: string): { freqHz: number } {
       "empty-input",
       'Enter a frequency or a wavelength, like "146.52 MHz" or "550 nm".',
       'Try "915 MHz", "2.4GHz", "550nm", or "21cm".',
+    );
+  }
+  // The keyed form the labeled fields write: "freq=146.52MHz" or
+  // "wavelength=550nm". The key says which one it is, so a bare number is
+  // allowed there (MHz for a frequency, meters for a wavelength).
+  const keyed = s.match(/^([a-z]+)\s*=\s*(.+)$/i);
+  if (keyed) {
+    const key = keyed[1].toLowerCase();
+    const value = keyed[2].trim();
+    if (/[=]/.test(value)) {
+      throw new ToolError(
+        "bad-unit",
+        "Enter a frequency or a wavelength, not both.",
+        "Fill in one box and leave the other blank.",
+      );
+    }
+    if (["freq", "f", "frequency"].includes(key)) return { freqHz: parseFrequencyHz(value) };
+    if (["wavelength", "lambda", "wl", "length"].includes(key)) {
+      const wavelengthM = parseWavelengthM(value);
+      assertPositive("wavelength", wavelengthM);
+      return { freqHz: C / wavelengthM };
+    }
+    throw new ToolError(
+      "bad-unit",
+      `Unrecognized key "${key}".`,
+      "Use freq or wavelength, like freq=146.52MHz or wavelength=550nm.",
     );
   }
   const compact = s.toLowerCase().replace(/\s+/g, "");
@@ -235,9 +284,9 @@ export function run(input: string, opts: WavelengthFrequencyOpts): WavelengthFre
   const out: WavelengthFrequencyResult = {};
   out["Frequency"] = formatFreq(freqHz);
   out["Wavelength (free space / vacuum)"] = formatLength(wavelengthFreeSpaceM);
-  out["Period"] = periodS >= 1 ? `${periodS.toFixed(6)} s` : `${(periodS * 1e9).toPrecision(6)} ns`;
+  out["Period"] = formatPeriod(periodS);
   out["Photon energy"] =
-    `${photonEnergyEv.toExponential(4)} eV (${photonEnergyJ.toExponential(4)} J)`;
+    `${formatEnergyEv(photonEnergyEv)} eV (${photonEnergyJ.toExponential(4)} J)`;
 
   const band = bandForFrequency(freqHz);
   if (band) {
@@ -251,6 +300,12 @@ export function run(input: string, opts: WavelengthFrequencyOpts): WavelengthFre
     const wavelengthCableM = wavelengthFreeSpaceM * vf;
     out["Wavelength in cable / medium"] =
       `${formatLength(wavelengthCableM)} (velocity factor ${vf})`;
+  }
+
+  const givenVf = opts.velocityFactor;
+  if (typeof givenVf === "number" && Number.isFinite(givenVf) && (givenVf <= 0 || givenVf > 1)) {
+    out["Velocity factor"] =
+      `${givenVf} is outside the valid range (above 0, up to 1), so free space (1) was used.`;
   }
 
   out["Formula"] = "wavelength = c / f; period = 1 / f; photon energy = h x f";

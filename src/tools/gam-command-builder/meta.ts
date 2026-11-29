@@ -37,6 +37,8 @@ export const meta: ToolMeta = {
   ],
   input: "text/plain",
   output: "application/json",
+  primaryOutput: ["Command"],
+  inputPlaceholder: "suspend a user",
   options: [
     {
       kind: "select",

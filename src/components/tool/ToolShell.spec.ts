@@ -22,9 +22,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import ToolShell from "./ToolShell.vue";
 import { clearCarriedInput, getCarriedInput, setCarriedInput } from "@/lib/carry-input";
+import { meta as hashIdMeta } from "@/tools/hash-identifier/meta";
 import { meta as hmacMeta } from "@/tools/hmac-generator/meta";
 import { meta as icsMeta } from "@/tools/ics-inspector/meta";
+import { meta as oryxMeta } from "@/tools/oryx-layout-diff/meta";
+import { meta as patchMeta } from "@/tools/unified-diff-patch-applier/meta";
+import { meta as loremMeta } from "@/tools/lorem-ipsum-generator/meta";
+import { meta as printCostMeta } from "@/tools/print-cost-calculator/meta";
 import { meta as raidzMeta } from "@/tools/raidz-calculator/meta";
+import { meta as dividerMeta } from "@/tools/voltage-divider/meta";
 import { meta as wasmMeta } from "@/tools/wasm-inspector/meta";
 
 /**
@@ -478,5 +484,445 @@ describe("ToolShell sensitive options", () => {
     await nextTick();
     expect(fragmentParams().has("key")).toBe(false);
     expect(window.location.hash).not.toContain("leaked-signing-key");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Multi pane tools and fields forms
+ *
+ * These tools ship a worked example, so there is no empty-input message to
+ * wait for: the shell is ready once the example's output is on screen. The
+ * clock stays real throughout, and every assertion waits for its condition.
+ * ------------------------------------------------------------------ */
+
+async function waitFor(check: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await nextTick();
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+async function mountReady(meta: typeof wasmMeta, readyText: string): Promise<VueWrapper> {
+  const wrapper = mount(ToolShell, { props: { meta }, attachTo: document.body });
+  mountedShells.push(wrapper);
+  await waitFor(() => wrapper.text().includes(readyText), `"${readyText}"`);
+  return wrapper;
+}
+
+function textareaValues(wrapper: VueWrapper): string[] {
+  return wrapper.findAll("textarea").map((t) => (t.element as HTMLTextAreaElement).value);
+}
+
+describe("ToolShell multi pane input", () => {
+  const PATCH_READY = "Patched text";
+  const DIFF = "@@ -2 +2 @@\n-beta\n+BETA";
+
+  it("renders one labeled pane per declared input and fills them from the example", async () => {
+    const wrapper = await mountReady(patchMeta, PATCH_READY);
+
+    const labels = wrapper.findAll("label").map((l) => l.text());
+    expect(labels).toContain("Original text");
+    expect(labels).toContain("Unified diff");
+    // Each label is bound to its own textarea.
+    expect(wrapper.get("#tool-input-original").element.tagName).toBe("TEXTAREA");
+    expect(wrapper.get('label[for="tool-input-diff"]').text()).toBe("Unified diff");
+
+    const [original, diff] = textareaValues(wrapper);
+    expect(original).toContain('greet("world");');
+    expect(original).not.toContain("=====");
+    expect(diff?.startsWith("--- a/greet.js")).toBe(true);
+    expect(wrapper.text()).toContain("Example input");
+    // The single box is not rendered beside the panes.
+    expect(wrapper.find("#tool-input-well").exists()).toBe(false);
+  });
+
+  it("runs the panes as separate texts, so a ===== line in a document is just a line", async () => {
+    const wrapper = await mountReady(patchMeta, PATCH_READY);
+    await wrapper.get("#tool-input-original").setValue("Title\n=====\nbeta");
+    await wrapper.get("#tool-input-diff").setValue("@@ -3 +3 @@\n-beta\n+BETA");
+    await waitFor(() => wrapper.text().includes("Title\n=====\nBETA"), "the patched text");
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  });
+
+  it("round-trips the panes through the fragment, one key each", async () => {
+    const wrapper = await mountReady(patchMeta, PATCH_READY);
+    // An untouched example stays out of the URL.
+    expect(window.location.hash).toBe("");
+
+    await wrapper.get("#tool-input-original").setValue("alpha\nbeta\ngamma");
+    await wrapper.get("#tool-input-diff").setValue(DIFF);
+    await waitFor(() => fragmentParams().has("i.1"), "the pane keys");
+    const params = fragmentParams();
+    expect(params.get("i.0")).toBe("alpha\nbeta\ngamma");
+    expect(params.get("i.1")).toBe(DIFF);
+    expect(params.has("i")).toBe(false);
+
+    // A fresh mount on that link restores both panes and skips the example.
+    const hash = window.location.hash;
+    wrapper.unmount();
+    setFragment(hash);
+    const again = await mountReady(patchMeta, "alpha\nBETA\ngamma");
+    expect(textareaValues(again)).toEqual(["alpha\nbeta\ngamma", DIFF]);
+    expect(again.text()).not.toContain("Example input");
+  });
+
+  it("splits a link from before the panes existed with the tool's own splitInput", async () => {
+    const legacy = new URLSearchParams({ i: `alpha\nbeta\ngamma\n=====\n${DIFF}` });
+    setFragment(`#${legacy.toString()}`);
+    const wrapper = await mountReady(patchMeta, "alpha\nBETA\ngamma");
+    expect(textareaValues(wrapper)).toEqual(["alpha\nbeta\ngamma", DIFF]);
+  });
+
+  it("clears one pane with its own Clear button", async () => {
+    const wrapper = await mountReady(patchMeta, PATCH_READY);
+    await wrapper.get('[aria-label="Clear Unified diff"]').trigger("click");
+    await waitFor(() => wrapper.text().includes("There is no diff to apply yet."), "the error");
+    const [original, diff] = textareaValues(wrapper);
+    expect(original).toContain('greet("world");');
+    expect(diff).toBe("");
+  });
+
+  it("hands a pasted file to the pane focus is in", async () => {
+    const wrapper = await mountReady(patchMeta, PATCH_READY);
+    await wrapper.get("#tool-input-original").setValue("alpha\nbeta\ngamma");
+    (wrapper.get("#tool-input-diff").element as HTMLTextAreaElement).focus();
+
+    const event = new Event("paste");
+    Object.defineProperty(event, "clipboardData", {
+      value: { files: [new File([DIFF], "change.patch", { type: "text/x-diff" })] },
+    });
+    document.dispatchEvent(event);
+
+    await waitFor(() => textareaValues(wrapper)[1] === DIFF, "the pasted diff");
+    expect(textareaValues(wrapper)[0]).toBe("alpha\nbeta\ngamma");
+  });
+
+  it("neither offers nor hands on a text carry", async () => {
+    setCarriedInput({
+      kind: "text",
+      text: "(module)",
+      fromSlug: "json-formatter",
+      fromName: "JSON formatter",
+      at: Date.now(),
+    });
+    const wrapper = await mountReady(patchMeta, PATCH_READY);
+    expect(wrapper.text()).not.toContain("Use text from");
+
+    await wrapper.get("#tool-input-original").setValue("alpha\nbeta\ngamma");
+    await wrapper.get("#tool-input-diff").setValue(DIFF);
+    await waitFor(() => wrapper.text().includes("alpha\nBETA\ngamma"), "the patched text");
+    expect(getCarriedInput()?.fromSlug).toBe("json-formatter");
+  });
+
+  it("swaps two like panes", async () => {
+    const wrapper = await mountReady(oryxMeta, "BASE");
+    const before = textareaValues(wrapper);
+    const swap = wrapper.findAll("button").find((b) => b.text().includes("Swap"));
+    if (!swap) throw new Error("no Swap button");
+    await swap.trigger("click");
+    await nextTick();
+    expect(textareaValues(wrapper)).toEqual([before[1], before[0]]);
+    // Patch and original are not interchangeable, so that tool has no Swap.
+    const patch = await mountReady(patchMeta, PATCH_READY);
+    expect(patch.findAll("button").some((b) => b.text().includes("Swap"))).toBe(false);
+  });
+
+  /*
+   * Last on purpose: clearing an example is remembered for the session (the
+   * shell never re-fills a box someone just emptied), so every later mount of
+   * this tool in the same file would start without its example.
+   */
+  it("clears every pane with the example chip and shows a hint, not an error", async () => {
+    const wrapper = await mountReady(patchMeta, PATCH_READY);
+    await wrapper.get('[aria-label="Clear example"]').trigger("click");
+    await waitFor(() => wrapper.text().includes("There is nothing to patch yet."), "the hint");
+    expect(textareaValues(wrapper)).toEqual(["", ""]);
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.find('[role="status"]').exists()).toBe(true);
+  });
+});
+
+describe("ToolShell fields form", () => {
+  const DIVIDER_READY = "Formula";
+
+  function field(wrapper: VueWrapper, key: string) {
+    return wrapper.get(`#voltage-divider-field-${key}`);
+  }
+  function fieldValue(wrapper: VueWrapper, key: string): string {
+    return (field(wrapper, key).element as HTMLInputElement).value;
+  }
+  function raw(wrapper: VueWrapper) {
+    return wrapper.get("#tool-input-raw");
+  }
+  function rawHidden(wrapper: VueWrapper): boolean {
+    return (raw(wrapper).element as HTMLElement).style.display === "none";
+  }
+
+  it("shows labeled boxes filled from the example and keeps the raw box out of the way", async () => {
+    const wrapper = await mountReady(dividerMeta, DIVIDER_READY);
+
+    expect(wrapper.get('label[for="voltage-divider-field-vin"]').text()).toContain(
+      "Supply voltage",
+    );
+    expect(fieldValue(wrapper, "vin")).toBe("12");
+    expect(fieldValue(wrapper, "r1")).toBe("1k");
+    expect(fieldValue(wrapper, "r2")).toBe("2k");
+    expect(fieldValue(wrapper, "vout")).toBe("");
+    expect(rawHidden(wrapper)).toBe(true);
+    // Two examples, so the chip is the picker, and it is still showing.
+    expect(wrapper.find('[aria-label="Clear example"]').exists()).toBe(true);
+  });
+
+  it("composes the same string the tool always took and writes it to the fragment", async () => {
+    const wrapper = await mountReady(dividerMeta, DIVIDER_READY);
+    await field(wrapper, "r2").setValue("3k");
+    await waitFor(() => fragmentParams().get("i") === "vin=12 r1=1k r2=3k", "the fragment");
+    expect((raw(wrapper).element as HTMLTextAreaElement).value).toBe("vin=12 r1=1k r2=3k");
+    // The first real edit ends the example.
+    expect(wrapper.find('[aria-label="Clear example"]').exists()).toBe(false);
+  });
+
+  it("drops an emptied field from the string instead of sending an empty pair", async () => {
+    const wrapper = await mountReady(dividerMeta, DIVIDER_READY);
+    await field(wrapper, "r2").setValue("");
+    await field(wrapper, "vout").setValue("5");
+    await waitFor(() => fragmentParams().get("i") === "vin=12 vout=5 r1=1k", "the fragment");
+  });
+
+  it("keeps the two views in sync when the raw box is opened and typed in", async () => {
+    const wrapper = await mountReady(dividerMeta, DIVIDER_READY);
+    const toggle = wrapper.findAll("button").find((b) => b.text().includes("Type it instead"));
+    if (!toggle) throw new Error("no Type it instead button");
+    await toggle.trigger("click");
+    expect(rawHidden(wrapper)).toBe(false);
+    expect(toggle.attributes("aria-pressed")).toBe("true");
+
+    await raw(wrapper).setValue("vs=9 target=3 r2=1k");
+    await nextTick();
+    expect(fieldValue(wrapper, "vin")).toBe("9");
+    expect(fieldValue(wrapper, "vout")).toBe("3");
+    expect(fieldValue(wrapper, "r2")).toBe("1k");
+    expect(fieldValue(wrapper, "r1")).toBe("");
+  });
+
+  it("forces the raw box open when a shared link holds text no field can show", async () => {
+    const link = new URLSearchParams({ i: "vin=12 r1=1k r2=2k mystery=7" });
+    setFragment(`#${link.toString()}`);
+    const wrapper = await mountReady(dividerMeta, "Unrecognized key");
+    expect(rawHidden(wrapper)).toBe(false);
+    expect(wrapper.text()).toContain("Part of this text has no box above");
+    expect(fieldValue(wrapper, "vin")).toBe("12");
+
+    // Editing a field keeps the stray token rather than eating it.
+    await field(wrapper, "vin").setValue("5");
+    await nextTick();
+    expect((raw(wrapper).element as HTMLTextAreaElement).value).toBe("vin=5 r1=1k r2=2k mystery=7");
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Fixes from the live audit: conditional options, placeholders, the one
+ * line input, Esc and Clear with Undo, the stale output under an error,
+ * the Regenerate button, and the quick-entry example.
+ * ------------------------------------------------------------------ */
+
+describe("ToolShell audit fixes", () => {
+  const HASH = "5f4dcc3b5aa765d61d8327deb882cf99";
+  const OTHER = "d41d8cd98f00b204e9800998ecf8427e";
+
+  function input(wrapper: VueWrapper) {
+    return wrapper.get("#tool-input-raw");
+  }
+  function inputValue(wrapper: VueWrapper): string {
+    return (input(wrapper).element as HTMLTextAreaElement).value;
+  }
+  function pressEscape(target: Element): void {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  }
+  function optionLabels(wrapper: VueWrapper): string[] {
+    return wrapper
+      .get('[data-testid="options"]')
+      .findAll("label")
+      .map((label) => label.text());
+  }
+
+  it("hides an option whose visibleWhen condition is false", async () => {
+    const meta = {
+      ...hmacMeta,
+      options: (hmacMeta.options ?? []).map((spec) =>
+        spec.id === "key" ? { ...spec, visibleWhen: { option: "mode", equals: "verify" } } : spec,
+      ),
+    };
+    const wrapper = await mountReady(meta, HMAC_EMPTY);
+    expect(optionLabels(wrapper)).not.toContain("Key");
+
+    const verify = wrapper.findAll("button").find((b) => b.text() === "Verify a MAC");
+    if (!verify) throw new Error("no Verify segment");
+    await verify.trigger("click");
+    await nextTick();
+    expect(optionLabels(wrapper)).toContain("Key");
+  });
+
+  it("never shows a MIME type as the placeholder", async () => {
+    const wrapper = await mountReady({ ...hashIdMeta, input: "application/json" }, "MD5");
+    const placeholder = input(wrapper).attributes("placeholder") ?? "";
+    expect(placeholder).toContain("JSON");
+    expect(placeholder).not.toContain("application/");
+    wrapper.unmount();
+
+    const own = await mountReady({ ...hashIdMeta, inputPlaceholder: "A hash, any kind" }, "MD5");
+    expect(input(own).attributes("placeholder")).toBe("A hash, any kind");
+  });
+
+  it("renders a one line input with no file button, and grows back for several lines", async () => {
+    const wrapper = await mountReady({ ...hashIdMeta, inputStyle: "line" }, "MD5");
+    expect(input(wrapper).attributes("rows")).toBe("1");
+    expect(input(wrapper).attributes("data-line")).toBe("");
+    expect(wrapper.findAll("button").some((b) => b.text().includes("Open file"))).toBe(false);
+
+    await input(wrapper).setValue([HASH, OTHER].join(String.fromCharCode(10)));
+    await nextTick();
+    expect(input(wrapper).attributes("data-line")).toBeUndefined();
+    expect(wrapper.findAll("button").some((b) => b.text().includes("Open file"))).toBe(true);
+  });
+
+  it("keeps typed text on Esc inside the box, and offers Undo once it does clear", async () => {
+    const wrapper = await mountReady(hashIdMeta, "MD5");
+    await input(wrapper).setValue(OTHER);
+    await nextTick();
+
+    // First press, from inside the text box: focus steps out, the text stays.
+    (input(wrapper).element as HTMLElement).focus();
+    pressEscape(input(wrapper).element);
+    await nextTick();
+    expect(inputValue(wrapper)).toBe(OTHER);
+    const shell = wrapper.get('[data-testid="tool-shell"]').element;
+    expect(document.activeElement).toBe(shell);
+
+    // Second press, focus now on the panel: cleared, with the way back shown.
+    pressEscape(shell);
+    await nextTick();
+    expect(inputValue(wrapper)).toBe("");
+    const note = wrapper.get('[data-testid="cleared-note"]');
+    expect(note.text()).toContain("Input cleared.");
+
+    await note.get("button").trigger("click");
+    await nextTick();
+    await nextTick();
+    expect(inputValue(wrapper)).toBe(OTHER);
+    expect(wrapper.find('[data-testid="cleared-note"]').exists()).toBe(false);
+  });
+
+  it("clears with the visible Clear button and drops the Undo offer on the next edit", async () => {
+    const wrapper = await mountReady(hashIdMeta, "MD5");
+    // An untouched example has its own chip, not a Clear button.
+    expect(wrapper.find('[data-testid="clear-input"]').exists()).toBe(false);
+
+    await input(wrapper).setValue("abc");
+    await nextTick();
+    await wrapper.get('[data-testid="clear-input"]').trigger("click");
+    await nextTick();
+    expect(inputValue(wrapper)).toBe("");
+    expect(wrapper.find('[data-testid="cleared-note"]').exists()).toBe(true);
+
+    await input(wrapper).setValue("something new");
+    await nextTick();
+    expect(wrapper.find('[data-testid="cleared-note"]').exists()).toBe(false);
+  });
+
+  it("dismisses an untouched example on Esc even from inside the box", async () => {
+    const wrapper = await mountReady(hashIdMeta, "MD5");
+    expect(inputValue(wrapper)).toBe(HASH);
+    pressEscape(input(wrapper).element);
+    await nextTick();
+    expect(inputValue(wrapper)).toBe("");
+    // Nothing the visitor typed was lost, so there is nothing to undo.
+    expect(wrapper.find('[data-testid="cleared-note"]').exists()).toBe(false);
+  });
+
+  it("keeps the last good output, dimmed, under an error", async () => {
+    const wrapper = await mountReady(
+      {
+        ...hmacMeta,
+        sensitiveInput: false,
+        examples: [{ label: "Sample", input: "hello", opts: { key: "secret" } }],
+      },
+      "Example input",
+    );
+    await waitFor(() => wrapper.find("pre, dl, table").exists(), "a first result");
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.find("[data-stale]").exists()).toBe(false);
+
+    // An empty key is rejected; the digest that was on screen stays.
+    await wrapper.get("#key").setValue("");
+    await waitFor(() => wrapper.find('[role="alert"]').exists(), "the error");
+    expect(wrapper.find("[data-stale]").exists()).toBe(true);
+    expect(wrapper.text()).toContain("Showing the last result that worked.");
+
+    // Fixing the option recovers at once.
+    await wrapper.get("#key").setValue("secret");
+    await waitFor(() => !wrapper.find('[role="alert"]').exists(), "the recovery");
+    expect(wrapper.find("[data-stale]").exists()).toBe(false);
+  });
+
+  it("labels the no-input button Regenerate and hides it for a deterministic tool", async () => {
+    const random = mount(ToolShell, { props: { meta: loremMeta }, attachTo: document.body });
+    mountedShells.push(random);
+    await waitFor(() => random.find("pre").exists(), "the generated text");
+    expect(random.get('[data-testid="regenerate"]').text()).toContain("Regenerate");
+    expect(random.findAll("button").some((b) => b.text().trim() === "Generate")).toBe(false);
+
+    const fixed = mount(ToolShell, {
+      props: { meta: { ...loremMeta, regenerate: false } },
+      attachTo: document.body,
+    });
+    mountedShells.push(fixed);
+    await waitFor(() => fixed.find("pre").exists(), "the generated text");
+    expect(fixed.find('[data-testid="regenerate"]').exists()).toBe(false);
+  }, 20_000);
+
+  it("does not replace a manual tool's output when an option changes", async () => {
+    const wrapper = mount(ToolShell, {
+      props: { meta: { ...loremMeta, regenerate: "manual" as const } },
+      attachTo: document.body,
+    });
+    mountedShells.push(wrapper);
+    await waitFor(() => wrapper.find("pre").exists(), "the generated text");
+    const first = wrapper.get("pre").text();
+
+    await wrapper.get("#count").setValue("2");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await nextTick();
+    expect(wrapper.get("pre").text()).toBe(first);
+    expect(wrapper.text()).toContain("Options changed. Regenerate to apply them.");
+
+    await wrapper.get('[data-testid="regenerate"]').trigger("click");
+    await waitFor(() => wrapper.get("pre").text() !== first, "the new text");
+    expect(wrapper.text()).not.toContain("Options changed.");
+  }, 20_000);
+
+  it("leaves a quick-entry box empty on first load so the options are live", async () => {
+    const wrapper = await mountReady(printCostMeta, "Total per gram");
+    expect(inputValue(wrapper)).toBe("");
+    expect(wrapper.text()).not.toContain("Example input");
+    expect(wrapper.find('[data-testid="quick-override"]').exists()).toBe(false);
+
+    // The example is still one click away, and says what it does to the form.
+    await wrapper.get('[data-testid="quick-example"]').trigger("click");
+    await nextTick();
+    expect(inputValue(wrapper)).toContain("Filament used: 23.4g");
+    expect(wrapper.get('[data-testid="quick-override"]').text()).toContain(
+      "takes the place of the options above",
+    );
+  });
+
+  it("uses one option column on a phone", async () => {
+    const wrapper = await mountReady(hmacMeta, HMAC_EMPTY);
+    const grid = wrapper.get('[data-testid="options"]');
+    expect(grid.classes()).toContain("grid-cols-1");
+    expect(grid.classes()).not.toContain("grid-cols-2");
   });
 });

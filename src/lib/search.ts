@@ -27,7 +27,7 @@
  * somewhere for a tool to match at all.
  */
 
-import { expandToken } from "./search-synonyms";
+import { expandToken, intentSlugs } from "./search-synonyms";
 import { recentBoost } from "./recent-tools";
 
 /** Minimal metadata the search surfaces pass in. `searchTerms` is optional. */
@@ -180,6 +180,14 @@ const DESCRIPTION_SUBSTR = 6; // the token sits mid word in the description
 const FUZZY_NAME = 4; // one typo away from a word of the name
 const FUZZY_ALIAS = 2; // one typo away from a word of an alias
 
+/** The tiers that mean the needle matched as a complete word or phrase. */
+const WHOLE_WORD_TIERS: ReadonlySet<number> = new Set([
+  NAME_EXACT,
+  NAME_WORD_EXACT,
+  ALIAS_EXACT,
+  ALIAS_WORD_EXACT,
+]);
+
 /** How much the whole query string counts for, relative to one token. */
 const QUERY_WEIGHT = 8;
 
@@ -191,6 +199,16 @@ const QUERY_WEIGHT = 8;
  * only ever says "audio".
  */
 const EXPANSION_FACTOR = 0.6;
+
+/**
+ * A synonym this short only counts when it matches a whole word. Expanding
+ * "subnet" to "ip" is right; letting that "ip" then prefix match "Ipsum" put
+ * Lorem Ipsum under every subnet search.
+ */
+const SHORT_EXPANSION_LENGTH = 3;
+
+/** Added to the best text score for the first curated intent slug; later ones step down. */
+const INTENT_MARGIN = 100;
 
 /** A token shorter than this is never typo corrected. */
 const FUZZY_MIN_LENGTH = 4;
@@ -396,7 +414,9 @@ function tierFor(index: SearchIndex, needle: string, expansions: readonly string
   let best = directTier(index, needle);
   if (best >= NAME_EXACT || expansions.length === 0) return best;
   for (const expansion of expansions) {
-    const tier = directTier(index, expansion) * EXPANSION_FACTOR;
+    const direct = directTier(index, expansion);
+    if (expansion.length <= SHORT_EXPANSION_LENGTH && !WHOLE_WORD_TIERS.has(direct)) continue;
+    const tier = direct * EXPANSION_FACTOR;
     if (tier > best) best = tier;
   }
   return best;
@@ -496,6 +516,25 @@ export function searchTools<T extends SearchTool>(
     score += recentBoost(tools[t].slug, recent);
     results.push({ tool: tools[t], score });
   }
+
+  // Curated intents outrank text matching, and can add a tool the text missed.
+  const curated = intentSlugs(tokens);
+  if (curated.length > 0) {
+    let top = 0;
+    for (const result of results) if (result.score > top) top = result.score;
+    for (let i = 0; i < curated.length; i++) {
+      const slug = curated[i];
+      const score = top + INTENT_MARGIN - i;
+      const existing = results.find((result) => result.tool.slug === slug);
+      if (existing) {
+        existing.score = score;
+        continue;
+      }
+      const tool = tools.find((candidate) => candidate.slug === slug);
+      if (tool) results.push({ tool, score });
+    }
+  }
+
   results.sort((a, b) => b.score - a.score || a.tool.name.localeCompare(b.tool.name));
   return results;
 }

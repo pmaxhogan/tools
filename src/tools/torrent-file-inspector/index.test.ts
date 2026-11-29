@@ -210,7 +210,7 @@ describe("decodeBencode", () => {
   });
 
   it("throws on empty input", () => {
-    expect(() => decodeBencode(new Uint8Array(0))).toThrowError(/No torrent data/);
+    expect(() => decodeBencode(new Uint8Array(0))).toThrowError(/Add a .torrent file/);
   });
 });
 
@@ -512,8 +512,8 @@ describe("run", () => {
   });
 
   it("throws on empty input", () => {
-    expect(() => run(new Uint8Array(0), defaults)).toThrowError(/No torrent data/);
-    expect(() => run("   ", defaults)).toThrowError(/No torrent data/);
+    expect(() => run(new Uint8Array(0), defaults)).toThrowError(/Add a .torrent file/);
+    expect(() => run("   ", defaults)).toThrowError(/Add a .torrent file/);
   });
 
   it("throws on text that is not a torrent, with a fix that names the file", () => {

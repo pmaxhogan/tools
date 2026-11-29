@@ -62,7 +62,7 @@ function countParagraphs(text: string): number {
     .filter((p) => p !== "").length;
 }
 
-async function countTokens(text: string, encoding: CountOpts["encoding"]): Promise<number> {
+export async function countTokens(text: string, encoding: CountOpts["encoding"]): Promise<number> {
   if (encoding === "cl100k_base") {
     const { countTokens: count } = await import("gpt-tokenizer/encoding/cl100k_base");
     return count(text);

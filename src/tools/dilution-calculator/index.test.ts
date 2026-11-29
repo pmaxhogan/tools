@@ -117,9 +117,7 @@ describe("solveDilution", () => {
   });
 
   it("rejects a stock concentration of zero", () => {
-    expect(() => solveDilution(parseFields("C1=0 M, C2=0.1 M, V2=100 mL"))).toThrow(
-      ToolError,
-    );
+    expect(() => solveDilution(parseFields("C1=0 M, C2=0.1 M, V2=100 mL"))).toThrow(ToolError);
   });
 });
 
@@ -152,9 +150,9 @@ describe("run", () => {
   it("reports the preparation sentence and the safety note", () => {
     const out = run("C1=2 M, C2=0.1 M, V2=100 mL", { decimals: 2 });
     expect(out["Solved for"]).toBe("V1");
-    expect(out["V1 (stock volume)"]).toBe("5.00 mL");
-    expect(out["Solvent to add"]).toBe("95.00 mL (assuming the volumes add)");
-    expect(out["How to prepare"]).toContain("Measure 5.00 mL of the 2.00 M stock");
+    expect(out["V1 (stock volume)"]).toBe("5 mL");
+    expect(out["Solvent to add"]).toBe("95 mL (assuming the volumes add)");
+    expect(out["How to prepare"]).toContain("Measure 5 mL of the 2 M stock");
     expect(out["Safety"]).toContain("add the acid to the water");
   });
 
@@ -175,9 +173,42 @@ describe("run", () => {
 
   it("prints the serial dilution table", () => {
     const out = run("C1=1 M, factor=10, steps=3, volume=1 mL", { mode: "serial", decimals: 4 });
-    expect(out["Tube 1"]).toBe("0.1000 M (1 in 10.0000 of the stock)");
-    expect(out["Tube 3"]).toBe("0.0010 M (1 in 1000.0000 of the stock)");
-    expect(out["Final concentration"]).toBe("0.0010 M");
+    expect(out["Tube 1"]).toBe("0.1 M (1 in 10 of the stock)");
+    expect(out["Tube 3"]).toBe("0.001 M (1 in 1000 of the stock)");
+    expect(out["Final concentration"]).toBe("0.001 M");
     expect(out["Safety"]).toContain("Educational reference");
+  });
+});
+
+describe("labeled fields", () => {
+  it("every example fills the labeled form with nothing left over", async () => {
+    const { meta } = await import("./meta");
+    const { parseFields: parseForm } = await import("../../lib/fields");
+    for (const example of meta.examples ?? []) {
+      expect(parseForm(example.input ?? "", meta.fields!, meta.fieldsFormat).extras).toEqual([]);
+    }
+  });
+});
+
+describe("audit regressions", () => {
+  it("does not pad values with zeros", () => {
+    const out = run("C1=2 M, C2=0.1 M, V2=100 mL", {});
+    expect(out["V2 (final volume)"]).toBe("100 mL");
+    expect(out["Dilution factor"]).toBe("20 fold (1 to 20)");
+  });
+
+  it("flags a target stronger than the stock", () => {
+    const out = run("C1=1 M, C2=2 M, V2=100 mL", {});
+    expect(out["Check the direction"]).toMatch(/higher than the stock/);
+  });
+
+  it("runs a series when a factor is given with the mode left on single", () => {
+    const out = run("C1=1 M, factor=1:10, steps=6, volume=1 mL", { mode: "solve" });
+    expect(out["Tube 6"]).toBeDefined();
+  });
+
+  it("runs a single dilution when three of the four are given with the mode left on series", () => {
+    const out = run("C1=2 M, C2=0.1 M, V2=100 mL", { mode: "serial" });
+    expect(out["Solved for"]).toBe("V1");
   });
 });

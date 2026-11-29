@@ -419,7 +419,7 @@ onUnmounted(() => {
           :aria-valuenow="Math.round(positions[index] ?? 0)"
           :aria-valuetext="`${Math.round(positions[index] ?? 0)} percent, ${s.color}`"
           :aria-label="`Color stop ${index + 1} of ${stops.length}`"
-          class="absolute top-1/2 size-5 -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded-full border-2 border-white shadow-[var(--sh-sm)] ring-1 ring-black/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)]"
+          class="absolute top-1/2 size-5 -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none before:absolute before:-inset-3 before:content-[''] rounded-full border-2 border-white shadow-[var(--sh-sm)] ring-1 ring-black/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)]"
           :class="index === activeStop ? 'ring-2 ring-[color:var(--ring)]' : ''"
           :style="{
             left: `${positions[index] ?? 0}%`,

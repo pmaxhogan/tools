@@ -105,15 +105,24 @@ function formatEng(value: number, unit: string): string {
   return `${sign}${scaled.toFixed(decimals)} ${choice.suf}${unit}`;
 }
 
-/** Bare unit-prefix letter to multiplier: p n u/µ m (none) k/K M G. */
-function unitMultiplier(prefix: string | undefined): number {
+/**
+ * SI prefix to multiplier. Uppercase P, N, and U are accepted as pico, nano,
+ * and micro because they cannot mean anything else; only m and M are case
+ * sensitive (milli and mega). Returns null for anything that is not a prefix.
+ */
+function prefixMultiplier(prefix: string): number | null {
   switch (prefix) {
+    case "":
+      return 1;
     case "p":
+    case "P":
       return 1e-12;
     case "n":
+    case "N":
       return 1e-9;
     case "u":
-    case "µ":
+    case "U":
+    case "\u00b5":
       return 1e-6;
     case "m":
       return 1e-3;
@@ -123,28 +132,54 @@ function unitMultiplier(prefix: string | undefined): number {
     case "M":
       return 1e6;
     case "G":
+    case "g":
       return 1e9;
     default:
-      return 1;
+      return /^meg$/i.test(prefix) ? 1e6 : null;
   }
 }
 
-/** Parse "4.7k", "100n", "20mA", "10", "5V" etc into a plain number, unit-prefix aware. */
+/** Unit names that may follow a prefix. Anything else is an error, never ignored. */
+const UNIT_NAME = /(ohms?|\u03a9|hz|secs?|[vawfrs%])$/i;
+
+/**
+ * Parse "4.7k", "100n", "20mA", "10", "5V", "4k7" into a plain number.
+ *
+ * Strict on purpose: an unknown suffix used to be discarded as "some unit",
+ * so "10N" was read as 10 farads and a result came out wrong by a factor of
+ * 10^9 with no warning. Now it is either understood or rejected.
+ */
 function parseUnitNumber(raw: string, label: string): number {
   const s = raw.trim();
-  const m = s.match(/^([+-]?\d*\.?\d+)\s*(p|n|u|µ|m|k|K|M|G)?[A-Za-zΩ%°]*$/);
-  if (!m || m[1] === "" || m[1] === "+" || m[1] === "-") {
+  const fail = (): never => {
     throw new ToolError(
       "bad-token",
       `Could not parse ${label} "${raw}".`,
-      "Use a plain number, optionally with a unit prefix like k, M, m, u, n, or p.",
+      "Use a plain number, optionally with a unit prefix like k, M, m, u, n, or p, and a unit like ohm, F, Hz, V, or A.",
     );
+  };
+
+  // RKM notation, the form printed on parts: 4k7 = 4.7k, 2R2 = 2.2, 1M5 = 1.5M.
+  const rkm = s.match(/^(\d+)([RrkKM])(\d+)$/);
+  if (rkm) {
+    const mult = /[Rr]/.test(rkm[2]) ? 1 : (prefixMultiplier(rkm[2]) ?? 1);
+    return Number(`${rkm[1]}.${rkm[3]}`) * mult;
   }
+
+  const m = s.match(/^([+-]?\d*\.?\d+)\s*(.*)$/);
+  if (!m) return fail();
   const num = Number(m[1]);
-  if (!Number.isFinite(num)) {
-    throw new ToolError("bad-token", `Could not parse ${label} "${raw}".`);
-  }
-  return num * unitMultiplier(m[2]);
+  if (!Number.isFinite(num)) return fail();
+
+  const rest = m[2].trim();
+  // The whole suffix may itself be a prefix ("10m", "4.7k", "1meg").
+  const whole = prefixMultiplier(rest);
+  if (whole !== null) return num * whole;
+  const unit = rest.match(UNIT_NAME);
+  if (!unit) return fail();
+  const mult = prefixMultiplier(rest.slice(0, rest.length - unit[0].length).trim());
+  if (mult === null) return fail();
+  return num * mult;
 }
 
 /** Tokenize "vin=9 if=20mA series=3" style input into named fields. */
@@ -253,7 +288,22 @@ export function run(input: string, opts: LedResistorOpts): LedResistorResult {
   let vfPerLed: number;
   let vfDescription: string;
 
-  if (colorKey === "custom") {
+  if (colorKey !== "custom" && !COLOR_PRESETS[colorKey]) {
+    throw new ToolError(
+      "bad-option",
+      `Unrecognized LED color "${colorKey}".`,
+      "Choose red, green, blue-white, ir, uv, or custom.",
+    );
+  }
+
+  // A forward voltage the visitor typed always wins over the color preset. It
+  // used to be dropped silently whenever a preset was selected, which sized the
+  // resistor for the wrong LED with no hint that vf had been ignored.
+  if (fields.vf !== undefined && colorKey !== "custom") {
+    vfPerLed = fields.vf;
+    assertPositive("vf", vfPerLed);
+    vfDescription = `${formatEng(vfPerLed, "V")} (entered value, used instead of the ${COLOR_PRESETS[colorKey].label.toLowerCase()} preset)`;
+  } else if (colorKey === "custom") {
     if (fields.vf === undefined) {
       throw new ToolError(
         "missing-values",
@@ -357,6 +407,11 @@ export function run(input: string, opts: LedResistorOpts): LedResistorResult {
   if (exactPower > 0.25) {
     result["Warning"] =
       `Exact resistor dissipates over 0.25 W (${formatEng(exactPower, "W")}). Use a resistor rated at least ${recommendedWattage(exactPower)}; a standard 0.25 W part will overheat.`;
+  }
+
+  if (ifVal >= 1) {
+    result["Current check"] =
+      `${formatEng(ifVal, "A")} is far above an indicator LED (typically 5 to 30 mA). If you meant milliamps, enter it as ${ifVal}mA.`;
   }
 
   if (ifAssumed) {

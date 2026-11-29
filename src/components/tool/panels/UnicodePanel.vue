@@ -156,7 +156,7 @@ onUnmounted(() => {
           v-model="typed"
           type="text"
           aria-label="Search Unicode characters"
-          placeholder="Search by name: arrow, em dash, greek, rupee, zero width"
+          placeholder="Search by name or code point: arrow, em dash, greek, U+2192"
           class="h-10 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
       </div>
@@ -212,7 +212,7 @@ onUnmounted(() => {
     <EmptyState
       v-else
       title="Nothing matches that search"
-      hint="Try something shorter like arrow, dash or space, pick a different category, or paste the character itself to identify it."
+      hint="Try something shorter like arrow, dash or space, a code point like U+2192, a different category, or paste the character itself to identify it."
       icon="Sigma"
     />
 

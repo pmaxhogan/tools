@@ -7,6 +7,7 @@ import {
   FileWarning,
   FolderArchive,
   Search,
+  Sparkles,
   X,
 } from "lucide-vue-next";
 import { ToolError, type ToolMeta } from "@/tools/types";
@@ -17,6 +18,7 @@ import EmptyState from "../EmptyState.vue";
 import FileDrop from "../FileDrop.vue";
 import CopyButton from "../CopyButton.vue";
 import { Button } from "@/components/ui/button";
+import { fetchSampleFile } from "@/lib/sample-file";
 import { Input } from "@/components/ui/input";
 
 /**
@@ -180,6 +182,12 @@ function collectDirectoryPaths(nodes: ArchiveNode[]): string[] {
 }
 
 /** Drop, picker, keyboard, clipboard paste, and the carry chip all land here. */
+/** Loads a bundled sample so a first visit can try the tool without hunting for a file. */
+async function loadSample(): Promise<void> {
+  const file = await fetchSampleFile("sample.zip", "application/zip");
+  if (file) onFiles([file]);
+}
+
 function onFiles(files: File[]) {
   const file = files[0];
   if (file) void openFile(file);
@@ -424,6 +432,12 @@ function ratioLabel(entry: ArchiveEntry): string {
             </button>
           </span>
         </div>
+      </template>
+      <template v-if="!archive" #actions>
+        <Button variant="ghost" size="sm" @click.stop="loadSample">
+          <Sparkles class="size-3.5" aria-hidden="true" />
+          Load sample
+        </Button>
       </template>
     </FileDrop>
 

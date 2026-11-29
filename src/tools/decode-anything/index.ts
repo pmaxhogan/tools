@@ -926,8 +926,8 @@ async function expand(value: Value, ctx: Ctx): Promise<{ children: Step[]; notes
       return {
         children: [
           {
-            title: `Depth limit reached (maxDepth is ${ctx.maxDepth}).`,
-            notes: ["There is more to unwrap here. Raise the maxDepth option to keep going."],
+            title: `Depth limit reached (maximum decode depth is ${ctx.maxDepth}).`,
+            notes: ["There is more to unwrap here. Raise Maximum decode depth to keep going."],
             children: [],
           },
         ],

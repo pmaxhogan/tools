@@ -97,7 +97,7 @@ function notBencodeError(offset: number): ToolError {
 function emptyInputError(): ToolError {
   return new ToolError(
     "empty-input",
-    "No torrent data to read.",
+    "Add a .torrent file to read what is inside.",
     "Drop a .torrent file onto the panel or use the file picker. You can also load the sample torrent.",
   );
 }

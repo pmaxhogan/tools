@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ToolError } from "../types";
-import { SEPARATOR, run, type PatchOpts } from "./index";
+import { SEPARATOR, run, splitInput, type PatchOpts } from "./index";
 import { meta } from "./meta";
 
 const DEFAULTS: PatchOpts = { reverse: false, lineEndings: "preserve", ignoreWhitespace: false };
@@ -459,13 +459,13 @@ describe("meta", () => {
 
   it("has an example that applies cleanly", () => {
     const example = meta.examples?.[0];
-    expect(example?.input).toBeDefined();
+    expect(example?.inputs).toHaveLength(2);
     const opts: PatchOpts = {
       reverse: example?.opts?.reverse === "true",
       lineEndings: example?.opts?.lineEndings ?? "preserve",
       ignoreWhitespace: example?.opts?.ignoreWhitespace === "true",
     };
-    const out = run(example?.input ?? "", opts);
+    const out = run(example?.inputs ?? [], opts);
     expect(out["Patched text"]).toBe(
       [
         "function greet(name, greeting) {",
@@ -478,5 +478,42 @@ describe("meta", () => {
     );
     expect(out.Hunks).toBe("1 hunk applied");
     expect(out.Changes).toBe("+3 lines, -2 lines");
+  });
+});
+
+describe("two separate texts", () => {
+  const DIFF = ["@@ -2 +2 @@", "-beta", "+BETA"].join("\n");
+  const OPTS: PatchOpts = { reverse: false, lineEndings: "preserve", ignoreWhitespace: false };
+
+  it("patches [original, diff] the same as the separator form", () => {
+    const paired = run(["alpha\nbeta\ngamma", DIFF], OPTS);
+    const joined = run(`alpha\nbeta\ngamma\n${SEPARATOR}\n${DIFF}`, OPTS);
+    expect(paired["Patched text"]).toBe("alpha\nBETA\ngamma");
+    expect(paired["Patched text"]).toBe(joined["Patched text"]);
+  });
+
+  it("does not cut an original that itself contains a ===== line", () => {
+    const original = "Title\n=====\nbeta\n";
+    const diff = ["@@ -3 +3 @@", "-beta", "+BETA"].join("\n");
+    expect(run([original, diff], OPTS)["Patched text"]).toBe("Title\n=====\nBETA\n");
+  });
+
+  it("reports an empty pair and an empty diff pane", () => {
+    const code = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (e) {
+        return (e as { code?: string }).code;
+      }
+      return undefined;
+    };
+    expect(code(() => run(["", ""], OPTS))).toBe("empty-input");
+    expect(code(() => run(["alpha\n", "  "], OPTS))).toBe("empty-diff");
+  });
+
+  it("splitInput cuts the legacy string and never throws", () => {
+    expect(splitInput(`a\nb\n${SEPARATOR}\n@@ x`)).toEqual(["a\nb", "@@ x"]);
+    expect(splitInput("no separator here")).toEqual(["no separator here", ""]);
+    expect(splitInput("")).toEqual(["", ""]);
   });
 });

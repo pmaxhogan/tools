@@ -90,3 +90,17 @@ describe("file-type-identifier", () => {
     expect(out.Encoding).toBe("UTF-8");
   });
 });
+
+describe("torrents and empty files", () => {
+  it("identifies a bencoded torrent instead of calling it plain text", async () => {
+    const text =
+      "d8:announce22:http://example.com/ann4:infod6:lengthi5e4:name5:a.txt12:piece lengthi16384eee";
+    const out = await run(new TextEncoder().encode(text), {});
+    expect(out["Detected type"]).toBe("BitTorrent metainfo file");
+    expect(out["Typical extension"]).toBe(".torrent");
+  });
+
+  it("says an empty file is empty", async () => {
+    await expect(run(new Uint8Array(0), {})).rejects.toThrowError(/This file is empty/);
+  });
+});

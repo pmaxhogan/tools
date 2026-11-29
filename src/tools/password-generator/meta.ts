@@ -6,7 +6,7 @@ export const meta: ToolMeta = {
   matrixSlug: "password",
   name: "Password Generator",
   description:
-    "Generate random passwords or EFF diceware passphrases in your browser, each one reported with its exact entropy in bits and a crack-time estimate.",
+    "Generate random passwords, EFF diceware passphrases, or PINs on your own device, each with its exact entropy in bits and a crack-time estimate.",
   category: "Security",
   keywords: [
     "password generator",
@@ -16,6 +16,7 @@ export const meta: ToolMeta = {
     "strong password",
     "eff wordlist",
     "password entropy",
+    "pin generator",
   ],
   searchTerms: [
     "secure password maker",
@@ -31,6 +32,10 @@ export const meta: ToolMeta = {
     "generate secure password",
     "random password online",
     "diceware wordlist generator",
+    "random pin generator",
+    "bulk password generator",
+    "password without similar characters",
+    "numeric passcode",
   ],
   input: "none",
   output: "application/json",
@@ -51,6 +56,11 @@ export const meta: ToolMeta = {
           label: "Passphrase (diceware)",
           synonyms: ["diceware", "word based password", "eff wordlist", "memorable password"],
         },
+        {
+          value: "pin",
+          label: "PIN",
+          synonyms: ["numeric code", "digits only", "passcode", "number password"],
+        },
       ],
     },
     { kind: "number", id: "length", label: "Password length", default: 20, min: 8, max: 128 },
@@ -63,6 +73,19 @@ export const meta: ToolMeta = {
       id: "excludeAmbiguous",
       label: "Exclude ambiguous characters (0 O 1 l I |)",
       default: false,
+    },
+    {
+      kind: "boolean",
+      id: "requireEach",
+      label: "At least one of each enabled set",
+      default: false,
+    },
+    {
+      kind: "text",
+      id: "excludeChars",
+      label: "Also exclude these characters",
+      default: "",
+      placeholder: "for example {}[]",
     },
     {
       kind: "number",
@@ -81,6 +104,14 @@ export const meta: ToolMeta = {
     },
     { kind: "boolean", id: "capitalize", label: "Capitalize words (passphrase)", default: false },
     {
+      kind: "boolean",
+      id: "appendNumber",
+      label: "Add a digit to one word (passphrase)",
+      default: false,
+    },
+    { kind: "number", id: "pinLength", label: "PIN length", default: 6, min: 3, max: 32 },
+    { kind: "number", id: "count", label: "How many", default: 1, min: 1, max: 500 },
+    {
       kind: "text",
       id: "seed",
       label: "Seed (optional, for reproducible output)",
@@ -89,21 +120,21 @@ export const meta: ToolMeta = {
     },
   ],
   copy: {
-    what: "Generates random passwords or diceware-style passphrases entirely in your browser, using the same EFF large wordlist (7,776 words) that security researchers recommend. Every result comes with its exact entropy in bits and a humanized crack-time estimate at 10 billion guesses per second.",
-    how: "Choose Password or Passphrase mode. For passwords, set the length and toggle which character sets to include; for passphrases, set the word count, separator, and whether to capitalize each word. Leave the seed blank for cryptographically secure randomness, or set it to get the same reproducible output every time (useful for testing).",
-    why: 'Most password generator sites are covered in ads, cap how many characters you can generate, or quietly log what you type into a form field. This one runs the whole computation locally with crypto.getRandomValues, shows the actual entropy math instead of a vague "strength" bar, and your generated credentials never touch a network request.',
+    what: "Generates random passwords, diceware passphrases from the EFF large wordlist (7,776 words), or numeric PINs. Every result shows its exact entropy in bits, a plain strength grade, and a crack-time estimate at 10 billion guesses per second. You can require one character from every set, leave out look-alike or custom characters, and generate up to 500 values at once.",
+    how: "Pick Password, Passphrase, or PIN. Drag the length slider and toggle the character sets, or set the word count, separator, and capitalization for a passphrase. A new value appears on every change; press Regenerate (or R, Space, or Enter while the value has focus) for another, then Copy. Raise How many to generate a batch you can copy or download as a text file.",
+    why: "Most password generator sites are covered in ads, cap the length, or give a vague strength bar with no math behind it. This one draws from crypto.getRandomValues, shows the real entropy of the settings you chose, and keeps the generated value out of the page address and out of storage: your files and inputs never leave your device.",
     faq: [
       {
         q: "Is this actually random, or can the output be predicted?",
-        a: "With the seed field empty, every character or word comes from crypto.getRandomValues, the same cryptographically secure source browsers use for key generation. Only setting a seed switches to a deterministic (predictable) generator, and that is opt-in for testing.",
+        a: "With the seed field empty, every character, word, or digit comes from crypto.getRandomValues, the same cryptographically secure source browsers use for key generation, with rejection sampling so no character is favored. Only setting a seed switches to a deterministic generator, and that is opt-in for testing.",
       },
       {
         q: "What is a diceware passphrase and why use one?",
-        a: "Diceware picks whole words at random from a large, fixed wordlist (here, the EFF large list of 7,776 words) instead of random characters. Six random words give about 77.5 bits of entropy (comparable to a long random password) while being far easier to memorize and type.",
+        a: "Diceware picks whole words at random from a large, fixed wordlist (here, the EFF large list of 7,776 words) instead of random characters. Six random words give about 77.5 bits of entropy, comparable to a 12 character password drawn from every keyboard character, while being far easier to memorize and type.",
       },
       {
         q: "What does the crack-time estimate mean?",
-        a: "It divides the total possible combinations (2 raised to the entropy in bits) by 10 billion guesses per second, a realistic ceiling for offline GPU cracking of a well-hashed password. It is an order-of-magnitude estimate, not a guarantee: always pair strong passwords with unique use per site and, ideally, a password manager.",
+        a: "It divides the total possible combinations (2 raised to the entropy in bits) by 10 billion guesses per second, a realistic rate for offline GPU cracking of a fast hash. It is the time to try every combination, so the average case is half of it. Treat it as an order-of-magnitude figure, and still use a unique password per site, ideally stored in a password manager.",
       },
     ],
   },

@@ -105,11 +105,15 @@ let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
 function syncFragment() {
   if (!ready) return;
-  const opts: Record<string, string> = { mode: mode.value, paletteKind: paletteKind.value };
+  // Only what differs from the defaults goes in the link, so a share from the
+  // picker tab is not padded with the untouched state of the other two tabs.
+  const opts: Record<string, string> = {};
+  if (mode.value !== "convert") opts.mode = mode.value;
+  if (paletteKind.value !== "all") opts.paletteKind = paletteKind.value;
   const fg = foregroundText.value.trim();
   const bg = backgroundText.value.trim();
-  if (fg) opts.fg = fg;
-  if (bg) opts.bg = bg;
+  if (fg && fg.toLowerCase() !== DEFAULT_FOREGROUND) opts.fg = fg;
+  if (bg && bg.toLowerCase() !== DEFAULT_BACKGROUND) opts.bg = bg;
   writeFragment({ input: colorText.value.trim(), opts });
 }
 
@@ -552,7 +556,7 @@ onUnmounted(() => {
                 <div class="text-xs text-muted-foreground">{{ key }}</div>
                 <div class="font-mono text-sm break-words">{{ value }}</div>
               </div>
-              <CopyButton :text="value" />
+              <CopyButton :text="value" :aria-label="`Copy ${key}`" />
             </div>
           </div>
         </div>
@@ -576,7 +580,7 @@ onUnmounted(() => {
                 <div class="text-xs text-muted-foreground">{{ key }}</div>
                 <div class="font-mono text-sm break-words">{{ value }}</div>
               </div>
-              <CopyButton :text="value" />
+              <CopyButton :text="value" :aria-label="`Copy ${key}`" />
             </div>
           </div>
         </div>
@@ -589,6 +593,14 @@ onUnmounted(() => {
 
       <!-- contrast -->
       <TabsContent value="contrast" class="flex flex-col gap-4 pt-4">
+        <p class="text-xs text-muted-foreground">
+          For APCA scores, a target level, and suggested passing colors, open the
+          <a
+            href="/color-contrast-checker"
+            class="font-medium text-primary underline-offset-4 hover:underline"
+            >Color Contrast Checker</a
+          >.
+        </p>
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="flex flex-col gap-1.5">
             <Label for="cp-fg-text" class="text-xs text-muted-foreground">Foreground</Label>
@@ -705,7 +717,7 @@ onUnmounted(() => {
                   <div class="text-xs text-muted-foreground">{{ key }}</div>
                   <div class="font-mono text-sm break-words">{{ value }}</div>
                 </div>
-                <CopyButton :text="value" />
+                <CopyButton :text="value" :aria-label="`Copy ${key}`" />
               </div>
             </div>
           </div>
