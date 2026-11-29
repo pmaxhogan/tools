@@ -9,7 +9,7 @@
  * Previews render through <img> with a data URL, so a script inside an SVG can
  * never run on this page.
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { X } from "@lucide/vue";
 import type { OptionSpec, ToolMeta } from "@/tools/types";
 import {
@@ -61,8 +61,9 @@ const exampleActive = ref(false);
 const background = ref("checker");
 const zoom = ref(100);
 const showAll = ref(false);
-let exampleDismissed = false;
 let mounted = false;
+let settingsReady = false;
+let settingsEdited = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 const selected = computed(() => items.value.find((item) => item.id === selectedId.value) ?? null);
@@ -105,7 +106,7 @@ function optimizeItem(item: Item): void {
   const { source: before } = item;
   const after = item.outcome.svg;
   if (!item.outcome.ok) return;
-  void Promise.all([gzipSize(before.trim()), gzipSize(after)]).then(([a, b]) => {
+  void Promise.all([gzipSize(before), gzipSize(after)]).then(([a, b]) => {
     // Ignore a result that arrived after the text or the settings moved on.
     if (item.source !== before || item.outcome.svg !== after) return;
     item.gzipBefore = a;
@@ -134,14 +135,10 @@ function addItem(name: string, text: string): void {
 function removeItem(id: number): void {
   items.value = items.value.filter((item) => item.id !== id);
   if (selectedId.value === id) selectedId.value = items.value[0]?.id ?? 0;
-  if (exampleActive.value) {
-    exampleActive.value = false;
-    exampleDismissed = true;
-  }
+  if (exampleActive.value) exampleActive.value = false;
 }
 
 function clearExample(): void {
-  exampleDismissed = true;
   exampleActive.value = false;
   items.value = [];
   selectedId.value = 0;
@@ -250,8 +247,12 @@ const risks = computed(() => activeRisks(config.value));
 /* ---------------------------------------------------------------- */
 
 function sync(): void {
-  if (!mounted || exampleActive.value) return;
-  const only = items.value.length === 1 ? items.value[0] : null;
+  if (!mounted) return;
+  // While the example shows, the settings still belong in the link (so a stale
+  // fragment never lingers), but only once someone has actually changed one,
+  // and the example text itself never does.
+  if (exampleActive.value && !settingsEdited) return;
+  const only = !exampleActive.value && items.value.length === 1 ? items.value[0] : null;
   const opts: Record<string, string> = {
     p: String(config.value.precision),
     mp: String(config.value.multipass),
@@ -271,7 +272,14 @@ function schedule(): void {
   }, 150);
 }
 
-watch(config, schedule, { deep: true });
+watch(
+  config,
+  () => {
+    if (settingsReady) settingsEdited = true;
+    schedule();
+  },
+  { deep: true },
+);
 watch(source, (value) => {
   if (exampleActive.value && value !== exampleText) exampleActive.value = false;
   const item = selected.value;
@@ -290,6 +298,10 @@ function loadExample(): void {
   exampleActive.value = true;
   addItem("star.svg", exampleText);
 }
+
+// The example is optimized during setup so the server render already holds
+// the previews and the wells; filling them after hydration shifted the page.
+loadExample();
 
 onMounted(() => {
   const frag = readFragment();
@@ -311,9 +323,16 @@ onMounted(() => {
   if (o.removeIds === "true" && !next.on.includes("cleanupIds")) next.on.push("cleanupIds");
   config.value = next;
 
-  if (frag.input) addItem("shared.svg", frag.input);
-  else if (!exampleDismissed) loadExample();
+  if (frag.input) {
+    exampleActive.value = false;
+    items.value = [];
+    addItem("shared.svg", frag.input);
+  }
   mounted = true;
+  // The restore above is not an edit: only later setting changes count.
+  void nextTick(() => {
+    settingsReady = true;
+  });
 });
 
 onBeforeUnmount(() => {

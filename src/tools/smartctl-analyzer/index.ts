@@ -317,6 +317,47 @@ export function decodeCriticalWarning(mask: number): { label: string; meaning: s
 
 /* -------------------------------------------------------- verdict engine */
 
+export type Severity = Finding["severity"];
+
+/**
+ * The one rule for the ATA sector and link counters. The findings, the
+ * verdict and the stat tile tones all read it, so they can never disagree.
+ * Null means the counter is at its healthy reading.
+ */
+export function counterSeverity(id: number, n: number): Severity | null {
+  if (!(n > 0)) return null;
+  if (id === 5) return n > 50 ? "fail" : "watch";
+  if (id === 197 || id === 198) return "fail";
+  return "watch";
+}
+
+/** SSD wear attributes whose normalized value counts down from 100, in lookup order. */
+export const WEAR_ATTRIBUTE_IDS = [231, 233, 177, 202, 169] as const;
+
+export interface WearReading {
+  row: AtaAttrRow;
+  /** Life left in percent, clamped to 0..100. */
+  left: number;
+  severity: Severity | null;
+}
+
+/** NVMe Percentage Used: past 100% is beyond rated endurance, 90% is the warning. */
+export function nvmeWearSeverity(used: number): Severity | null {
+  return used >= 100 ? "fail" : used >= 90 ? "watch" : null;
+}
+
+/** The one rule for SSD life left, shared by the findings and the wear tile. */
+export function ataWear(report: SmartReport): WearReading | null {
+  for (const id of WEAR_ATTRIBUTE_IDS) {
+    const row = attr(report, id);
+    if (!row || row.value === null) continue;
+    const left = Math.max(0, Math.min(100, row.value));
+    const severity: Severity | null = left <= 10 ? "fail" : left <= 30 ? "watch" : null;
+    return { row, left, severity };
+  }
+  return null;
+}
+
 function ataFindings(report: SmartReport): Finding[] {
   const found: Finding[] = [];
   const say = (row: AtaAttrRow, advice: string): string => {
@@ -333,10 +374,11 @@ function ataFindings(report: SmartReport): Finding[] {
 
   const realloc = attr(report, 5);
   const reallocRaw = realloc?.rawInt ?? 0;
-  if (realloc && reallocRaw > 0) {
-    const many = reallocRaw > 50;
+  const reallocSeverity = counterSeverity(5, reallocRaw);
+  if (realloc && reallocSeverity) {
+    const many = reallocSeverity === "fail";
     found.push({
-      severity: many ? "fail" : "watch",
+      severity: reallocSeverity,
       reason: `${fmtInt(reallocRaw)} ${plural(reallocRaw, "sector has", "sectors have")} already been reallocated.`,
       line: say(
         realloc,
@@ -351,9 +393,10 @@ function ataFindings(report: SmartReport): Finding[] {
 
   const pending = attr(report, 197);
   const pendingRaw = pending?.rawInt ?? 0;
-  if (pending && pendingRaw > 0)
+  const pendingSeverity = counterSeverity(197, pendingRaw);
+  if (pending && pendingSeverity)
     found.push({
-      severity: "fail",
+      severity: pendingSeverity,
       reason: `${fmtInt(pendingRaw)} ${plural(pendingRaw, "sector is", "sectors are")} unreadable right now.`,
       line: say(
         pending,
@@ -363,9 +406,10 @@ function ataFindings(report: SmartReport): Finding[] {
 
   const offline = attr(report, 198);
   const offlineRaw = offline?.rawInt ?? 0;
-  if (offline && offlineRaw > 0)
+  const offlineSeverity = counterSeverity(198, offlineRaw);
+  if (offline && offlineSeverity)
     found.push({
-      severity: "fail",
+      severity: offlineSeverity,
       reason: `${fmtInt(offlineRaw)} ${plural(offlineRaw, "sector", "sectors")} failed the offline surface scan.`,
       line: say(
         offline,
@@ -400,9 +444,10 @@ function ataFindings(report: SmartReport): Finding[] {
   // drive, so they must never escalate to FAILING no matter how large.
   const crc = attr(report, 199);
   const crcRaw = crc?.rawInt ?? 0;
-  if (crc && crcRaw > 0)
+  const crcSeverity = counterSeverity(199, crcRaw);
+  if (crc && crcSeverity)
     found.push({
-      severity: "watch",
+      severity: crcSeverity,
       reason: `${fmtInt(crcRaw)} CRC ${plural(crcRaw, "error", "errors")} on the SATA link, which points at the cable.`,
       line: say(
         crc,
@@ -436,6 +481,21 @@ function ataFindings(report: SmartReport): Finding[] {
       line: say(row, advice),
     });
   }
+
+  const wear = ataWear(report);
+  if (wear?.severity)
+    found.push({
+      severity: wear.severity,
+      reason: `The SSD reports ${wear.left}% of its rated life left.`,
+      line: say(
+        wear.row,
+        `The normalized value says ${wear.left}% of the rated write endurance is left.${
+          wear.severity === "fail"
+            ? " The flash is close to worn out, so copy the data off and replace the drive soon."
+            : " Plan a replacement and keep backups current."
+        }`,
+      ),
+    });
 
   return found;
 }
@@ -485,9 +545,10 @@ function nvmeFindings(report: SmartReport): Finding[] {
     });
 
   const used = nvmeNum(report, "percentage_used");
-  if (used !== null && used >= 90)
+  const usedSeverity = used === null ? null : nvmeWearSeverity(used);
+  if (used !== null && usedSeverity)
     found.push({
-      severity: "watch",
+      severity: usedSeverity,
       reason: `${used}% of the rated write endurance has been consumed.`,
       line: `Percentage Used: ${used}%. ${NVME_FIELDS.percentage_used.meaning}`,
     });

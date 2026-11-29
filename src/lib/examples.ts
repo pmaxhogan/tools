@@ -116,16 +116,60 @@ export function inputPlaceholderFor(
   return TYPE_PLACEHOLDERS[meta.input] ?? "Drop or pick a file, or paste text here";
 }
 
+/** Every option's declared default, keyed by option id. */
+function optionDefaults(options: OptionSpec[] | undefined): Record<string, unknown> {
+  const defaults: Record<string, unknown> = {};
+  for (const option of options ?? []) {
+    if ("default" in option) defaults[option.id] = option.default;
+  }
+  return defaults;
+}
+
+/**
+ * The options an example runs under once the ones it does not mention fall
+ * back to their defaults. An example for the default mode usually leaves the
+ * mode out, and it still belongs to that mode.
+ */
+export function resolvedExampleOpts(
+  example: ToolExample,
+  options: OptionSpec[] | undefined,
+): Record<string, unknown> {
+  return { ...optionDefaults(options), ...exampleOptsToState(example, options) };
+}
+
+/**
+ * Option ids that at least one example names: the options the examples vary
+ * on, such as a mode. A change to any other option (a decimals box, say) is
+ * never a reason to swap the example.
+ */
+function namedOptionKeys(
+  examples: readonly ToolExample[],
+  options: OptionSpec[] | undefined,
+): Set<string> {
+  const keys = new Set<string>();
+  for (const example of examples) {
+    for (const key of Object.keys(exampleOptsToState(example, options))) keys.add(key);
+  }
+  return keys;
+}
+
 /**
  * The example that belongs to the options as they now stand, for when the
  * visitor flips a mode while the box still holds an untouched example: the
  * text that demonstrated the old mode is wrong for the new one, and painting
  * an error over a suggestion the shell made itself helps nobody.
  *
- * Returns the index of the first other example that names one of the options
- * that just changed (`changed`) and whose every named option matches `opts`,
- * or -1 when none does. Requiring a changed key keeps an unrelated edit (a
- * decimals box, say) from swapping the example out from under the visitor.
+ * First choice: another example that names one of the options that just
+ * changed (`changed`) and whose every named option already matches `opts`.
+ * Requiring a changed key keeps an unrelated edit (a decimals box, a time
+ * unit) from swapping the example out from under the visitor.
+ *
+ * Second choice, only when a mode changed (one of `modeKeys`, the options that
+ * decide which boxes show): an example whose options, resolved over the
+ * defaults, agree on that mode. Switching back to the default mode then finds
+ * the example that leaves the mode out, and an example that also pins a
+ * preset still qualifies; the caller applies its other options. Returns -1
+ * when neither finds one.
  */
 export function exampleIndexForOpts(
   examples: readonly ToolExample[],
@@ -133,11 +177,56 @@ export function exampleIndexForOpts(
   opts: Record<string, unknown>,
   currentIndex: number,
   changed: readonly string[],
+  modeKeys: ReadonlySet<string> = new Set(),
 ): number {
-  return examples.findIndex((example, index) => {
+  const strict = examples.findIndex((example, index) => {
     if (index === currentIndex) return false;
     const wanted = Object.entries(exampleOptsToState(example, options));
     if (!wanted.some(([key]) => changed.includes(key))) return false;
     return wanted.every(([key, value]) => opts[key] === value);
+  });
+  if (strict >= 0) return strict;
+  const modes = changed.filter((key) => modeKeys.has(key));
+  if (modes.length === 0) return -1;
+  return examples.findIndex((example, index) => {
+    if (index === currentIndex) return false;
+    const resolved = resolvedExampleOpts(example, options);
+    return modes.every((key) => resolved[key] === opts[key]);
+  });
+}
+
+/**
+ * The options that act as a mode: those a field's `visibleWhen` reads (they
+ * decide which boxes show), plus one named "mode". A preset that only reveals
+ * further options (a buffer's ionization step) is not one.
+ */
+export function modeOptionKeys(meta: Pick<ToolMeta, "fields" | "options">): Set<string> {
+  const keys = new Set<string>();
+  for (const rule of (meta.fields ?? []).map((field) => field.visibleWhen)) {
+    if (rule === undefined) continue;
+    for (const condition of Array.isArray(rule) ? rule : [rule]) keys.add(condition.option);
+  }
+  if ((meta.options ?? []).some((option) => option.id === "mode")) keys.add("mode");
+  return keys;
+}
+
+/**
+ * The example to open a link on when its fragment carries options but no
+ * input (a hand written "#mode=serial"). The fragment's options are the
+ * visitor's and always win, so only an example that agrees with every one of
+ * them that the examples vary on qualifies; options no example names are
+ * simply kept. Returns -1 when no example fits, and the page then opens empty
+ * rather than on a demonstration of some other mode.
+ */
+export function exampleIndexForFragment(
+  examples: readonly ToolExample[],
+  options: OptionSpec[] | undefined,
+  fragmentOpts: Record<string, unknown>,
+): number {
+  const named = namedOptionKeys(examples, options);
+  const keys = Object.keys(fragmentOpts).filter((key) => named.has(key));
+  return examples.findIndex((example) => {
+    const resolved = resolvedExampleOpts(example, options);
+    return keys.every((key) => resolved[key] === fragmentOpts[key]);
   });
 }

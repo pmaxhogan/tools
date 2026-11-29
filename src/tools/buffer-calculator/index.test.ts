@@ -144,7 +144,7 @@ describe("run", () => {
     expect(out["pH"]).toBe("4.9361");
     expect(out["Base to acid ratio"]).toBe("1.5000 to 1");
     expect(out["Range check"]).toContain("Inside the useful range");
-    expect(out["Strong base tolerated"]).toContain("0.0844");
+    expect(out["Strong base tolerated"]).toContain("0.08438");
     expect(out["Note"]).toContain("Educational reference");
   });
 
@@ -156,7 +156,7 @@ describe("run", () => {
 
   it("converts to moles when a volume is given", () => {
     const out = run("pKa=4.76, HA=0.1, A=0.1, V=0.5", { decimals: 4 });
-    expect(out["Moles of weak acid"]).toBe("0.0500 mol");
+    expect(out["Moles of weak acid"]).toBe("0.05 mol");
   });
 
   it("shows the preset note for a polyprotic buffer", () => {

@@ -10,7 +10,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ToolError, type ToolMeta } from "@/tools/types";
-import { convertUnit, run, type QuantityKind } from "@/tools/pressure-altitude/index";
+import { convertExact, convertUnit, run, type QuantityKind } from "@/tools/pressure-altitude/index";
 import { coerceOpts, readFragment, writeFragment } from "@/lib/fragment";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
@@ -66,21 +66,50 @@ const temperatureUnits = [
 type NumberKey = "stationPressure" | "elevation" | "temperature" | "altitude";
 type UnitKey = "pressureUnit" | "altitudeUnit" | "temperatureUnit";
 
-/** Switch a unit and carry every number that uses it across. */
+/** Which unit and canonical unit (hPa, m, C) each number is kept in. */
+const FIELDS: Record<NumberKey, { kind: QuantityKind; unitKey: UnitKey; base: string }> = {
+  stationPressure: { kind: "pressure", unitKey: "pressureUnit", base: "hPa" },
+  elevation: { kind: "length", unitKey: "altitudeUnit", base: "m" },
+  altitude: { kind: "length", unitKey: "altitudeUnit", base: "m" },
+  temperature: { kind: "temperature", unitKey: "temperatureUnit", base: "C" },
+};
+const NUMBER_KEYS = Object.keys(FIELDS) as NumberKey[];
+
+/**
+ * Each reading in its canonical unit, unrounded. The boxes show a rounded
+ * view of it, so switching units back and forth never drifts the number and
+ * the result is always computed from the canonical value.
+ */
+const canonical = ref<Record<NumberKey, number | null>>(toCanonical(DEFAULTS));
+
+function toCanonical(s: State): Record<NumberKey, number | null> {
+  const out = {} as Record<NumberKey, number | null>;
+  for (const key of NUMBER_KEYS) {
+    const { kind, unitKey, base } = FIELDS[key];
+    const value = s[key];
+    out[key] = value === null ? null : convertExact(kind, value, s[unitKey], base);
+  }
+  return out;
+}
+
+/** Switch a unit and re-show every number that uses it, from its canonical value. */
 function setUnit(unitKey: UnitKey, kind: QuantityKind, fields: NumberKey[], next: string): void {
-  const from = state.value[unitKey];
-  if (from === next) return;
+  if (state.value[unitKey] === next) return;
   for (const field of fields) {
-    const value = state.value[field];
-    if (value !== null) state.value[field] = convertUnit(kind, value, from, next);
+    const value = canonical.value[field];
+    state.value[field] = value === null ? null : convertUnit(kind, value, FIELDS[field].base, next);
   }
   state.value[unitKey] = next;
 }
 
 function setNumber(field: NumberKey, event: Event): void {
   const raw = (event.target as HTMLInputElement).value.trim();
-  const value = raw === "" ? null : Number(raw);
-  state.value[field] = value !== null && Number.isFinite(value) ? value : null;
+  const parsed = raw === "" ? null : Number(raw);
+  const value = parsed !== null && Number.isFinite(parsed) ? parsed : null;
+  state.value[field] = value;
+  const { kind, unitKey, base } = FIELDS[field];
+  canonical.value[field] =
+    value === null ? null : convertExact(kind, value, state.value[unitKey], base);
 }
 
 const missing = computed(() => {
@@ -98,17 +127,18 @@ const result = computed<{
 }>(() => {
   if (missing.value) return { rows: null, error: null };
   const s = state.value;
+  const c = canonical.value;
   try {
     return {
       rows: run("", {
         mode: s.mode,
-        pressureUnit: s.pressureUnit,
-        altitudeUnit: s.altitudeUnit,
-        temperatureUnit: s.temperatureUnit,
-        stationPressure: s.stationPressure ?? undefined,
-        elevation: s.elevation ?? undefined,
-        temperature: s.temperature ?? undefined,
-        altitude: s.altitude ?? undefined,
+        pressureUnit: "hPa",
+        altitudeUnit: "m",
+        temperatureUnit: "C",
+        stationPressure: c.stationPressure ?? undefined,
+        elevation: c.elevation ?? undefined,
+        temperature: c.temperature ?? undefined,
+        altitude: c.altitude ?? undefined,
       }),
       error: null,
     };
@@ -144,6 +174,7 @@ function applyOpts(raw: Record<string, string>): void {
     next[key] = typeof value === "number" && Number.isFinite(value) ? value : DEFAULTS[key];
   }
   state.value = next;
+  canonical.value = toCanonical(next);
 }
 
 const examples = computed(() => (props.meta.examples ?? []).filter((example) => example.opts));
@@ -215,6 +246,8 @@ const inputClass =
             <Segmented
               :model-value="state.pressureUnit"
               :options="pressureUnits"
+              :wrap="false"
+              class="shrink-0"
               label="Pressure unit"
               @update:model-value="setUnit('pressureUnit', 'pressure', ['stationPressure'], $event)"
             />
@@ -240,6 +273,8 @@ const inputClass =
             <Segmented
               :model-value="state.altitudeUnit"
               :options="lengthUnits"
+              :wrap="false"
+              class="shrink-0"
               label="Elevation unit"
               @update:model-value="
                 setUnit('altitudeUnit', 'length', ['elevation', 'altitude'], $event)
@@ -267,6 +302,8 @@ const inputClass =
             <Segmented
               :model-value="state.temperatureUnit"
               :options="temperatureUnits"
+              :wrap="false"
+              class="shrink-0"
               label="Temperature unit"
               @update:model-value="
                 setUnit('temperatureUnit', 'temperature', ['temperature'], $event)
@@ -295,6 +332,8 @@ const inputClass =
           <Segmented
             :model-value="state.altitudeUnit"
             :options="lengthUnits"
+            :wrap="false"
+            class="shrink-0"
             label="Altitude unit"
             @update:model-value="
               setUnit('altitudeUnit', 'length', ['elevation', 'altitude'], $event)

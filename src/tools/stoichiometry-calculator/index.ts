@@ -786,6 +786,9 @@ function fmtNum(value: number, decimals: number): string {
   if (value === 0) return "0";
   const abs = Math.abs(value);
   if (abs < 10 ** -decimals || abs >= 1e9) return value.toExponential(Math.max(2, decimals - 1));
+  // Below one, fixed decimals throw the figures away (0.00131 mol printed as
+  // 0.0013), so keep significant figures there instead.
+  if (abs < 1) return String(Number(value.toPrecision(Math.max(3, decimals))));
   return value.toFixed(decimals);
 }
 

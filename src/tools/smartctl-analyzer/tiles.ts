@@ -7,11 +7,15 @@
 import { ATA_ATTRIBUTES, NVME_DATA_UNIT_BYTES, NVME_FIELDS } from "./data";
 import {
   analyze,
+  ataWear,
+  counterSeverity,
   headline,
   looksLikeSmartctl,
+  nvmeWearSeverity,
   parseSmart,
   type AtaAttrRow,
   type Finding,
+  type Severity,
   type SmartReport,
   type Verdict,
 } from "./index";
@@ -84,6 +88,11 @@ function ataRow(report: SmartReport, id: number): AtaAttrRow | undefined {
   return report.attrs.find((a) => a.id === id);
 }
 
+/** Tile tone from the verdict engine's severity, so the two always agree. */
+function toneOf(severity: Severity | null): Tone {
+  return severity === "fail" ? "critical" : severity === "watch" ? "warn" : "ok";
+}
+
 function counterTile(
   report: SmartReport,
   id: number,
@@ -100,7 +109,7 @@ function counterTile(
     id: `ata-${id}`,
     label,
     value: group(n),
-    tone: n === 0 ? "ok" : n > badAt ? "critical" : "warn",
+    tone: toneOf(counterSeverity(id, n)),
     note: n === 0 ? zeroNote : n > badAt ? manyNote : someNote,
   };
 }
@@ -165,19 +174,15 @@ function ataTiles(report: SmartReport): StatTile[] {
   ];
 
   // SSD wear: the normalized value counts down from 100 on most vendors.
-  for (const id of [231, 233, 177, 202, 169]) {
-    const row = ataRow(report, id);
-    if (!row || row.value === null) continue;
-    const left = Math.max(0, Math.min(100, row.value));
+  const wear = ataWear(report);
+  if (wear)
     tiles.push({
       id: "wear",
       label: "Life remaining",
-      value: `${left}%`,
-      tone: left <= 10 ? "critical" : left <= 30 ? "warn" : "ok",
-      note: `From attribute ${row.id} (${row.name}), the vendor's own wear estimate. It tracks rated write endurance, not a countdown to failure.`,
+      value: `${wear.left}%`,
+      tone: toneOf(wear.severity),
+      note: `From attribute ${wear.row.id} (${wear.row.name}), the vendor's own wear estimate. It tracks rated write endurance, not a countdown to failure.`,
     });
-    break;
-  }
 
   tiles.push(temperatureTile(report));
 
@@ -244,7 +249,7 @@ function nvmeTiles(report: SmartReport): StatTile[] {
       id: "wear",
       label: "Endurance used",
       value: `${used}%`,
-      tone: used >= 100 ? "critical" : used >= 90 ? "warn" : "ok",
+      tone: toneOf(nvmeWearSeverity(used)),
       note: "The share of rated write endurance consumed. It can pass 100% and the drive may keep working, but it is past what the maker promised.",
     });
   }
@@ -304,7 +309,14 @@ function nvmeTiles(report: SmartReport): StatTile[] {
   return tiles;
 }
 
+const RANK: Record<Tone, number> = { info: 0, ok: 0, warn: 1, critical: 2 };
+
+function worse(a: Tone, b: Tone): Tone {
+  return RANK[b] > RANK[a] ? b : a;
+}
+
 function ataRows(report: SmartReport): AttributeRow[] {
+  const wear = ataWear(report);
   return report.attrs.map((row) => {
     const info = ATA_ATTRIBUTES[row.id];
     const failing = /FAILING_NOW|^NOW$/i.test(row.whenFailed);
@@ -312,8 +324,13 @@ function ataRows(report: SmartReport): AttributeRow[] {
     const atThreshold =
       row.value !== null && row.thresh !== null && row.thresh > 0 && row.value <= row.thresh;
     const criticalCount = Boolean(info?.isCritical) && (row.rawInt ?? 0) > 0;
-    const tone: Tone =
+    let tone: Tone =
       failing || atThreshold ? "critical" : failedBefore || criticalCount ? "warn" : "ok";
+    // The same rules the verdict and the tiles use, so a row never reads
+    // calmer than the finding it caused.
+    if ([5, 197, 198, 199].includes(row.id) && row.rawInt !== null)
+      tone = worse(tone, toneOf(counterSeverity(row.id, row.rawInt)));
+    if (wear && wear.row === row) tone = worse(tone, toneOf(wear.severity));
     return {
       id: String(row.id),
       name: row.name,

@@ -245,7 +245,11 @@ export function parseExpected(text: string, digestBytes: number): Uint8Array | n
 
 export function run(input: string, opts: HmacOpts): HmacResult {
   const text = input ?? "";
-  if (text.trim() === "") {
+  const optionKey = typeof opts.key === "string" ? opts.key : "";
+  const usingOption = optionKey.trim() !== "";
+  // With the key in its own option, an empty message is a real message: a
+  // bodiless webhook still signs the empty string, and its MAC is well defined.
+  if (text.trim() === "" && !usingOption) {
     throw new ToolError(
       "empty-input",
       "Nothing to authenticate.",
@@ -259,9 +263,7 @@ export function run(input: string, opts: HmacOpts): HmacResult {
    * the older "--- then the key" form apply, so a note or a link written
    * before the option existed still computes the same MAC.
    */
-  const optionKey = typeof opts.key === "string" ? opts.key : "";
   const split = splitMessageAndKey(text);
-  const usingOption = optionKey.trim() !== "";
   const message = usingOption ? text.replace(/\r\n/g, "\n") : split.message;
   const key = usingOption ? optionKey : split.key;
   if (key.trim() === "") {
@@ -291,7 +293,7 @@ export function run(input: string, opts: HmacOpts): HmacResult {
   if (keyBytes.length > BLOCK_BYTES[algorithm]) {
     base.Note = `HMAC hashes any key longer than the ${BLOCK_BYTES[algorithm]} byte block size down to a ${digest.length} byte key first, so a key this long adds no extra strength.`;
   } else if (keyBytes.length < 16) {
-    base.Note = `A ${keyBytes.length} byte key is short for a message authentication code. RFC 2104 recommends a key at least as long as the digest, so ${digest.length} bytes or more here.`;
+    base.Note = `This key is ${keyBytes.length} byte${keyBytes.length === 1 ? "" : "s"}, short for a message authentication code. RFC 2104 recommends a key at least as long as the digest, so ${digest.length} bytes or more here.`;
   }
 
   if (opts.mode !== "verify") return base;

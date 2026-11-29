@@ -6,6 +6,7 @@ import {
   RECOMMENDED_HARDENING,
   applyPreset,
   buildUnits,
+  calendarRangeError,
   formToParams,
   installCommands,
   looksLikeCalendar,
@@ -151,5 +152,54 @@ describe("systemd unit builder form helpers", () => {
     expect(old.timer).toBe(true);
     expect(old.name).toBe("nightly-backup");
     expect(paramsToForm({ exec: "/bin/a" }, "/bin/b").exec).toBe("/bin/a");
+  });
+});
+
+describe("round 2 fixes", () => {
+  const timerForm = (onCalendar: string): UnitForm => ({
+    ...applyPreset("node"),
+    type: "oneshot",
+    restart: "no",
+    timer: true,
+    onCalendar,
+  });
+
+  it("rejects impossible OnCalendar times and dates", () => {
+    expect(calendarRangeError("Mon *-*-* 25:00:00")).toMatch(/Hours run from 0 to 23/);
+    expect(calendarRangeError("*-*-* 03:60:00")).toMatch(/Minutes/);
+    expect(calendarRangeError("*-*-* 03:00:61")).toMatch(/Seconds/);
+    expect(calendarRangeError("2026-02-30")).toMatch(/not a real date/);
+    expect(calendarRangeError("*-13-01 00:00")).toMatch(/Months/);
+    expect(calendarRangeError("*-04-31")).toMatch(/not a real date/);
+    expect(validateForm(timerForm("Mon *-*-* 25:00:00")).onCalendar).toMatch(/Hours/);
+    expect(validateForm(timerForm("2026-02-30")).onCalendar).toMatch(/not a real date/);
+  });
+
+  it("accepts real specs, wildcards, steps and leap days", () => {
+    for (const ok of [
+      "daily",
+      "*-*-* 03:00:00",
+      "Mon..Fri 09:00",
+      "*-*-* 23:59:59.5",
+      "*-02-29",
+      "2028-02-29 12:00",
+      "*-*-* *:0/15",
+      "*-*~01",
+      "Sat,Sun 9..17:00",
+      "2026-12-31 23:59:59 UTC",
+    ]) {
+      expect(calendarRangeError(ok), ok).toBeNull();
+    }
+    expect(calendarRangeError("2026-02-29")).toMatch(/28 days in 2026/);
+    expect(validateForm(timerForm("*-*-* 03:00:00")).onCalendar).toBeUndefined();
+  });
+
+  it("omits RestartSec when the box is emptied instead of writing 0", () => {
+    const form = { ...applyPreset("node"), restartSec: "" as unknown as number };
+    expect(validateForm(form).restartSec).toBeUndefined();
+    const { service } = buildUnits(form);
+    expect(service).not.toMatch(/RestartSec=/);
+    expect(buildUnits({ ...form, restartSec: 0 }).service).toMatch(/RestartSec=0/);
+    expect(paramsToForm({ restartSec: "" }).restartSec).toBe(DEFAULT_FORM.restartSec);
   });
 });

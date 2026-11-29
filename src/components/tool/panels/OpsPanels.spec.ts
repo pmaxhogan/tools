@@ -8,7 +8,8 @@
  */
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Component } from "vue";
+import { createSSRApp, h, type Component } from "vue";
+import { renderToString } from "vue/server-renderer";
 import type { ToolMeta } from "@/tools/types";
 import { meta as emailMeta } from "@/tools/email-header-analyzer/meta";
 import { meta as pressureMeta } from "@/tools/pressure-altitude/meta";
@@ -79,6 +80,34 @@ describe("SvgOptimizerPanel", () => {
     expect(areas(w)[1]!.value).not.toContain("viewBox");
   });
 
+  it("writes settings changed over the example, but never the example itself", async () => {
+    const w = await open(SvgOptimizerPanel, svgMeta, "p=1&mp=false&pretty=true");
+    expect(window.location.hash).toBe("#p=1&mp=false&pretty=true");
+    const aggressive = w.findAll('[role="radio"]').find((b) => b.text() === "Aggressive");
+    await aggressive!.trigger("click");
+    await settle();
+    expect(window.location.hash).toContain("preset=aggressive");
+    expect(window.location.hash).not.toContain("i=");
+  });
+
+  it("reports one byte count for the source in the preview and the pane header", async () => {
+    const w = await open(SvgOptimizerPanel, svgMeta);
+    const source = areas(w)[0]!.value;
+    const bytes = new TextEncoder().encode(source).length;
+    const text = w.text();
+    expect(text).toContain(`, ${bytes} B`);
+    expect(text).toContain(`${bytes} B to`);
+  });
+
+  it("renders the optimized example on the server, so hydration does not move the page", async () => {
+    const app = createSSRApp({ render: () => h(SvgOptimizerPanel, { meta: svgMeta }) });
+    app.provide("toolSlug", svgMeta.slug);
+    app.provide("toolName", svgMeta.name);
+    const html = await renderToString(app);
+    expect(html.match(/src="data:image\/svg\+xml/g)?.length).toBe(2);
+    expect(html).toMatch(/\d+(\.\d)?% smaller/);
+  });
+
   it("reports markup that does not parse", async () => {
     const w = await open(SvgOptimizerPanel, svgMeta, `i=${encodeURIComponent("<svg><g></svg>")}`);
     expect(w.find('[role="alert"]').exists()).toBe(true);
@@ -93,6 +122,22 @@ describe("SystemdUnitPanel", () => {
     expect(text.some((t) => t.includes("ExecStart=/usr/bin/node /srv/app/server.js"))).toBe(true);
     expect(text.some((t) => t.includes("sudo systemctl enable --now node-app.service"))).toBe(true);
     expect(w.text()).toContain("node-app.service");
+    // A plain visit leaves the address bar alone until something is edited.
+    expect(window.location.hash).toBe("");
+  });
+
+  it("never writes RestartSec=0 when the RestartSec box is emptied", async () => {
+    const w = await open(SystemdUnitPanel, systemdMeta);
+    const box = w.find("#sd-restartSec");
+    expect(box.exists()).toBe(true);
+    await box.setValue("");
+    await box.trigger("blur");
+    await settle();
+    const unit =
+      areas(w)
+        .map((a) => a.value)
+        .find((t) => t.includes("[Service]")) ?? "";
+    expect(unit).not.toContain("RestartSec=0");
   });
 
   it("splits a timer job into two files", async () => {
@@ -198,6 +243,27 @@ describe("PressureAltitudePanel", () => {
     expect(w.text()).not.toContain("is outside");
     expect(w.find('[role="alert"]').exists()).toBe(false);
     expect(window.location.hash).toContain("pressureUnit=inHg");
+  });
+
+  it("switches units without drift and keeps the result fixed", async () => {
+    const w = await open(PressureAltitudePanel, pressureMeta);
+    await w.find("#pa-pressure").setValue("850");
+    await settle();
+    const before = w.text().match(/Pressure altitude\s*([^A-Z]+m \([^)]+ft\))/)?.[1];
+    const radio = (label: string) => w.findAll('[role="radio"]').find((b) => b.text() === label)!;
+    for (const unit of ["inHg", "mmHg", "hPa"]) {
+      await radio(unit).trigger("click");
+      await settle();
+    }
+    expect((w.find("#pa-pressure").element as HTMLInputElement).value).toBe("850");
+    expect(w.text().match(/Pressure altitude\s*([^A-Z]+m \([^)]+ft\))/)?.[1]).toBe(before);
+  });
+
+  it("rejects a station pressure far outside the real range", async () => {
+    const w = await open(PressureAltitudePanel, pressureMeta);
+    await w.find("#pa-pressure").setValue("1000000000");
+    await settle();
+    expect(w.text()).toContain("outside what this calculator covers");
   });
 
   it("loads an old generic-shell link and asks for a missing value", async () => {

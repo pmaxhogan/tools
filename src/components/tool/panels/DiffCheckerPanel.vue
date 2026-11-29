@@ -28,6 +28,7 @@ import {
   foldRows,
   formatValue,
   hasSeparator,
+  looksBinary,
   run,
   splitDocuments,
   unifiedDiff,
@@ -518,14 +519,17 @@ async function onFiles(side: Side, files: File[]) {
   const file = files[0];
   if (!file) return;
   const text = await file.text();
-  if (text.includes("\u0000")) {
+  // A binary file decodes to mojibake that no line diff can say anything
+  // useful about, so it is refused with a reason rather than loaded.
+  if (looksBinary(text)) {
     toast({
-      title: "This file does not look like text",
+      title: `${file.name} does not look like a text file`,
       description:
-        "It was loaded anyway, but a binary file will not compare meaningfully. Pick a text file instead.",
+        "It was not loaded. Pick a plain text file, such as source code, a config file, or a log.",
       variant: "error",
       durationMs: 6000,
     });
+    return;
   }
   if (side === "left") {
     left.value = text;
@@ -688,11 +692,24 @@ if (!exampleDismissed && examples.length > 0) {
  * The text of one diff cell. A render function rather than template markup
  * because the cell is `white-space: pre-wrap`: any whitespace a formatter puts
  * between template tags would show up as part of the visitor's text.
+ *
+ * It must render the same nodes on the server and in the browser, or hydration
+ * reports a mismatch. Server HTML cannot express an empty text node or keep two
+ * adjacent text nodes apart, so the cell is one <span>: an empty line or a
+ * missing side renders it with no children at all, and the segments arrive
+ * from the logic layer already merged, so plain text and <mark> alternate.
  */
-const CellText: FunctionalComponent<{ text: string | null; segs?: Segment[] }> = (p) =>
-  p.segs
-    ? p.segs.map((seg) => (seg.changed ? h("mark", { class: "dc-seg" }, seg.text) : seg.text))
-    : (p.text ?? "");
+const CellText: FunctionalComponent<{ text: string | null; segs?: Segment[] }> = (p) => {
+  if (p.segs) {
+    return h(
+      "span",
+      p.segs
+        .filter((seg) => seg.text !== "")
+        .map((seg) => (seg.changed ? h("mark", { class: "dc-seg" }, seg.text) : seg.text)),
+    );
+  }
+  return p.text ? h("span", p.text) : h("span");
+};
 CellText.props = ["text", "segs"];
 </script>
 

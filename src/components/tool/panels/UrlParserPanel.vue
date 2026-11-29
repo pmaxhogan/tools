@@ -254,6 +254,20 @@ watch(url, (value) => {
   if (exampleActive.value && value !== exampleText) exampleActive.value = false;
 });
 
+/*
+ * Switching to Batch or typing there is the visitor's own state too, so it
+ * ends the example (or the fragment writer below would keep skipping). Sync,
+ * so the restore in onMounted (which runs before `mounted` is set) does not
+ * count as an edit.
+ */
+watch(
+  [batchText, mode],
+  () => {
+    if (mounted.value) exampleActive.value = false;
+  },
+  { flush: "sync" },
+);
+
 watch([url, batchText, mode], () => {
   clearTimeout(debounce);
   debounce = setTimeout(() => {
@@ -268,15 +282,27 @@ watch([url, batchText, mode], () => {
   }, 150);
 });
 
+/*
+ * The example is seeded here in setup, not in onMounted, so the server render
+ * already holds the parts, the query table and the output. Filling it after
+ * hydration grew the island by over a thousand pixels and shoved the page
+ * down (CLS). The server cannot see the fragment, so it always renders the
+ * example; onMounted then swaps in a shared link, or empties the box when the
+ * visitor already dismissed the example this session.
+ */
+if (exampleText) loadExample();
+
 onMounted(() => {
   const frag = readFragment();
   if (frag.opts.mode === "batch") {
+    exampleActive.value = false;
+    url.value = "";
     mode.value = "batch";
     batchText.value = frag.input ?? "";
   } else if (frag.input) {
     url.value = frag.input;
-  } else if (exampleText && !exampleDismissed) {
-    loadExample();
+  } else if (exampleDismissed) {
+    clearExample();
   }
   mounted.value = true;
 });

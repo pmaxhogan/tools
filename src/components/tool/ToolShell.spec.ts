@@ -22,6 +22,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import ToolShell from "./ToolShell.vue";
 import { clearCarriedInput, getCarriedInput, setCarriedInput } from "@/lib/carry-input";
+import { meta as bufferMeta } from "@/tools/buffer-calculator/meta";
+import { meta as dilutionMeta } from "@/tools/dilution-calculator/meta";
+import { meta as halfLifeMeta } from "@/tools/half-life-decay/meta";
 import { meta as hashIdMeta } from "@/tools/hash-identifier/meta";
 import { meta as hmacFullMeta } from "@/tools/hmac-generator/meta";
 import { meta as icsMeta } from "@/tools/ics-inspector/meta";
@@ -749,6 +752,101 @@ describe("ToolShell fields form", () => {
   });
 });
 
+describe("ToolShell examples follow the options", () => {
+  function fieldOf(wrapper: VueWrapper, slug: string, key: string) {
+    return wrapper.find(`#${slug}-field-${key}`);
+  }
+  function valueOf(wrapper: VueWrapper, slug: string, key: string): string | null {
+    const box = fieldOf(wrapper, slug, key);
+    return box.exists() ? (box.element as HTMLInputElement).value : null;
+  }
+  async function mountWith(meta: typeof wasmMeta, slug: string, key: string, value: string) {
+    const wrapper = mount(ToolShell, { props: { meta }, attachTo: document.body });
+    mountedShells.push(wrapper);
+    await waitFor(() => valueOf(wrapper, slug, key) === value, `${key}=${value}`);
+    return wrapper;
+  }
+  async function pick(wrapper: VueWrapper, label: string): Promise<void> {
+    const button = wrapper.findAll("button").find((b) => b.text() === label);
+    if (!button) throw new Error(`no "${label}" segment`);
+    await button.trigger("click");
+    await nextTick();
+  }
+
+  it("opens a link with options but no input on the example for those options", async () => {
+    setFragment("#mode=serial");
+    const wrapper = await mountWith(dilutionMeta, "dilution-calculator", "factor", "1:10");
+    expect(valueOf(wrapper, "dilution-calculator", "C2")).toBeNull();
+    expect(fragmentParams().get("mode")).toBe("serial");
+  });
+
+  it("opens empty rather than override the link's options when no example fits", async () => {
+    setFragment("#mode=solve");
+    const meta = { ...dilutionMeta, examples: dilutionMeta.examples?.filter((e) => e.opts) };
+    const wrapper = mount(ToolShell, { props: { meta }, attachTo: document.body });
+    mountedShells.push(wrapper);
+    await waitFor(() => fieldOf(wrapper, "dilution-calculator", "C2").exists(), "solve boxes");
+    await waitFor(() => wrapper.find('[role="alert"], [role="status"]').exists(), "a run");
+    expect(valueOf(wrapper, "dilution-calculator", "C1")).toBe("");
+    expect(valueOf(wrapper, "dilution-calculator", "factor")).toBeNull();
+    expect(wrapper.find('[aria-label="Clear example"]').exists()).toBe(false);
+  });
+
+  it("follows back to the default mode's example, which leaves the mode out", async () => {
+    const wrapper = await mountWith(dilutionMeta, "dilution-calculator", "C2", "0.1 M");
+    await pick(wrapper, "Serial dilution series");
+    await waitFor(() => valueOf(wrapper, "dilution-calculator", "factor") === "1:10", "serial");
+    await pick(wrapper, "Single dilution (C1V1 = C2V2)");
+    await waitFor(() => valueOf(wrapper, "dilution-calculator", "C2") === "0.1 M", "solve again");
+    expect(fieldOf(wrapper, "dilution-calculator", "factor").exists()).toBe(false);
+  });
+
+  it("follows to an example that pins another option, and hides the other mode's boxes", async () => {
+    const wrapper = await mountWith(halfLifeMeta, "half-life-decay", "remaining", "25%");
+    expect(fieldOf(wrapper, "half-life-decay", "t").exists()).toBe(false);
+    await pick(wrapper, "What is left after a time");
+    await waitFor(() => valueOf(wrapper, "half-life-decay", "t") === "7 d", "the iodine example");
+    expect(fieldOf(wrapper, "half-life-decay", "remaining").exists()).toBe(false);
+    expect((wrapper.get("#isotope").element as HTMLElement).textContent).toContain("Iodine 131");
+  });
+
+  it("follows buffer-calculator to its ratio recipe, and a step edit does not swap it", async () => {
+    const wrapper = await mountWith(bufferMeta, "buffer-calculator", "pKa", "4.76");
+    await pick(wrapper, "Amounts from a target pH");
+    await waitFor(() => valueOf(wrapper, "buffer-calculator", "pH") === "7.4", "the recipe");
+    expect(fieldOf(wrapper, "buffer-calculator", "HA").exists()).toBe(false);
+
+    await wrapper.get("#step").setValue("1");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await nextTick();
+    expect(valueOf(wrapper, "buffer-calculator", "pH")).toBe("7.4");
+    expect(fieldOf(wrapper, "buffer-calculator", "HA").exists()).toBe(false);
+  });
+
+  it("keeps following after a change that had no example of its own", async () => {
+    const meta = {
+      ...dilutionMeta,
+      options: (dilutionMeta.options ?? []).map((spec) =>
+        spec.id === "mode" && spec.kind === "select"
+          ? {
+              ...spec,
+              options: [
+                ...(spec.options ?? []),
+                { value: "check", label: "Check only", synonyms: [] },
+              ],
+            }
+          : spec,
+      ),
+    };
+    const wrapper = await mountWith(meta, "dilution-calculator", "C2", "0.1 M");
+    await pick(wrapper, "Check only");
+    await waitFor(() => !wrapper.find('[aria-label="Clear example"]').exists(), "the chip gone");
+    await pick(wrapper, "Serial dilution series");
+    await waitFor(() => valueOf(wrapper, "dilution-calculator", "factor") === "1:10", "serial");
+    expect(wrapper.find('[aria-label="Clear example"]').exists()).toBe(true);
+  });
+});
+
 /* ------------------------------------------------------------------ *
  * Fixes from the live audit: conditional options, placeholders, the one
  * line input, Esc and Clear with Undo, the stale output under an error,
@@ -939,13 +1037,26 @@ describe("ToolShell audit fixes", () => {
     expect(wrapper.text()).not.toContain("Example input");
     expect(wrapper.find('[data-testid="quick-override"]').exists()).toBe(false);
 
-    // The example is still one click away, and says what it does to the form.
+    // The example is still one click away. Before its run the shell says what
+    // the box does to the form; once the tool's own note on the quick-entry
+    // text arrives, that note speaks for it and the shell's stands down.
     await wrapper.get('[data-testid="quick-example"]').trigger("click");
     await nextTick();
     expect(inputValue(wrapper)).toContain("Filament used: 23.4g");
     expect(wrapper.get('[data-testid="quick-override"]').text()).toContain(
       "takes the place of the options above",
     );
+    await waitFor(() => wrapper.text().includes("from the Quick entry text"), "the tool's note");
+    expect(wrapper.find('[data-testid="quick-override"]').exists()).toBe(false);
+  });
+
+  it("shows only the tool's own note when quick-entry text is junk", async () => {
+    const wrapper = await mountReady(printCostMeta, "Total per gram");
+    await wrapper.get('[data-testid="quick-example"]').trigger("click");
+    await nextTick();
+    await input(wrapper).setValue("just some random notes");
+    await waitFor(() => wrapper.text().includes("fields above were used"), "the tool's note");
+    expect(wrapper.find('[data-testid="quick-override"]').exists()).toBe(false);
   });
 
   it("uses one option column on a phone", async () => {

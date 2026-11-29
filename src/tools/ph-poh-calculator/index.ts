@@ -326,12 +326,20 @@ export function solvePh(input: string, opts?: Partial<PhOpts>): PhResult {
   );
 }
 
+/**
+ * Formats a concentration or constant. Fixed decimals throw the figures of a
+ * small value away (an [H+] of 1.31e-3 printed as 0.001), so everything below
+ * one keeps 3 to 4 significant figures, scientific notation takes over below
+ * 1e-3, and trailing zeros are dropped ("1e-7", not "1.000e-7").
+ */
 function fmt(value: number, decimals: number): string {
   if (!Number.isFinite(value)) return String(value);
   if (value === 0) return "0";
+  const sig = Math.min(4, Math.max(3, decimals + 1));
   const abs = Math.abs(value);
-  if (abs < 1e-3 || abs >= 1e6) return value.toExponential(Math.max(2, decimals));
-  return value.toFixed(decimals);
+  if (abs < 1e-3 || abs >= 1e6) return value.toExponential(sig - 1).replace(/\.?0+e/, "e");
+  if (abs < 1) return String(Number(value.toPrecision(sig)));
+  return String(Number(value.toFixed(decimals)));
 }
 
 function clampDecimals(value: unknown, fallback = 3): number {
@@ -349,8 +357,9 @@ export function run(input: string, opts?: Partial<PhOpts>): Record<string, strin
   const d = clampDecimals(opts?.decimals ?? 3);
 
   const out: Record<string, string> = {
-    pH: r.ph.toFixed(d),
-    pOH: r.poh.toFixed(d),
+    // A 1 M strong acid lands a hair below zero; never print "-0.000".
+    pH: (r.ph + 0).toFixed(d).replace(/^-(0\.?0*)$/, "$1"),
+    pOH: (r.poh + 0).toFixed(d).replace(/^-(0\.?0*)$/, "$1"),
     "[H+]": `${fmt(r.h, d)} mol/L`,
     "[OH-]": `${fmt(r.oh, d)} mol/L`,
     Temperature: `${r.celsius} C`,

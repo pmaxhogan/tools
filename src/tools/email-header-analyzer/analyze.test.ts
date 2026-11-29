@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeHeaders } from "./index";
+import { analyzeHeaders, decodeEncodedWords, run } from "./index";
 import { meta } from "./meta";
 import { ToolError } from "../types";
 
@@ -117,5 +117,52 @@ describe("analyzeHeaders", () => {
     const a = analyzeHeaders(example);
     expect(a.hops.length).toBeGreaterThan(0);
     expect(a.auth.length).toBeGreaterThan(0);
+  });
+});
+
+describe("round 2 fixes", () => {
+  it("decodes RFC 2047 encoded words in subjects and names", () => {
+    expect(decodeEncodedWords("=?UTF-8?B?VXJnZW50OiB2ZXJpZnkgeW91ciBhY2NvdW50?=")).toBe(
+      "Urgent: verify your account",
+    );
+    expect(decodeEncodedWords("=?iso-8859-1?Q?Caf=E9_au_lait?=")).toBe(
+      "Caf" + String.fromCharCode(0xe9) + " au lait",
+    );
+    expect(decodeEncodedWords("=?UTF-8?Q?a?= =?UTF-8?Q?b?= c")).toBe("ab c");
+    expect(decodeEncodedWords("plain =? text")).toBe("plain =? text");
+    const a = analyzeHeaders(
+      "Subject: =?UTF-8?B?VXJnZW50OiB2ZXJpZnkgeW91ciBhY2NvdW50?=\nFrom: =?UTF-8?Q?Bank_Team?= <x@evil.test>",
+    );
+    expect(a.fields.find((f) => f.label === "Subject")?.value).toBe("Urgent: verify your account");
+    expect(a.fields.find((f) => f.label === "From")?.value).toBe("Bank Team <x@evil.test>");
+  });
+
+  it("does not let a decoded display name supply the From address", () => {
+    // "Pay <a@bank.example>" encoded as a display name, then the real address.
+    const name = "=?UTF-8?B?UGF5IDxhQGJhbmsuZXhhbXBsZT4=?=";
+    const a = analyzeHeaders(
+      `From: ${name} <x@evil.test>\nAuthentication-Results: mx.example; dmarc=pass header.from=evil.test`,
+    );
+    expect(a.fromDomain).toBe("evil.test");
+    const report = run(
+      `From: ${name} <x@evil.test>\nAuthentication-Results: mx.example; spf=pass smtp.mailfrom=x@evil.test`,
+      { showRaw: false, section: "auth" },
+    );
+    expect(report).not.toMatch(/From domain:?\s*bank\.example/i);
+  });
+
+  it("matches header.i=@domain to the signature's d= tag", () => {
+    const raw = [
+      "From: a@mailer.evil-sender.example",
+      "Authentication-Results: mx.example; dkim=pass header.i=@mailer.evil-sender.example header.s=s1",
+      "DKIM-Signature: v=1; a=rsa-sha256; d=mailer.evil-sender.example; s=s1; bh=x; b=y",
+    ].join("\n");
+    const a = analyzeHeaders(raw);
+    expect(a.auth[0].domain).toBe("mailer.evil-sender.example");
+    expect(a.auth[0].aligned).toBe(true);
+    const report = run(raw, { showRaw: false, section: "auth" });
+    expect(report).not.toContain("not recorded for this signature");
+    expect(report).not.toContain("no DKIM-Signature header for it");
+    expect(report).toContain("recorded result: pass");
   });
 });

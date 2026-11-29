@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { convertUnit, run } from "./index";
+import { convertExact, convertUnit, run } from "./index";
 
 describe("convertUnit", () => {
   it("converts pressure between hPa, inHg and mmHg", () => {
@@ -49,5 +49,30 @@ describe("convertUnit", () => {
     expect(
       Math.abs(feet(inHg["Pressure altitude"]) - feet(metric["Pressure altitude"])),
     ).toBeLessThan(5);
+  });
+});
+
+describe("round 2 fixes", () => {
+  it("round trips through a canonical value with no drift", () => {
+    // The canonical value is never rounded, so each display comes from it and
+    // returning to hPa shows the number first typed.
+    const hpa = 850;
+    expect(convertUnit("pressure", hpa, "hPa", "inHg")).toBe(25.1);
+    expect(convertUnit("pressure", hpa, "hPa", "mmHg")).toBe(637.6);
+    expect(convertUnit("pressure", hpa, "hPa", "hPa")).toBe(850);
+    expect(
+      convertExact("pressure", convertExact("pressure", 850, "hPa", "inHg"), "inHg", "hPa"),
+    ).toBeCloseTo(850, 9);
+  });
+
+  it("rejects implausible station pressures with a clear message", () => {
+    expect(() => run("", { stationPressure: 1e9 })).toThrow(/outside what this calculator covers/);
+    expect(() => run("", { stationPressure: 10 })).toThrow(/outside what this calculator covers/);
+    expect(() => run("", { stationPressure: 1013.25, pressureUnit: "mmHg" })).toThrow(/outside/);
+    expect(run("", { stationPressure: 1084 })["Pressure altitude"]).toMatch(/-/);
+    expect(
+      run("", { stationPressure: 29.92, pressureUnit: "inHg" })["Pressure altitude"],
+    ).toBeTruthy();
+    expect(run("", { stationPressure: 60 })["Pressure altitude"]).toBeTruthy();
   });
 });

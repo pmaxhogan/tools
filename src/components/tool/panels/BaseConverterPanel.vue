@@ -107,6 +107,11 @@ function onBlur(spec: BaseSpec): void {
   editing.value = null;
 }
 
+function prefixedBase(raw: string): BaseSpec | null {
+  const body = raw.trim().replace(/^[+-]/, "").slice(0, 2).toLowerCase();
+  return BASES.find((b) => b.prefix === body) ?? null;
+}
+
 function onInput(spec: BaseSpec, event: Event): void {
   const raw = (event.target as HTMLInputElement).value;
   editing.value = spec.id;
@@ -117,7 +122,13 @@ function onInput(spec: BaseSpec, event: Event): void {
     failure.value = null;
     return;
   }
-  const result = parseInBase(raw, spec);
+  // A value pasted with its own 0x, 0b or 0o prefix is read in that base when
+  // the row it landed in cannot read it (0b1 typed into hex stays hex).
+  let result = parseInBase(raw, spec);
+  if (!result.ok) {
+    const other = prefixedBase(raw);
+    if (other) result = parseInBase(raw, other);
+  }
   if (result.ok) {
     value.value = result.value;
     failure.value = null;
@@ -187,17 +198,45 @@ function bitOn(bit: number): boolean {
 const focusBit = ref(0);
 const gridEl = ref<HTMLElement | null>(null);
 
+/**
+ * The bit drawn directly under (or over) the focused one. How many bytes share
+ * a line depends on the panel width, so this is read from where the buttons
+ * actually are instead of assumed. Null when there is no line that way.
+ */
+function bitBelowOrAbove(down: boolean): number | null {
+  const buttons = Array.from(gridEl.value?.querySelectorAll<HTMLElement>("[data-bit]") ?? []);
+  const current = buttons.find((b) => b.dataset.bit === String(focusBit.value));
+  if (!current) return null;
+  const from = current.getBoundingClientRect();
+  let best: { bit: number; rowGap: number; drift: number } | null = null;
+  for (const button of buttons) {
+    const rect = button.getBoundingClientRect();
+    const rowGap = down ? rect.top - from.top : from.top - rect.top;
+    if (rowGap < 4) continue;
+    const drift = Math.abs(rect.left - from.left);
+    if (
+      best === null ||
+      rowGap < best.rowGap - 2 ||
+      (Math.abs(rowGap - best.rowGap) <= 2 && drift < best.drift)
+    )
+      best = { bit: Number(button.dataset.bit), rowGap, drift };
+  }
+  return best === null ? null : best.bit;
+}
+
 function onGridKey(event: KeyboardEvent): void {
   const w = gridWidth.value;
   if (w === null) return;
   // Bits are drawn most significant first, so "left" is the higher index.
-  const perRow = 8;
   let next = focusBit.value;
   if (event.key === "ArrowLeft") next += 1;
   else if (event.key === "ArrowRight") next -= 1;
-  else if (event.key === "ArrowUp") next += perRow;
-  else if (event.key === "ArrowDown") next -= perRow;
-  else if (event.key === "Home") next = w - 1;
+  else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+    event.preventDefault();
+    const below = bitBelowOrAbove(event.key === "ArrowDown");
+    if (below === null) return;
+    next = below;
+  } else if (event.key === "Home") next = w - 1;
   else if (event.key === "End") next = 0;
   else return;
   event.preventDefault();
@@ -293,9 +332,19 @@ function parseLinked(raw: string, inputBase: string | undefined): bigint | null 
   return result.ok ? result.value : null;
 }
 
+/** Shown under the custom row when a typed base had to be pulled back into range. */
+const radixNote = ref("");
+
 function onRadix(event: Event): void {
-  const next = Math.floor(Number((event.target as HTMLInputElement).value));
-  if (Number.isFinite(next) && next >= 2 && next <= 62) radix.value = next;
+  const el = event.target as HTMLInputElement;
+  const typed = Math.floor(Number(el.value));
+  const valid = el.value.trim() !== "" && Number.isFinite(typed);
+  const next = valid ? Math.min(62, Math.max(2, typed)) : radix.value;
+  radixNote.value =
+    valid && next === typed ? "" : `Bases run from 2 to 62, so this stays at base ${next}.`;
+  radix.value = next;
+  // The bound value may not have changed, so nothing would re-patch the box.
+  el.value = String(next);
 }
 
 onMounted(() => {
@@ -424,6 +473,14 @@ onMounted(() => {
             :aria-label="`Copy ${spec.label}`"
           />
         </div>
+        <p
+          v-if="spec.id === 'custom' && radixNote"
+          role="status"
+          class="text-xs text-muted-foreground sm:pl-[9.5rem]"
+          data-testid="radix-note"
+        >
+          {{ radixNote }}
+        </p>
         <p
           v-if="failure?.id === spec.id"
           :id="`bc-${spec.id}-error`"

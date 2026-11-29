@@ -19,6 +19,8 @@ import {
   validateField,
   validateFields,
   zoneSynonyms,
+  modernZoneName,
+  dedupeZones,
   type Dialect,
 } from "./fields";
 
@@ -474,5 +476,20 @@ describe("round 2 regressions", () => {
     expect(zoneSynonyms("Asia/Calcutta")).toEqual(["calcutta", "kolkata"]);
     expect(zoneSynonyms("Europe/Kyiv")).toEqual(["kyiv", "kiev"]);
     expect(zoneSynonyms("America/Argentina/Buenos_Aires")).toContain("argentina buenos aires");
+  });
+});
+
+describe("round 3: zone labels", () => {
+  it("names a retired zone by its current spelling", () => {
+    expect(modernZoneName("Asia/Calcutta")).toBe("Asia/Kolkata");
+    expect(modernZoneName("Europe/Kiev")).toBe("Europe/Kyiv");
+    expect(modernZoneName("Europe/Berlin")).toBe("Europe/Berlin");
+  });
+
+  it("keeps only one spelling of a renamed zone", () => {
+    expect(dedupeZones(["Asia/Calcutta", "Asia/Kolkata", "Europe/Kiev"])).toEqual([
+      "Asia/Kolkata",
+      "Europe/Kiev",
+    ]);
   });
 });

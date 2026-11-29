@@ -83,12 +83,13 @@ describe("smartctl tiles", () => {
     expect(s.verdict).toBe("FAILING");
     expect(s.headline).toMatch(/Back up now/);
     expect(tile(s, "ata-5")).toMatchObject({ value: "812", tone: "critical" });
-    expect(tile(s, "ata-197")?.tone).toBe("warn");
+    expect(tile(s, "ata-197")?.tone).toBe("critical");
     expect(tile(s, "ata-199")).toMatchObject({ tone: "warn" });
     expect(tile(s, "ata-199")?.note).toMatch(/cable/);
     expect(tile(s, "temperature")?.tone).toBe("warn");
     expect(tile(s, "wear")).toMatchObject({ value: "8%", tone: "critical" });
-    expect(s.rows.find((r) => r.id === "5")?.tone).toBe("warn");
+    // 812 remapped sectors is a FAILING finding, so the row says so too.
+    expect(s.rows.find((r) => r.id === "5")?.tone).toBe("critical");
     expect(s.rows.find((r) => r.id === "231")?.tone).toBe("critical");
     expect(s.nextSteps[0]).toMatch(/Back up/);
   });
@@ -124,5 +125,69 @@ describe("smartctl tiles", () => {
     expect(hoursToAge(8760 * 2 + 48)).toBe("2 years, 2 days");
     expect(bytesToWritten(5e11)).toBe("500 GB");
     expect(bytesToWritten(1.5e12)).toBe("1.5 TB");
+  });
+});
+
+describe("one rule for verdict, findings and tiles", () => {
+  const ssd = (id: number, name: string, value: string): string =>
+    head +
+    row(5, "Reallocated_Sector_Ct", "0") +
+    row(9, "Power_On_Hours", "16425") +
+    row(id, name, "0", value);
+
+  it.each([
+    [202, "Percent_Lifetime_Remain"],
+    [177, "Wear_Leveling_Count"],
+    [231, "SSD_Life_Left"],
+    [233, "Media_Wearout_Indicator"],
+  ])("flags an SSD with 4%% life left on attribute %i (%s)", (id, name) => {
+    const s = summarizeSmart(ssd(id, name, "004"));
+    expect(s.tiles.find((t) => t.id === "wear")?.tone).toBe("critical");
+    expect(s.verdict).toBe("FAILING");
+    expect(s.findings.length).toBeGreaterThan(0);
+    expect(s.findings.some((f) => f.reason.includes("4%"))).toBe(true);
+  });
+
+  it("matches a worn but not exhausted SSD to WATCH", () => {
+    const s = summarizeSmart(ssd(202, "Percent_Lifetime_Remain", "025"));
+    expect(s.tiles.find((t) => t.id === "wear")?.tone).toBe("warn");
+    expect(s.verdict).toBe("WATCH");
+  });
+
+  it("keeps a healthy SSD healthy", () => {
+    const s = summarizeSmart(ssd(202, "Percent_Lifetime_Remain", "095"));
+    expect(s.tiles.find((t) => t.id === "wear")?.tone).toBe("ok");
+    expect(s.verdict).toBe("HEALTHY");
+  });
+
+  it("gives pending sectors the same tone as the FAILING verdict", () => {
+    const s = summarizeSmart(
+      head + row(5, "Reallocated_Sector_Ct", "0") + row(197, "Current_Pending_Sector", "8"),
+    );
+    expect(s.verdict).toBe("FAILING");
+    expect(s.tiles.find((t) => t.id === "ata-197")?.tone).toBe("critical");
+    expect(s.rows.find((r) => r.id === "197")?.tone).toBe("critical");
+  });
+
+  it("marks the worn attribute row as loudly as its tile", () => {
+    const s = summarizeSmart(ssd(202, "Percent_Lifetime_Remain", "004"));
+    expect(s.rows.find((r) => r.id === "202")?.tone).toBe("critical");
+  });
+
+  it("fails an NVMe drive past its rated endurance on tile and verdict alike", () => {
+    const s = summarizeSmart(
+      NVME.replace(
+        "Percentage Used:                    93%",
+        "Percentage Used:                    104%",
+      ),
+    );
+    expect(s.tiles.find((t) => t.id === "wear")?.tone).toBe("critical");
+    expect(s.verdict).toBe("FAILING");
+  });
+
+  it("keeps a few reallocated sectors at WATCH on both", () => {
+    const s = summarizeSmart(head + row(5, "Reallocated_Sector_Ct", "3"));
+    expect(s.verdict).toBe("WATCH");
+    expect(s.tiles.find((t) => t.id === "ata-5")?.tone).toBe("warn");
   });
 });

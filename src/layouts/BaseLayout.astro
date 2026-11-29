@@ -18,9 +18,11 @@ export interface Props {
    * <main id="main-content">; a tool page points it at the tool itself.
    */
   skipTo?: { href: string; label: string };
+  /** Keep the page out of search results (the 404 page). */
+  noindex?: boolean;
 }
 
-const { title, description, path, jsonLd, ogImage, skipTo } = Astro.props;
+const { title, description, path, jsonLd, ogImage, skipTo, noindex } = Astro.props;
 const skip = skipTo ?? { href: "#main-content", label: "Skip to content" };
 const site = Astro.site ?? new URL("https://tools.maxhogan.dev");
 const canonical = new URL(path ?? Astro.url.pathname, site).href;
@@ -34,6 +36,7 @@ const og = ogImage ? new URL(ogImage, site).href : undefined;
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
     <meta name="description" content={description} />
+    {noindex && <meta name="robots" content="noindex" />}
     <link rel="canonical" href={canonical} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />

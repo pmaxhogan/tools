@@ -34,7 +34,6 @@ import {
 import { ToolError, type SelectOptionSpec, type ToolMeta } from "@/tools/types";
 import {
   formatLossless,
-  formatValue,
   parseDocument,
   readLossless,
   repairJson,
@@ -55,6 +54,7 @@ import {
   type JsonType,
   type TreeRow,
 } from "@/tools/json-formatter/tree";
+import { describeFidelity, inspectLossless } from "@/tools/json-formatter/lossless";
 import { readFragment, writeFragment } from "@/lib/fragment";
 import { formatBytes } from "@/lib/format";
 import { downloadText } from "@/lib/download";
@@ -275,7 +275,10 @@ function evaluate(): void {
       next.value = repaired.value;
       next.hasValue = true;
       next.changes = repaired.changes;
-      next.text = formatValue(repaired.value, {
+      const report = inspectLossless(repaired.tree);
+      next.notes = describeFidelity(report);
+      next.duplicateKeys = report.duplicateKeys;
+      next.text = formatLossless(repaired.tree, {
         style: "format",
         indent: indent.value,
         sortKeys: sortKeys.value,
@@ -333,12 +336,39 @@ function syncFragment(): void {
   writeFragment({ input: exampleActive.value ? undefined : input.value, opts });
 }
 
+/**
+ * Past this many characters live work stops: one parse, format and layout of
+ * a multi megabyte document costs seconds of main thread, and repeating that
+ * on every keystroke freezes the page. The visitor runs it with Format now.
+ */
+const LIVE_LIMIT = 1_000_000;
+const paused = ref(false);
+
+/** Holds live work for a large input, clearing the stale output. True when paused. */
+function holdIfLarge(): boolean {
+  if (input.value.length <= LIVE_LIMIT) {
+    paused.value = false;
+    return false;
+  }
+  clearTimeout(debounce);
+  paused.value = true;
+  outcome.value = { ...EMPTY, inputBytes: input.value.length };
+  return true;
+}
+
+/** The Format now button: one deliberate run, whatever the size. */
+function formatNow(): void {
+  paused.value = false;
+  evaluateNow();
+}
+
 function schedule(): void {
   clearTimeout(debounce);
-  // Typing in a small document should feel instant; a large one is reparsed
+  if (holdIfLarge()) return;
+  // Typing in a small document should feel instant; a larger one is reparsed
   // less eagerly so each keystroke does not cost a full parse.
   const size = input.value.length;
-  const delay = size > 1_000_000 ? 900 : size > 200_000 ? 400 : 120;
+  const delay = size > 200_000 ? 400 : 120;
   debounce = setTimeout(() => {
     evaluate();
     syncFragment();
@@ -381,7 +411,7 @@ function repairInput(): void {
   const previous = input.value;
   try {
     const repaired = repairJson(previous);
-    const written = formatValue(repaired.value, { style: "format", indent: indent.value });
+    const written = formatLossless(repaired.tree, { style: "format", indent: indent.value });
     repairNote.value = { changes: repaired.changes, previous, written };
     exampleActive.value = false;
     input.value = written;
@@ -915,12 +945,28 @@ watch(input, (value) => {
 
 watch([mode, indent, sortKeys], () => {
   if (!mounted.value) return;
+  if (holdIfLarge()) return;
   evaluateNow();
 });
 
 watch(view, () => syncFragment());
 
 /** The first document opens two levels deep; later edits keep what is open. */
+/** The error excerpt box, scrolled so its caret is in view on a narrow screen. */
+const excerptEl = ref<HTMLElement | null>(null);
+watch(
+  () => outcome.value.syntaxError,
+  async (error) => {
+    if (!error) return;
+    await nextTick();
+    const el = excerptEl.value;
+    if (!el) return;
+    const caretColumn = String(error.line).length + 3 + error.caret;
+    const caretPx = caretColumn * charWidth.value;
+    el.scrollLeft = Math.max(0, caretPx - el.clientWidth / 2);
+  },
+);
+
 watch(outcome, (o) => {
   if (!o.hasValue) return;
   if (!treeSeeded) {
@@ -1081,7 +1127,7 @@ onBeforeUnmount(() => {
                   <ClipboardPaste />
                   Paste
                 </Button>
-                <Button variant="ghost" size="sm" @click="open">Open file…</Button>
+                <Button variant="ghost" size="sm" @click="open">Open file...</Button>
                 <Button variant="ghost" size="sm" :disabled="input === ''" @click="clearInput">
                   Clear
                 </Button>
@@ -1096,7 +1142,7 @@ onBeforeUnmount(() => {
               autocapitalize="off"
               autocorrect="off"
               :aria-invalid="outcome.syntaxError ? 'true' : undefined"
-              placeholder="Paste JSON here, or drop a file…"
+              placeholder="Paste JSON here, or drop a file..."
               class="block h-[30rem] max-h-[75vh] min-h-40 w-full resize-y bg-transparent px-3 py-2 font-mono text-[13px] leading-5 outline-none placeholder:text-muted-foreground"
             ></textarea>
           </template>
@@ -1162,6 +1208,7 @@ onBeforeUnmount(() => {
           -->
           <div
             v-if="
+              paused ||
               repairNote ||
               outcome.syntaxError ||
               outcome.toolError ||
@@ -1171,6 +1218,15 @@ onBeforeUnmount(() => {
             "
             class="flex flex-col gap-2 px-3 pt-2"
           >
+            <ErrorBanner
+              v-if="paused"
+              variant="info"
+              title="Large input"
+              :message="`Live formatting is paused for an input this large (${formatBytes(outcome.inputBytes)}) so typing stays responsive. Formatting it can take a few seconds, and the page may not respond until it finishes.`"
+            >
+              <Button size="sm" @click="formatNow">Format now</Button>
+            </ErrorBanner>
+
             <!-- what the Repair button changed -->
             <ErrorBanner
               v-if="repairNote"
@@ -1196,6 +1252,7 @@ onBeforeUnmount(() => {
               <div class="flex flex-col gap-2">
                 <pre
                   v-if="outcome.syntaxError.lineText !== ''"
+                  ref="excerptEl"
                   class="overflow-x-auto rounded-[8px] bg-card px-3 py-2 font-mono text-[13px] leading-5 shadow-[var(--sh-inset)]"
                   aria-hidden="true"
                 ><span class="text-muted-foreground select-none">{{ outcome.syntaxError.line }} | </span>{{ outcome.syntaxError.lineText }}
@@ -1472,7 +1529,7 @@ onBeforeUnmount(() => {
               title="Nothing to format yet"
               hint="Paste JSON on the left, drop a file onto it, or use Open file."
             />
-            <p v-else class="px-1 py-6 text-center text-sm text-muted-foreground">
+            <p v-else-if="!paused" class="px-1 py-6 text-center text-sm text-muted-foreground">
               No output yet: fix the error above, or press Repair.
             </p>
           </div>

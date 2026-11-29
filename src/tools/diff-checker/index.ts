@@ -281,6 +281,20 @@ function computeOpsIgnoringBlanks(
   return { ops, approximate: inner.approximate };
 }
 
+/**
+ * Appends a segment, merging it into the previous one when both have the same
+ * `changed` flag. A side that only gained text on the other side would
+ * otherwise get two unchanged segments in a row ("certs/api" then ".crt;"),
+ * which a renderer draws as two adjacent text nodes, and server rendered HTML
+ * cannot keep two adjacent text nodes apart. Empty text is dropped.
+ */
+function pushSegment(segs: Segment[], text: string, changed: boolean): void {
+  if (text === "") return;
+  const last = segs[segs.length - 1];
+  if (last && last.changed === changed) last.text += text;
+  else segs.push({ text, changed });
+}
+
 /** Intraline segments for one changed pair, or null when the lines share too little. */
 function intralineSegments(
   left: string,
@@ -302,16 +316,16 @@ function intralineSegments(
   for (const change of changes) {
     const length = change.value.length;
     if (change.added) {
-      rightSegs.push({ text: change.value, changed: true });
+      pushSegment(rightSegs, change.value, true);
       rightAt += length;
     } else if (change.removed) {
-      leftSegs.push({ text: change.value, changed: true });
+      pushSegment(leftSegs, change.value, true);
       leftAt += length;
     } else {
       // A shared run takes each side's own spelling, which only differs from
       // the other side's when case is being ignored.
-      leftSegs.push({ text: left.slice(leftAt, leftAt + length), changed: false });
-      rightSegs.push({ text: right.slice(rightAt, rightAt + length), changed: false });
+      pushSegment(leftSegs, left.slice(leftAt, leftAt + length), false);
+      pushSegment(rightSegs, right.slice(rightAt, rightAt + length), false);
       leftAt += length;
       rightAt += length;
       shared += change.value.trim().length;
@@ -943,3 +957,27 @@ export function run(input: string | readonly string[], opts: DiffOpts): string {
 }
 
 export default { run } satisfies ToolLogic<string | readonly string[], string, DiffOpts>;
+
+/* ------------------------------------------------------------------ *
+ * Telling text from binary
+ * ------------------------------------------------------------------ */
+
+/** Characters inspected by `looksBinary`; enough to judge, cheap on huge files. */
+const BINARY_SAMPLE = 8192;
+
+/** U+FFFD, the character a failed UTF-8 decode leaves behind. */
+const REPLACEMENT_CHAR = String.fromCharCode(0xfffd);
+
+/**
+ * True when decoded file text is almost certainly a binary file read as UTF-8:
+ * it holds a NUL character, or more than one in ten of its first characters
+ * are the U+FFFD replacement character a failed decode leaves behind.
+ */
+export function looksBinary(text: string): boolean {
+  const sample = text.slice(0, BINARY_SAMPLE);
+  if (sample.includes("\u0000")) return true;
+  if (sample.length === 0) return false;
+  let replaced = 0;
+  for (const ch of sample) if (ch === REPLACEMENT_CHAR) replaced++;
+  return replaced / sample.length > 0.1;
+}

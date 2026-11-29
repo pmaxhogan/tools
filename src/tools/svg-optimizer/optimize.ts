@@ -330,7 +330,9 @@ export function utf8Length(text: string): number {
 /** Runs SVGO with the panel's switches. Never throws. */
 export function optimizeSvg(source: string, config: SvgPanelConfig): SvgOutcome {
   const input = (source ?? "").trim();
-  const beforeBytes = utf8Length(input);
+  // Measured on the text as given, trailing newline included, so the figure
+  // matches the Source pane header and the size of the file on disk.
+  const beforeBytes = utf8Length(source ?? "");
   const fail = (error: string): SvgOutcome => ({
     ok: false,
     svg: "",
@@ -423,21 +425,52 @@ export function svgToJsx(svg: string): string {
     .replace(/<!DOCTYPE[\s\S]*?>/gi, "")
     .replace(/<!--[\s\S]*?-->/g, "")
     .trim();
-  return body.replace(/<([A-Za-z][\w:.-]*)((?:\s+[^<>]*?)?)(\/?)>/g, (_tag, name, attrs, close) => {
-    const rewritten = String(attrs).replace(
-      /([A-Za-z_:][\w:.-]*)\s*=\s*("([^"]*)"|'([^']*)')/g,
-      (_attr, rawName: string, _quoted: string, dq?: string, sq?: string) => {
-        const value = dq ?? sq ?? "";
-        if (rawName === "style") return `style=${styleToJsx(value)}`;
-        if (/^(data|aria)-/.test(rawName)) return `${rawName}="${value}"`;
-        const jsxName = JSX_RENAMES[rawName] ?? camel(rawName);
-        return /[{}]/.test(value)
-          ? `${jsxName}={${JSON.stringify(value)}}`
-          : `${jsxName}="${value.replace(/"/g, "&quot;")}"`;
-      },
-    );
-    return `<${name}${rewritten}${close ? " /" : ""}>`;
-  });
+  // Text with braces (CSS in a surviving <style>, mostly) would parse as a JSX
+  // expression, so it goes in as a template literal instead. A <style> body is
+  // set aside whole first (CDATA wrappers dropped, since they are XML only),
+  // because CSS may hold ">" or "<" that a text scan would split on. The
+  // placeholder uses NUL, which cannot occur in SVG text.
+  const literal = (text: string): string =>
+    `{\`${text.replace(/[\\`]/g, "\\$&").replace(/\$\{/g, "\\${")}\`}`;
+  const nul = String.fromCharCode(0);
+  const styles: string[] = [];
+  const parked = body.replace(
+    /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+    (_m, open: string, css: string, close: string) => {
+      const plain = css.replace(/<!\[CDATA\[|\]\]>/g, "");
+      if (!plain.trim()) return `${open}${close}`;
+      styles.push(literal(plain));
+      return `${open}${nul}${styles.length - 1}${nul}${close}`;
+    },
+  );
+  // Plain text first, then CDATA text: the other order would wrap twice.
+  const braced = parked.replace(
+    /(^|>)([^<>]*[{}][^<>]*)(?=<)/g,
+    (_m, lead: string, text: string) => `${lead}${literal(text)}`,
+  );
+  const texts = braced.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_m, text: string) => literal(text));
+  const tagged = texts.replace(
+    /<([A-Za-z][\w:.-]*)((?:\s+[^<>]*?)?)(\/?)>/g,
+    (_tag, name, attrs, close) => {
+      const rewritten = String(attrs).replace(
+        /([A-Za-z_:][\w:.-]*)\s*=\s*("([^"]*)"|'([^']*)')/g,
+        (_attr, rawName: string, _quoted: string, dq?: string, sq?: string) => {
+          const value = dq ?? sq ?? "";
+          if (rawName === "style") return `style=${styleToJsx(value)}`;
+          if (/^(data|aria)-/.test(rawName)) return `${rawName}="${value}"`;
+          const jsxName = JSX_RENAMES[rawName] ?? camel(rawName);
+          return /[{}]/.test(value)
+            ? `${jsxName}={${JSON.stringify(value)}}`
+            : `${jsxName}="${value.replace(/"/g, "&quot;")}"`;
+        },
+      );
+      return `<${name}${rewritten}${close ? " /" : ""}>`;
+    },
+  );
+  return tagged.replace(
+    new RegExp(`${nul}(\\d+)${nul}`, "g"),
+    (_m, index: string) => styles[Number(index)] ?? "",
+  );
 }
 
 /** "logo.svg" becomes "logo.min.svg"; a name with no extension gains one. */

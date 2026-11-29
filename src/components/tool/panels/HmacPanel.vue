@@ -63,7 +63,9 @@ interface Computed {
 
 const result = computed<{ ok: Computed } | { error: { message: string; fix?: string } } | null>(
   () => {
-    if (message.value === "" && key.value === "") return null;
+    // An empty message is valid (a bodiless webhook signs zero bytes), so only
+    // a missing key holds the MAC back.
+    if (key.value === "") return null;
     try {
       const base = { key: key.value, algorithm: algorithm.value, keyEncoding: keyEncoding.value };
       const rows = OUTPUTS.map((out) => ({
@@ -103,8 +105,8 @@ const result = computed<{ ok: Computed } | { error: { message: string; fix?: str
 
 const ok = computed(() => (result.value && "ok" in result.value ? result.value.ok : null));
 const error = computed(() => (result.value && "error" in result.value ? result.value.error : null));
-/** An empty key or message on a half filled form is a prompt, not a failure. */
-const waiting = computed(() => message.value === "" || key.value === "");
+/** An empty key on a half filled form is a prompt, not a failure. */
+const waiting = computed(() => key.value === "");
 
 function clearExample(): void {
   exampleActive.value = false;
@@ -149,7 +151,8 @@ watch([algorithm, keyEncoding], () => {
   <div class="flex flex-col gap-5 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] sm:p-6">
     <div class="flex flex-col gap-4 rounded-[10px] bg-secondary p-4 shadow-[var(--sh-inset)]">
       <div class="flex flex-col gap-1.5">
-        <div class="flex flex-wrap items-center gap-2">
+        <!-- min-h holds the row at the chip's height, so the chip appearing after hydration moves nothing -->
+        <div class="flex min-h-7 flex-wrap items-center gap-2">
           <Label for="hmac-message" class="text-xs text-muted-foreground">Message</Label>
           <span
             v-if="exampleActive"
@@ -178,7 +181,11 @@ watch([algorithm, keyEncoding], () => {
         />
         <p class="text-xs text-muted-foreground">
           Every character counts, including a trailing line break. Paste the body exactly as it was
-          sent.
+          sent. An empty message is valid and has its own MAC.
+        </p>
+        <p class="text-xs text-muted-foreground">
+          Line breaks are hashed as a single LF character, because browsers turn a pasted CRLF into
+          LF. A body sent with CRLF line endings has a different MAC than the one shown here.
         </p>
       </div>
 
@@ -232,7 +239,7 @@ watch([algorithm, keyEncoding], () => {
     </div>
 
     <p v-if="!ok && waiting" class="text-sm text-muted-foreground" role="status">
-      Enter a message and a key to see the MAC.
+      Enter a key to see the MAC.
     </p>
     <ErrorBanner v-else-if="error" :message="error.message" :hint="error.fix" />
 

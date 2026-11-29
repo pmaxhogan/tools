@@ -9,7 +9,8 @@ export interface SystemdUnitOpts {
   group: string;
   type: string;
   restart: string;
-  restartSec: number;
+  /** null leaves the RestartSec line out (the form's empty box). */
+  restartSec: number | null;
   wantedBy: string;
   after: string;
   environment: string;
@@ -89,14 +90,16 @@ export function buildUnit(opts: SystemdUnitOpts): string {
   const group = (opts.group ?? "").trim();
   const type = (opts.type ?? "simple").trim() || "simple";
   const restart = (opts.restart ?? "on-failure").trim() || "on-failure";
-  const restartSec = Number.isFinite(opts.restartSec) ? opts.restartSec : 5;
+  // null is the form's "box left empty": the line is left out entirely.
+  const restartSec =
+    opts.restartSec === null ? null : Number.isFinite(opts.restartSec) ? opts.restartSec : 5;
   const wantedBy = (opts.wantedBy ?? "multi-user.target").trim() || "multi-user.target";
   const after = (opts.after ?? "network-online.target").trim() || "network-online.target";
   const envLines = parseEnvironment(opts.environment);
 
   // A unit that systemd refuses to load is worse than no unit, so the values
   // systemd is strict about are checked here instead of written out verbatim.
-  if (!(restartSec >= 0)) {
+  if (restartSec !== null && !(restartSec >= 0)) {
     throw new ToolError(
       "bad-restart-sec",
       `RestartSec cannot be negative (got ${restartSec}).`,
@@ -146,7 +149,7 @@ export function buildUnit(opts: SystemdUnitOpts): string {
   serviceLines.push(`ExecStart=${exec}`);
   if (execStop) serviceLines.push(`ExecStop=${execStop}`);
   serviceLines.push(`Restart=${restart}`);
-  serviceLines.push(`RestartSec=${restartSec}`);
+  if (restartSec !== null) serviceLines.push(`RestartSec=${restartSec}`);
   const picked =
     typeof opts.hardeningList === "string"
       ? opts.hardeningList

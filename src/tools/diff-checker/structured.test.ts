@@ -7,6 +7,7 @@ import {
   foldRows,
   formatValue,
   hasSeparator,
+  looksBinary,
   run,
   SEPARATOR,
   splitDocuments,
@@ -108,6 +109,34 @@ describe("diff-checker: diffDocuments", () => {
     expect(row.rightSegs!.map((s) => s.text).join("")).toBe("the quick red fox");
     expect(row.leftSegs!.filter((s) => s.changed).map((s) => s.text)).toEqual(["brown"]);
     expect(row.rightSegs!.filter((s) => s.changed).map((s) => s.text)).toEqual(["red"]);
+  });
+
+  it("never emits two adjacent segments of the same kind", () => {
+    const pairs: [string, string, "words" | "chars"][] = [
+      [
+        "ssl_certificate /etc/ssl/certs/api.crt;",
+        "ssl_certificate /etc/ssl/certs/api-2024.crt;",
+        "words",
+      ],
+      ["worker_processes 4;", "worker_processes 8;", "words"],
+      ["the quick brown fox", "the quick red fox jumps", "words"],
+      ["color: #ff0000;", "color: #ff0080;", "chars"],
+      ["abcdef", "abXcdYef", "chars"],
+    ];
+    for (const [a, b, intraline] of pairs) {
+      const { rows } = diffDocuments(a, b, { intraline });
+      for (const segs of [rows[0].leftSegs!, rows[0].rightSegs!]) {
+        for (let i = 1; i < segs.length; i++) {
+          expect(segs[i].changed, `${a} -> ${b}`).not.toBe(segs[i - 1].changed);
+        }
+        expect(segs.every((s) => s.text !== "")).toBe(true);
+      }
+      expect(rows[0].leftSegs!.map((s) => s.text).join("")).toBe(a);
+      expect(rows[0].rightSegs!.map((s) => s.text).join("")).toBe(b);
+    }
+    // The example row QA saw: the original side is one unchanged run.
+    const { rows } = diffDocuments(pairs[0][0], pairs[0][1]);
+    expect(rows[0].leftSegs).toEqual([{ text: pairs[0][0], changed: false }]);
   });
 
   it("character intraline narrows to the edited characters", () => {
@@ -333,5 +362,19 @@ describe("diff-checker: diffInline and diffSemantic", () => {
     expect(diffSemantic("a: 1\nb: 2", "b: 2\na: 1", "yaml")).toEqual([]);
     expect(formatValue(undefined)).toBe("undefined");
     expect(formatValue({ x: 1 })).toBe('{"x":1}');
+  });
+});
+
+describe("diff-checker: looksBinary", () => {
+  const R = String.fromCharCode(0xfffd);
+  it("flags NUL bytes and heavy replacement characters, not ordinary text", () => {
+    const nul = String.fromCharCode(0);
+    expect(looksBinary(`${nul}${String.fromCharCode(1, 2)}${R}${R}${nul}\nA${nul}`)).toBe(true);
+    expect(looksBinary(`plain text with one ${nul} byte`)).toBe(true);
+    expect(looksBinary(`${R}${R}${R}ab`)).toBe(true);
+    expect(looksBinary("")).toBe(false);
+    expect(looksBinary("plain text\nwith lines\n")).toBe(false);
+    const accents = String.fromCodePoint(0xe9, 0x20, 0x4e2d, 0x6587, 0x20, 0x1f600);
+    expect(looksBinary(`caf${accents} one stray ${R} in a long enough line`)).toBe(false);
   });
 });

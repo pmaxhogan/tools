@@ -101,7 +101,16 @@ describe("LineSorterPanel", () => {
       const w = await open(`#i=${evil}%0Ab&f=(a%2B)%2B%24&fr=true`);
       expect(posted.length).toBeGreaterThan(0);
       expect(w.text()).toContain("Filtering");
-      vi.advanceTimersByTime(7000);
+      // While the linked pattern runs, the box must not show the server
+      // rendered example's result as if it were the answer, and nothing may
+      // copy or download it.
+      expect(result(w)).toBe("");
+      const copy = w.findAll("button").find((b) => b.text() === "Copy");
+      expect(copy!.attributes("disabled")).toBeDefined();
+      vi.advanceTimersByTime(1500);
+      await nextTick();
+      expect(w.text()).not.toContain("took too long");
+      vi.advanceTimersByTime(1000);
       await nextTick();
       expect(terminated).toBeGreaterThan(0);
       expect(w.text()).toContain("took too long");

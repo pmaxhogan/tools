@@ -912,9 +912,9 @@ async function handleModelAsset(
  * answers first; this only adds what it cannot do on a miss:
  *
  *  - a page shaped path with capitals in it (/Voltage-Divider, or
- *    /category/Electronics as the breadcrumb prints it) is redirected to its
- *    lower case spelling when that one exists, since every real page is lower
- *    case;
+ *    /category/Electronics as the breadcrumb prints it) is redirected in one
+ *    301 to its lower case spelling, with the trailing slash when that is the
+ *    form the store serves, since every real page is lower case;
  *  - any other miss on a page shaped path gets the site's own 404 page
  *    (src/pages/404.astro, built to /404.html) instead of an empty body, still
  *    with a 404 status.
@@ -933,9 +933,21 @@ async function servePage(request: Request, url: URL, env: Env): Promise<Response
 
   const lower = path.toLowerCase();
   if (lower !== path) {
-    const target = new URL(lower + url.search, url.origin);
-    const probe = await env.ASSETS.fetch(new Request(target.toString(), { method: "HEAD" }));
-    if (probe.status !== 404) return Response.redirect(target.toString(), 301);
+    // Probe both spellings the asset store might use (it redirects /slug to
+    // /slug/ itself) and send the visitor straight to the one that serves a
+    // page, so a wrong-case address costs one redirect instead of two.
+    // Anything else the store answers (its own redirect) still beats a 404.
+    const candidates = lower.endsWith("/") ? [lower] : [lower + "/", lower];
+    let fallback: string | undefined;
+    for (const candidate of candidates) {
+      const target = new URL(candidate + url.search, url.origin).toString();
+      const probe = await env.ASSETS.fetch(
+        new Request(target, { method: "HEAD", redirect: "manual" }),
+      );
+      if (probe.status === 200) return Response.redirect(target, 301);
+      if (probe.status !== 404 && fallback === undefined) fallback = target;
+    }
+    if (fallback !== undefined) return Response.redirect(fallback, 301);
   }
 
   // The asset store may serve the built file at either spelling, depending on

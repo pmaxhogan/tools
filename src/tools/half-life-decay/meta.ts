@@ -43,6 +43,7 @@ export const meta: ToolMeta = {
     },
     {
       key: "t",
+      visibleWhen: { option: "mode", equals: "remaining" },
       label: "Elapsed time",
       placeholder: "11400 y",
       hint: "For what is left after a time.",
@@ -57,6 +58,7 @@ export const meta: ToolMeta = {
     },
     {
       key: "remaining",
+      visibleWhen: { option: "mode", equals: "time" },
       label: "Remaining amount or percent",
       placeholder: "25%",
       hint: "For how long to reach a level.",

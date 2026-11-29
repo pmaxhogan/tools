@@ -64,6 +64,24 @@ describe("CodePane", () => {
     outOfRange.unmount();
   });
 
+  it("dims a stale result, says so, and turns Copy and Download off", () => {
+    const wrapper = pane({ modelValue: "old", readonly: true, filename: "o.txt", stale: true });
+    expect(wrapper.get('[data-testid="code-pane-stale"]').text()).toBe(
+      "This result is from the earlier input.",
+    );
+    const copy = wrapper.findAll("button").find((b) => b.text() === "Copy")!;
+    const download = wrapper.findAll("button").find((b) => b.text() === "Download")!;
+    expect(copy.attributes("disabled")).toBeDefined();
+    expect(download.attributes("disabled")).toBeDefined();
+    wrapper.unmount();
+
+    const fresh = pane({ modelValue: "new", readonly: true, filename: "o.txt" });
+    expect(fresh.find('[data-testid="code-pane-stale"]').exists()).toBe(false);
+    const freshCopy = fresh.findAll("button").find((b) => b.text() === "Copy")!;
+    expect(freshCopy.attributes("disabled")).toBeUndefined();
+    fresh.unmount();
+  });
+
   it("is read only without a file picker when readonly", () => {
     const wrapper = pane({ modelValue: "out", readonly: true, filename: "out.txt" });
     expect(wrapper.get("textarea").attributes("readonly")).toBeDefined();

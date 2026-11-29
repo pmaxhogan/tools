@@ -480,7 +480,9 @@ export function run(input: string, opts: JsonToolsOpts): JsonToolsResult {
         sortKeys: wantsSortedKeys(opts),
       });
     case "repair":
-      return formatValue(repairJson(raw).value, {
+      // The repaired lexeme tree, not a parsed value: whatever was already
+      // valid keeps its exact number text, key order and duplicates.
+      return formatLossless(repairJson(raw).tree, {
         style: "format",
         indent: opts.indent,
         sortKeys: wantsSortedKeys(opts),

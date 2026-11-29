@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { OptionSpec } from "../tools/types";
+import type { OptionSpec, ToolExample } from "../tools/types";
 import {
+  exampleIndexForFragment,
   exampleIndexForOpts,
   examplePaneTexts,
   exampleOptsToState,
   hasExampleText,
   inputPlaceholderFor,
   isTextLike,
+  modeOptionKeys,
   pickExample,
   quickEntryPlaceholder,
   type ExampleMeta,
@@ -225,6 +227,8 @@ describe("inputPlaceholderFor", () => {
   });
 });
 
+const MODE: ReadonlySet<string> = new Set(["mode"]);
+
 describe("exampleIndexForOpts", () => {
   const examples = [
     { label: "Format it", input: "{}", opts: { mode: "format" } },
@@ -245,7 +249,80 @@ describe("exampleIndexForOpts", () => {
   });
 
   it("returns -1 when no other example fits", () => {
-    expect(exampleIndexForOpts(examples, options, { mode: "format" }, 0, ["mode"])).toBe(-1);
+    const two = examples.slice(0, 2);
+    expect(exampleIndexForOpts(two, options, { mode: "format" }, 0, ["mode"])).toBe(-1);
     expect(exampleIndexForOpts([], options, { mode: "format" }, 0, ["mode"])).toBe(-1);
+  });
+
+  it("goes back to the example that leaves the default mode out", () => {
+    const modes = [
+      { label: "Default mode", input: "{}" },
+      { label: "Minify it", input: "[1, 2]", opts: { mode: "minify" } },
+    ];
+    expect(exampleIndexForOpts(modes, options, { mode: "format" }, 1, ["mode"], MODE)).toBe(0);
+    // Without knowing that "mode" is a mode, the strict rule alone finds none.
+    expect(exampleIndexForOpts(modes, options, { mode: "format" }, 1, ["mode"])).toBe(-1);
+  });
+
+  it("follows a mode change to an example that also pins a second option", () => {
+    const pinned = [
+      { label: "Default mode", input: "{}" },
+      { label: "Minify wide", input: "[1, 2]", opts: { mode: "minify", indent: "8" } },
+    ];
+    expect(
+      exampleIndexForOpts(pinned, options, { mode: "minify", indent: 2 }, 0, ["mode"], MODE),
+    ).toBe(1);
+  });
+
+  it("never swaps the example over an edit to a non-mode option an example pins", () => {
+    const pinned = [
+      { label: "Slow", input: "{}", opts: { mode: "minify", quality: "50" } },
+      { label: "Fast", input: "[1]", opts: { mode: "format", quality: "60" } },
+    ];
+    expect(
+      exampleIndexForOpts(pinned, options, { mode: "minify", quality: 60 }, 0, ["quality"], MODE),
+    ).toBe(-1);
+  });
+
+  it("prefers an example whose every option already matches", () => {
+    const both: ToolExample[] = [
+      { label: "Minify wide", input: "[1]", opts: { mode: "minify", indent: "8" } },
+      { label: "Minify", input: "[2]", opts: { mode: "minify" } },
+    ];
+    expect(exampleIndexForOpts(both, options, { mode: "minify", indent: 2 }, -1, ["mode"])).toBe(1);
+  });
+});
+
+describe("modeOptionKeys", () => {
+  it("collects the options a field's visibleWhen reads, plus one named mode", () => {
+    const keys = modeOptionKeys({
+      options,
+      fields: [
+        { key: "a", label: "A", visibleWhen: { option: "header", equals: true } },
+        { key: "b", label: "B" },
+      ],
+    });
+    expect([...keys].sort()).toEqual(["header", "mode"]);
+  });
+});
+
+describe("exampleIndexForFragment", () => {
+  const examples = [
+    { label: "Default mode", input: "{}" },
+    { label: "Minify it", input: "[1, 2]", opts: { mode: "minify" } },
+  ];
+
+  it("picks the example for the link's options", () => {
+    expect(exampleIndexForFragment(examples, options, { mode: "minify" })).toBe(1);
+    expect(exampleIndexForFragment(examples, options, { mode: "format" })).toBe(0);
+  });
+
+  it("ignores link options no example names", () => {
+    expect(exampleIndexForFragment(examples, options, { indent: 6 })).toBe(0);
+  });
+
+  it("returns -1 rather than override the link's options", () => {
+    const onlyMinify = examples.slice(1);
+    expect(exampleIndexForFragment(onlyMinify, options, { mode: "format" })).toBe(-1);
   });
 });

@@ -8,7 +8,7 @@
  * The unit text comes from buildUnit / buildTimer through
  * src/tools/systemd-unit-builder/builder.ts; nothing here formats a unit.
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { OptionSpec, ToolMeta } from "@/tools/types";
 import {
   DEFAULT_FORM,
@@ -181,7 +181,12 @@ onMounted(() => {
   } else {
     usePreset("node");
   }
-  mounted = true;
+  // Only a real edit writes the fragment. The form watcher fires once for the
+  // load above during the next flush; arming after it keeps a plain visit's
+  // URL clean.
+  void nextTick(() => {
+    mounted = true;
+  });
 });
 
 onBeforeUnmount(() => {

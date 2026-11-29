@@ -167,7 +167,15 @@ describe("run", () => {
   });
 
   it("honors the decimal places option", () => {
+    const out = run("N2 + H2 -> NH3\nN2: 1 mol\nH2: 2.5 mol", { decimals: 2 });
+    expect(out["Theoretical yield: NH3"]).toMatch(/^1\.67 mol, /);
+  });
+
+  it("keeps significant figures below one mol instead of rounding them away", () => {
+    // The extent is 0.04476 mol: two fixed decimals used to print it as 0.04.
     const out = run(RUST, { decimals: 2 });
-    expect(out["Reaction extent"]).toBe("0.04 mol of reaction as written");
+    expect(out["Reaction extent"]).toBe("0.0448 mol of reaction as written");
+    const small = run("HCl + NaOH -> NaCl + H2O\nHCl: 0.0365 g\nNaOH: 5 g", { decimals: 4 });
+    expect(small["Reaction extent"]).toBe("0.001001 mol of reaction as written");
   });
 });

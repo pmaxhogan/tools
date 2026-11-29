@@ -156,6 +156,12 @@ describe("run", () => {
     expect(out["Safety"]).toContain("add the acid to the water");
   });
 
+  it("keeps significant figures on a small stock volume", () => {
+    // 0.5 mmol from a 12 M stock is 0.04167 mL: two fixed decimals printed 0.04.
+    const out = run("C1=12 M, C2=0.05 M, V2=10 mL", { decimals: 2 });
+    expect(out["V1 (stock volume)"]).toBe("0.0417 mL");
+  });
+
   it("checks all four values when they are all given", () => {
     const out = run("C1=2 M, V1=5 mL, C2=0.1 M, V2=100 mL");
     expect(out["Consistency check"]).toContain("they agree");

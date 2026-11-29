@@ -136,3 +136,30 @@ describe("svg-optimizer panel engine", () => {
     expect(optimizedFileName("")).toBe("image.min.svg");
   });
 });
+
+describe("round 2 fixes", () => {
+  it("wraps surviving <style> CSS so the JSX stays valid", () => {
+    const jsx = svgToJsx(
+      '<svg xmlns="http://www.w3.org/2000/svg"><defs><style>.a{fill:#ff0000;}</style></defs><path class="a" d="M0 0h1"/></svg>',
+    );
+    expect(jsx).toContain("<style>{`.a{fill:#ff0000;}`}</style>");
+    expect(jsx).toContain('className="a"');
+    const cdata = svgToJsx("<svg><style><![CDATA[.b{stroke:red}]]></style></svg>");
+    expect(cdata).toContain("<style>{`.b{stroke:red}`}</style>");
+    const child = svgToJsx("<svg><style><![CDATA[.a>.b{fill:red}]]></style></svg>");
+    expect(child).toBe("<svg><style>{`.a>.b{fill:red}`}</style></svg>");
+    expect(svgToJsx("<svg><text>{x}</text></svg>")).toBe("<svg><text>{`{x}`}</text></svg>");
+    expect(svgToJsx("<svg><text><![CDATA[a{b}]]></text></svg>")).toBe(
+      "<svg><text>{`a{b}`}</text></svg>",
+    );
+    expect(svgToJsx("<svg><style>.c{content:`${x}`}</style></svg>")).toContain(
+      "{`.c{content:\\`\\${x}\\`}`}",
+    );
+  });
+
+  it("counts the source bytes exactly as given, trailing newline included", () => {
+    const text = `${SVG}\n`;
+    const out = optimizeSvg(text, presetConfig("balanced"));
+    expect(out.beforeBytes).toBe(new TextEncoder().encode(text).length);
+  });
+});

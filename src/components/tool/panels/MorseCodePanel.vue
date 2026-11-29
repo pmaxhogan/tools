@@ -278,6 +278,17 @@ function stop(): void {
   lightOn.value = false;
 }
 
+const rootEl = ref<HTMLElement | null>(null);
+
+/**
+ * Stop disables itself the moment it is used, which would drop keyboard focus
+ * to the page, so focus is handed to the play button first.
+ */
+function stopFromButton(): void {
+  rootEl.value?.querySelector<HTMLElement>('[data-testid="play"]')?.focus();
+  stop();
+}
+
 function downloadWav(): void {
   if (timeline.value.tones.length === 0) return;
   const bytes = renderWav(timeline.value, { frequency: frequency.value });
@@ -423,7 +434,10 @@ function setSlider(target: "wpm" | "effective" | "frequency", value: number[] | 
 </script>
 
 <template>
-  <div class="flex flex-col gap-5 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] sm:p-6">
+  <div
+    ref="rootEl"
+    class="flex flex-col gap-5 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] sm:p-6"
+  >
     <!-- the two boxes -->
     <div class="grid gap-4 lg:grid-cols-2">
       <div
@@ -563,7 +577,7 @@ function setSlider(target: "wpm" | "effective" | "frequency", value: number[] | 
           <Play v-else class="size-4" aria-hidden="true" />
           {{ playState === "playing" ? "Pause" : playState === "paused" ? "Resume" : "Play" }}
         </Button>
-        <Button variant="outline" :disabled="playState === 'idle'" @click="stop">
+        <Button variant="outline" :disabled="playState === 'idle'" @click="stopFromButton">
           <Square class="size-4" aria-hidden="true" />
           Stop
         </Button>
@@ -677,7 +691,7 @@ function setSlider(target: "wpm" | "effective" | "frequency", value: number[] | 
         <Button variant="ghost" size="sm" :disabled="!presses.length" @click="endKeying"
           >New word</Button
         >
-        <p class="min-w-0 flex-1 text-xs text-muted-foreground">
+        <p class="min-w-0 basis-full text-xs text-muted-foreground sm:flex-1 sm:basis-0">
           Press and hold with the mouse, a finger, or Space while the key has focus. At
           {{ wpm }} WPM a press under {{ ditMs * 2 }} ms is a dot, a pause of {{ ditMs * 2 }} ms
           ends the letter, and {{ ditMs * 5 }} ms ends the word. Lower the speed if that is too

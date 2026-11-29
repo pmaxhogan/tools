@@ -135,6 +135,74 @@ describe("large inputs", () => {
     expect(areas(w)[1]!.value.length).toBeLessThan(100);
     // Nothing that large is written to the address bar either.
     expect(window.location.hash.length).toBeLessThan(200);
+    // The old result is marked stale and cannot be copied as if it were new.
+    expect(w.find('[data-testid="code-pane-stale"]').exists()).toBe(true);
+    const copies = w.findAll("button").filter((b) => b.text() === "Copy");
+    expect(copies[1]!.attributes("disabled")).toBeDefined();
+  });
+
+  it("formats a large script in a worker with progress and Cancel", async () => {
+    const posted: unknown[] = [];
+    const instances: FakeWorker[] = [];
+    class FakeWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      terminated = false;
+      constructor() {
+        instances.push(this);
+      }
+      postMessage(message: unknown): void {
+        posted.push(message);
+      }
+      terminate(): void {
+        this.terminated = true;
+      }
+      reply(data: unknown): void {
+        this.onmessage?.({ data } as MessageEvent);
+      }
+    }
+    vi.stubGlobal("Worker", FakeWorker);
+    try {
+      const w = await open(
+        SqlFormatterPanel,
+        sqlMeta,
+        new URLSearchParams({ i: "select 1" }).toString(),
+      );
+      await w.get("textarea").setValue("select 1;\n".repeat(21000));
+      await settle();
+      const convert = w.findAll("button").find((b) => b.text() === "Convert now")!;
+      await convert.trigger("click");
+      await settle();
+      expect(instances).toHaveLength(1);
+      expect(posted).toHaveLength(1);
+      expect(w.find('[data-testid="sql-busy"]').exists()).toBe(true);
+      expect(w.text()).toContain("Formatting. This result is from the earlier input.");
+
+      const id = (posted[0] as { id: number }).id;
+      instances[0]!.reply({ id, progress: { done: 2, total: 5 } });
+      await settle();
+      expect(w.text()).toContain("2 of 5 batches");
+
+      const cancel = w.findAll("button").find((b) => b.text() === "Cancel")!;
+      await cancel.trigger("click");
+      await settle();
+      expect(instances[0]!.terminated).toBe(true);
+      expect(w.find('[data-testid="sql-busy"]').exists()).toBe(false);
+      expect(w.text()).toContain("Formatting canceled");
+
+      // Formatting again finishes and the result is no longer stale.
+      const again = w.findAll("button").find((b) => b.text() === "Format again")!;
+      await again.trigger("click");
+      await settle();
+      const second = (posted[1] as { id: number }).id;
+      instances[1]!.reply({ id: second, result: "SELECT\n  1;" });
+      await settle();
+      expect(areas(w)[1]!.value).toBe("SELECT\n  1;");
+      expect(w.find('[data-testid="code-pane-stale"]').exists()).toBe(false);
+      expect(w.find('[data-testid="sql-busy"]').exists()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("renders the example and its result before mount, so hydration does not shift", () => {

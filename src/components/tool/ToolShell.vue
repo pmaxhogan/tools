@@ -24,7 +24,9 @@ import { ToolError, type ToolLogic } from "@/tools/types";
 import { loaders } from "@/tools/loaders";
 import { coerceOpts, readFragment, withoutSensitiveOpts, writeFragment } from "@/lib/fragment";
 import {
+  exampleIndexForFragment,
   exampleIndexForOpts,
+  modeOptionKeys,
   examplePaneTexts,
   exampleOptsToState,
   hasExampleText,
@@ -164,6 +166,8 @@ const optionsPending = ref(false);
 const textExamples: ToolExample[] = isTextLike(props.meta.input)
   ? (props.meta.examples ?? []).filter((example) => hasExampleText(props.meta, example))
   : [];
+/** The options an example follows across in its looser, mode-only way. */
+const exampleModeKeys = modeOptionKeys(props.meta);
 type FileExample = ToolExample & { file: string };
 const fileExamples: FileExample[] = (props.meta.examples ?? []).filter(
   (example): example is FileExample => example.file !== undefined,
@@ -229,6 +233,19 @@ function segmentedWidth(spec: SelectOptionSpec): number {
 /** One column on a phone, where two would wrap every label to three lines. */
 const OPTION_GRID = "grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4";
 
+/**
+ * Whether the tool's own output says how it read the quick-entry text (a
+ * "Quick entry" row). It knows whether the text was used or ignored as junk,
+ * so the shell's generic "this box takes the place of the options" notice
+ * stands down rather than contradict it.
+ */
+const toolNotesQuickEntry = computed(
+  () =>
+    output.value !== null &&
+    typeof output.value === "object" &&
+    Object.prototype.hasOwnProperty.call(output.value, "Quick entry"),
+);
+
 /** True while the box still holds exactly the example text the shell put there. */
 const exampleActive = ref(false);
 const exampleIndex = ref(0);
@@ -238,6 +255,12 @@ let appliedExamplePanes: string[] = [];
 let appliedExampleOpts: Record<string, unknown> = {};
 /** Option state from before the example landed, so clearing restores it. */
 let optsBeforeExample: Record<string, unknown> | null = null;
+/**
+ * True while the box still holds the text the shell last put there, even after
+ * an option change found no example for itself and the chip went away. A later
+ * option change that does have an example then still follows to it.
+ */
+let exampleFollowable = false;
 
 /** The example picker, when a tool ships more than one worked example. */
 const exampleSpec: SelectOptionSpec = {
@@ -564,14 +587,18 @@ watch(input, (value) => {
   if (value && fileBytes.value) clearFileState();
   // Typing again after a Clear means the old text is no longer wanted back.
   if (value && !restoring) cleared.value = null;
-  if (exampleActive.value && value !== appliedExampleInput) exampleActive.value = false;
+  if (value !== appliedExampleInput) {
+    exampleActive.value = false;
+    exampleFollowable = false;
+  }
   scheduleRun();
 });
 watch(
   panes,
   (value) => {
-    if (exampleActive.value && value.some((pane, index) => pane !== appliedExamplePanes[index])) {
+    if (value.some((pane, index) => pane !== appliedExamplePanes[index])) {
       exampleActive.value = false;
+      exampleFollowable = false;
     }
     if (value.some(Boolean) && !restoring) cleared.value = null;
     scheduleRun();
@@ -581,7 +608,7 @@ watch(
 watch(
   opts,
   () => {
-    if (exampleActive.value && !optsMatchExample()) followOrEndExample();
+    if ((exampleActive.value || exampleFollowable) && !optsMatchExample()) followOrEndExample();
     if (regenerateMode === "manual" && output.value !== null) {
       // The output is random and precious (a key pair): an option edit must
       // not replace what the visitor may already have copied. Only the
@@ -601,7 +628,10 @@ watch(
  * tool ships an example for the options as they now stand (the visitor flipped
  * a mode), the box follows to that one, so the suggestion keeps demonstrating
  * what is selected instead of raising an error against the shell's own text.
- * Otherwise the example simply stops being "the example".
+ * The new example's other options (a preset it pins) come along, and options
+ * only the old example set go back to what they were before any example.
+ * Otherwise the chip goes, but the text is still the shell's, so a later
+ * change that does have an example follows to it.
  */
 function followOrEndExample(): void {
   const current = opts.value;
@@ -610,17 +640,34 @@ function followOrEndExample(): void {
     textExamples,
     props.meta.options,
     current,
-    exampleIndex.value,
+    exampleActive.value ? exampleIndex.value : -1,
     changed,
+    exampleModeKeys,
   );
   const example = next >= 0 ? textExamples[next] : undefined;
   if (!example) {
     exampleActive.value = false;
+    appliedExampleOpts = { ...current };
     return;
   }
+  const previous = textExamples[exampleIndex.value];
+  const wanted = exampleOptsToState(example, props.meta.options);
+  const merged: Record<string, unknown> = { ...current };
+  for (const key of Object.keys(previous ? exampleOptsToState(previous, props.meta.options) : {})) {
+    if (!(key in wanted) && !changed.includes(key) && optsBeforeExample && key in optsBeforeExample)
+      merged[key] = optsBeforeExample[key];
+  }
+  Object.assign(merged, wanted);
+  for (const key of changed) merged[key] = current[key];
+  // Back to an untouched example after the stale text was written to the URL:
+  // syncFragment skips an active example, so the old link is cleared here.
+  if (!exampleActive.value) writeFragment({ opts: {} });
   exampleIndex.value = next;
+  exampleActive.value = true;
+  exampleFollowable = true;
   appliedExampleInput = example.input ?? "";
-  appliedExampleOpts = { ...current };
+  appliedExampleOpts = merged;
+  opts.value = { ...merged };
   if (multi) {
     appliedExamplePanes = examplePaneTexts(props.meta, example);
     panes.value = [...appliedExamplePanes];
@@ -641,6 +688,7 @@ function applyExample(index: number) {
   };
   // Set before writing the refs so the watchers above see an active example.
   exampleActive.value = true;
+  exampleFollowable = true;
   opts.value = { ...appliedExampleOpts };
   if (multi) {
     appliedExamplePanes = examplePaneTexts(props.meta, example);
@@ -658,6 +706,7 @@ function selectExample(value: string) {
 function clearExample() {
   dismissedExamples.add(props.meta.slug);
   exampleActive.value = false;
+  exampleFollowable = false;
   exampleIndex.value = 0;
   appliedExampleInput = "";
   appliedExamplePanes = [];
@@ -824,10 +873,11 @@ onMounted(async () => {
   // Sensitive ids are stripped before coercion, not after: `coerceOpts` only
   // drops ids the tool does not declare, and a sensitive one is declared, so
   // a hand-crafted link would otherwise pre-fill a password box.
-  Object.assign(
-    opts.value,
-    coerceOpts(props.meta.options, withoutSensitiveOpts(props.meta.options, frag.opts)),
+  const fragmentOpts = coerceOpts(
+    props.meta.options,
+    withoutSensitiveOpts(props.meta.options, frag.opts),
   );
+  Object.assign(opts.value, fragmentOpts);
 
   // A shared link always wins over an example, and a shared shorthand has to
   // be visible, so a fragment input opens a collapsed quick-entry box.
@@ -843,7 +893,16 @@ onMounted(async () => {
     // controls and already produce a result, and text in the box overrides
     // them, so a preloaded example left the whole form dead until someone
     // noticed the chip and cleared it. The box offers "Load example" instead.
-    if (example && !quickEntry) applyExample(textExamples.indexOf(example));
+    // A link with options but no input ("#mode=serial") opens on the example
+    // for those options, or on none: an example's options never replace the
+    // ones the link asked for.
+    if (example && !quickEntry) {
+      const index =
+        Object.keys(fragmentOpts).length > 0
+          ? exampleIndexForFragment(textExamples, props.meta.options, fragmentOpts)
+          : textExamples.indexOf(example);
+      if (index >= 0) applyExample(index);
+    }
   }
   examplePending.value = false;
 
@@ -1111,7 +1170,7 @@ function onFiles(files: File[]) {
             {{ quickEntry.hint }}
           </p>
           <p
-            v-if="quickEntry && input"
+            v-if="quickEntry && input && !toolNotesQuickEntry"
             role="status"
             data-testid="quick-override"
             class="px-3 pt-1 text-xs font-medium text-foreground"

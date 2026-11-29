@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
+import { createSSRApp, h } from "vue";
+import { renderToString } from "vue/server-renderer";
 import UrlParserPanel from "./UrlParserPanel.vue";
 import { meta } from "@/tools/url-parser/meta";
 
@@ -75,5 +77,41 @@ describe("UrlParserPanel", () => {
     await wrapper.get('[aria-label="Parameter 2 key"]').setValue("");
     expect(wrapper.find('[aria-label="Parameter 3 key"]').exists()).toBe(true);
     wrapper.unmount();
+  });
+
+  it("renders the worked example on the server, so hydration does not move the page", async () => {
+    const app = createSSRApp({ render: () => h(UrlParserPanel, { meta }) });
+    app.provide("toolSlug", meta.slug);
+    app.provide("toolName", meta.name);
+    const html = await renderToString(app);
+    expect(html).toContain("Example input");
+    expect(html).toContain("Query parameters");
+    expect(html).toContain("running shoes");
+    expect(html).toContain("shop.example.com");
+  });
+
+  it("hydrates the server HTML without a mismatch", async () => {
+    const app = createSSRApp({ render: () => h(UrlParserPanel, { meta }) });
+    app.provide("toolSlug", meta.slug);
+    app.provide("toolName", meta.name);
+    const html = await renderToString(app);
+
+    const host = document.createElement("div");
+    host.innerHTML = html;
+    document.body.appendChild(host);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const client = createSSRApp({ render: () => h(UrlParserPanel, { meta }) });
+    client.provide("toolSlug", meta.slug);
+    client.provide("toolName", meta.name);
+    client.mount(host);
+    await flushPromises();
+    const noise = [...warn.mock.calls, ...error.mock.calls].map((c) => String(c[0]));
+    warn.mockRestore();
+    error.mockRestore();
+    expect(noise.filter((m) => /hydrat|mismatch/i.test(m))).toEqual([]);
+    expect(host.textContent).toContain("Example input");
+    client.unmount();
+    host.remove();
   });
 });

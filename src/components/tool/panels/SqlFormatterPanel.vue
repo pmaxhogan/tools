@@ -7,8 +7,13 @@
  * minify mode; `errorPosition` reads the line and column out of a parse error
  * so the offending row can be marked. State uses the generic shell's fragment
  * format, so older shared links load unchanged.
+ *
+ * A large script is formatted in a module worker (src/lib/sql-format-worker.ts)
+ * a statement batch at a time, so the tab never locks: the panel shows
+ * progress and elapsed time, and Cancel terminates the worker. Where workers
+ * are unavailable the same pure function runs inline.
  */
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { ToolError, type OptionSpec, type ToolMeta } from "@/tools/types";
 import {
   errorPosition,
@@ -19,6 +24,7 @@ import {
 import { Button } from "@/components/ui/button";
 import CodePane from "../CodePane.vue";
 import ErrorBanner from "../ErrorBanner.vue";
+import ProgressBar from "../ProgressBar.vue";
 import OptionControl from "../OptionControl.vue";
 import { useTransformState } from "../useTransformState";
 
@@ -29,29 +35,158 @@ const error = ref<{ message: string; hint?: string } | null>(null);
 const position = ref<SqlErrorPosition | null>(null);
 const sourcePane = ref<InstanceType<typeof CodePane> | null>(null);
 
+/** Inputs at least this long are formatted off the main thread. */
+const WORKER_MIN = 50_000;
+
+/* worker job state */
+const busy = ref(false);
+const canceled = ref(false);
+const progress = ref<{ done: number; total: number } | null>(null);
+const elapsed = ref(0);
+let worker: Worker | null = null;
+let workerBroken = false;
+let jobId = 0;
+let startedAt = 0;
+let ticker: ReturnType<typeof setInterval> | undefined;
+
+// After the job state above: the composable runs `format` once during setup
+// (so the example renders on the server), and that needs these initialized.
 const { input, opts, exampleActive, clearExample, paused, convertNow } = useTransformState(
   props.meta,
   format,
 );
 
-function format(text: string, raw: Record<string, unknown>): void {
-  if (!text.trim()) {
-    output.value = "";
-    error.value = null;
-    position.value = null;
-    return;
-  }
+function stopWorker(): void {
+  worker?.terminate();
+  worker = null;
+  busy.value = false;
+  progress.value = null;
+  clearInterval(ticker);
+}
+
+function showResult(result: string): void {
+  output.value = result;
+  error.value = null;
+  position.value = null;
+}
+
+function showError(message: string, fix?: string): void {
+  output.value = "";
+  error.value = { message, hint: fix };
+  position.value = errorPosition(message);
+}
+
+function formatInline(text: string, options: SqlFormatOpts): void {
   try {
-    output.value = run(text, raw as SqlFormatOpts);
-    error.value = null;
-    position.value = null;
+    showResult(run(text, options));
   } catch (e) {
-    output.value = "";
     const message = e instanceof Error ? e.message : String(e);
-    error.value = e instanceof ToolError ? { message, hint: e.fix } : { message };
-    position.value = errorPosition(message);
+    showError(message, e instanceof ToolError ? e.fix : undefined);
   }
 }
+
+function startWorker(): Worker | null {
+  if (workerBroken || typeof Worker === "undefined") return null;
+  try {
+    return new Worker(new URL("../../../lib/sql-format-worker.ts", import.meta.url), {
+      type: "module",
+    });
+  } catch {
+    workerBroken = true;
+    return null;
+  }
+}
+
+function formatInWorker(text: string, options: SqlFormatOpts): boolean {
+  stopWorker();
+  const created = startWorker();
+  if (!created) return false;
+  worker = created;
+  const id = ++jobId;
+  busy.value = true;
+  canceled.value = false;
+  progress.value = null;
+  startedAt = Date.now();
+  elapsed.value = 0;
+  ticker = setInterval(() => {
+    elapsed.value = Math.floor((Date.now() - startedAt) / 1000);
+  }, 500);
+  created.onmessage = (event: MessageEvent) => {
+    const data = event.data as {
+      id: number;
+      progress?: { done: number; total: number };
+      result?: string;
+      error?: { message: string; fix?: string };
+    };
+    if (data.id !== id) return;
+    if (data.progress) {
+      progress.value = data.progress;
+      return;
+    }
+    stopWorker();
+    if (data.error) showError(data.error.message, data.error.fix);
+    else showResult(data.result ?? "");
+  };
+  created.onerror = () => {
+    // The worker script failed to load or crashed: say so rather than lock
+    // the tab with an inline run of a script this size.
+    workerBroken = true;
+    stopWorker();
+    showError(
+      "The formatter stopped before it finished.",
+      "Try again, or format a smaller part of the script.",
+    );
+  };
+  // Plain data only: a reactive proxy cannot be cloned into the worker.
+  created.postMessage({ id, text, opts: { ...options } });
+  return true;
+}
+
+function format(text: string, raw: Record<string, unknown>): void {
+  const options = { ...raw } as SqlFormatOpts;
+  if (!text.trim()) {
+    stopWorker();
+    showResult("");
+    return;
+  }
+  if (text.length >= WORKER_MIN && formatInWorker(text, options)) return;
+  stopWorker();
+  formatInline(text, options);
+}
+
+function cancel(): void {
+  stopWorker();
+  canceled.value = true;
+}
+
+// A new edit makes a canceled run irrelevant; the next run replaces it.
+// A run still going on the old text is wasted work too, so it stops.
+watch(input, () => {
+  canceled.value = false;
+  if (busy.value) stopWorker();
+});
+
+onBeforeUnmount(stopWorker);
+
+/** The result on screen does not match the input right now. */
+const stale = computed(() => paused.value || busy.value || canceled.value);
+
+const PAUSED_MESSAGE =
+  "Live formatting is paused for an input this large so typing stays responsive. Formatting runs in the background and can be canceled.";
+const CANCELED_MESSAGE =
+  "The result shown is from the earlier input. Format again whenever you are ready.";
+
+const progressValue = computed(() =>
+  progress.value ? Math.round((progress.value.done / progress.value.total) * 100) : undefined,
+);
+const progressDetail = computed(() => {
+  const parts: string[] = [];
+  if (progress.value && progress.value.total > 1) {
+    parts.push(`${progress.value.done} of ${progress.value.total} batches`);
+  }
+  parts.push(`${elapsed.value} s`);
+  return parts.join(", ");
+});
 
 const minifying = computed(() => String(opts.value.mode) === "minify");
 
@@ -98,13 +233,28 @@ function goToError(): void {
     </p>
 
     <ErrorBanner
-      v-if="paused"
+      v-if="(paused || canceled) && !busy"
       variant="info"
-      title="Large input"
-      message="Live conversion is paused for an input this large so typing stays responsive. Converting it can take a while, and the page may not respond until it finishes."
+      :title="canceled ? 'Formatting canceled' : 'Large input'"
+      :message="canceled ? CANCELED_MESSAGE : PAUSED_MESSAGE"
     >
-      <Button size="sm" @click="convertNow">Convert now</Button>
+      <Button size="sm" @click="convertNow">{{ canceled ? "Format again" : "Convert now" }}</Button>
     </ErrorBanner>
+
+    <div
+      v-if="busy"
+      class="flex flex-wrap items-center gap-3 rounded-[10px] bg-secondary px-3 py-2 shadow-[var(--sh-inset)]"
+      data-testid="sql-busy"
+    >
+      <ProgressBar
+        class="min-w-48 flex-1"
+        track="card"
+        label="Formatting"
+        :value="progressValue"
+        :detail="progressDetail"
+      />
+      <Button variant="outline" size="sm" @click="cancel">Cancel</Button>
+    </div>
 
     <div class="grid gap-4 lg:grid-cols-2">
       <CodePane
@@ -121,6 +271,8 @@ function goToError(): void {
         :model-value="output"
         :label="minifying ? 'Minified' : 'Formatted'"
         readonly
+        :stale="stale"
+        :stale-note="busy ? 'Formatting. This result is from the earlier input.' : undefined"
         :wrap-default="minifying"
         placeholder="The result appears here."
         :filename="minifying ? 'query.min.sql' : 'query.sql'"

@@ -29,6 +29,8 @@ import {
   upcomingRuns,
   validateField,
   validateFields,
+  dedupeZones,
+  modernZoneName,
   zoneSynonyms,
   type DayBucket,
   type Dialect,
@@ -86,14 +88,14 @@ const zoneSpec = computed<SelectOptionSpec>(() => {
         { value: "UTC", label: "UTC", synonyms: ["gmt", "coordinated universal time", "zulu"] },
         {
           value: "local",
-          label: localZone.value ? `Local time (${localZone.value})` : "Local time",
+          label: localZone.value ? `Local time (${modernZoneName(localZone.value)})` : "Local time",
           synonyms: ["my time zone", "browser time zone", "device time zone"],
         },
       ],
     },
   ];
   const byRegion = new Map<string, string[]>();
-  for (const zone of zoneNames.value) {
+  for (const zone of dedupeZones(zoneNames.value)) {
     if (zone === "UTC") continue;
     const slash = zone.indexOf("/");
     const region = slash > 0 ? zone.slice(0, slash) : "Other";
@@ -103,11 +105,10 @@ const zoneSpec = computed<SelectOptionSpec>(() => {
     groups.push({
       label: region === "America" ? "Americas" : region,
       synonyms: [region.toLowerCase()],
-      options: (byRegion.get(region) ?? []).map((zone) => ({
-        value: zone,
-        label: zone,
-        synonyms: zoneSynonyms(zone),
-      })),
+      // Sorted by what is shown, so a relabeled zone sits where it is read.
+      options: (byRegion.get(region) ?? [])
+        .map((zone) => ({ value: zone, label: modernZoneName(zone), synonyms: zoneSynonyms(zone) }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
     });
   }
   return { kind: "select", id: "cron-zone", label: "Time zone", default: "UTC", groups };
@@ -444,10 +445,10 @@ onBeforeUnmount(() => {
         page. Copy and clear live up here so the box below keeps the full
         width on a phone, where a seven field line needs all of it.
       -->
-      <div class="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1">
+      <div class="flex h-8 items-center gap-2">
         <label
           for="cron-expression"
-          class="mr-auto text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase"
+          class="mr-auto min-w-0 truncate text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase"
         >
           Cron expression
         </label>
@@ -456,7 +457,8 @@ onBeforeUnmount(() => {
           class="inline-flex shrink-0 items-center gap-1.5 rounded-[8px] border bg-card py-1 pr-1 pl-2 text-xs shadow-[var(--sh-sm)]"
         >
           <Sparkles class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span class="font-medium">Example input</span>
+          <!-- Spoken everywhere, shown from sm up: a phone has no room for the words. -->
+          <span class="sr-only font-medium sm:not-sr-only">Example input</span>
           <button
             type="button"
             aria-label="Clear example"
@@ -469,7 +471,8 @@ onBeforeUnmount(() => {
         <CopyButton
           :text="copyValue"
           :disabled="!copyValue"
-          label="Copy"
+          size="icon-sm"
+          aria-label="Copy the expression"
           toast-title="Expression copied"
         />
         <Button

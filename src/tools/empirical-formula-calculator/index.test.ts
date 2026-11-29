@@ -159,4 +159,12 @@ describe("run", () => {
   it("forces the forward direction with the mode option", () => {
     expect(() => run("C6H12O6", { mode: "composition" })).toThrow(ToolError);
   });
+
+  it("keeps significant figures on small mole amounts", () => {
+    // 0.5 g of carbon is 0.04163 mol: two fixed decimals used to print 0.04.
+    const out = run("C: 0.5 g, H: 0.084 g, O: 0.666 g", { decimals: 2 });
+    expect(out["Empirical formula"]).toBe("CH2O");
+    expect(out["C"]).toContain("0.5 g, 0.0416 mol");
+    expect(out["O"]).toContain("0.666 g, 0.0416 mol");
+  });
 });

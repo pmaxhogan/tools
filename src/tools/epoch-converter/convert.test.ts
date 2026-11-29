@@ -436,12 +436,35 @@ describe("round 2 regressions", () => {
   });
 
   it("makes renamed zones findable under either name", () => {
-    const groups = buildZoneGroups(["Asia/Calcutta", "Europe/Kiev", "Asia/Kolkata"], "UTC");
+    const groups = [
+      ...buildZoneGroups(["Asia/Calcutta", "Europe/Kiev"], "UTC"),
+      ...buildZoneGroups(["Asia/Kolkata"], "UTC"),
+    ];
     const find = (value: string) =>
       groups.flatMap((g) => g.options).find((o) => o.value === value)?.synonyms ?? [];
     expect(find("Asia/Calcutta")).toContain("kolkata");
     expect(find("Asia/Calcutta")).toContain("india");
     expect(find("Europe/Kiev")).toContain("kyiv");
     expect(find("Asia/Kolkata")).toContain("calcutta");
+  });
+});
+
+describe("round 3: zone labels", () => {
+  it("labels a retired zone id with its current name and keeps the id as the value", () => {
+    const groups = buildZoneGroups(["Asia/Calcutta", "Asia/Tokyo", "Europe/Kiev"], "Asia/Calcutta");
+    const options = groups.flatMap((g) => g.options);
+    const calcutta = options.find((o) => o.value === "Asia/Calcutta");
+    expect(calcutta?.label).toBe("Asia/Kolkata");
+    expect(options.find((o) => o.value === "Europe/Kiev")?.label).toBe("Europe/Kyiv");
+    expect(groups[0].options[1].label).toBe("Local time (Asia/Kolkata)");
+    // Sorted by the label people read.
+    const asia = groups.find((g) => g.label === "Asia")?.options.map((o) => o.label);
+    expect(asia).toEqual(["Asia/Kolkata", "Asia/Tokyo"]);
+  });
+
+  it("drops a retired spelling when the current one is also listed", () => {
+    const groups = buildZoneGroups(["Asia/Calcutta", "Asia/Kolkata"], "UTC");
+    const values = groups.flatMap((g) => g.options).map((o) => o.value);
+    expect(values).toEqual(["UTC", "local", "Asia/Kolkata"]);
   });
 });

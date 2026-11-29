@@ -674,6 +674,25 @@ const RENAMED_ZONES: [string, string][] = [
   ["America/Louisville", "America/Kentucky/Louisville"],
 ];
 
+/**
+ * The current IANA spelling of a zone. Browsers still list some zones under
+ * a retired name (Chromium lists Asia/Calcutta, not Asia/Kolkata), and that
+ * retired name is the id Intl needs, so it stays the option value while the
+ * label shows the name people know today.
+ */
+export function modernZoneName(zone: string): string {
+  for (const [older, newer] of RENAMED_ZONES) if (zone === older) return newer;
+  return zone;
+}
+
+/** Drop a retired spelling when the list also carries the current one. */
+export function dedupeZones(zones: string[]): string[] {
+  const present = new Set(zones);
+  return zones.filter(
+    (zone) => modernZoneName(zone) === zone || !present.has(modernZoneName(zone)),
+  );
+}
+
 function cityWords(zone: string): string {
   return zone
     .slice(zone.indexOf("/") + 1)

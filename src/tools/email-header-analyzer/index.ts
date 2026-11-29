@@ -71,6 +71,78 @@ function truncate(s: string, n: number): string {
  * Continuation lines (those starting with a space or tab) belong to the
  * previous field. Anything after the blank line is the body and is dropped.
  */
+/** Headers whose values may carry RFC 2047 encoded words meant for people. */
+const ENCODED_WORD_HEADERS = new Set([
+  "subject",
+  "from",
+  "to",
+  "cc",
+  "reply-to",
+  "sender",
+  "comments",
+  "thread-topic",
+]);
+
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function base64Bytes(text: string): Uint8Array {
+  const clean = text.replace(/[^A-Za-z0-9+/]/g, "");
+  const out: number[] = [];
+  let buffer = 0;
+  let bits = 0;
+  for (const ch of clean) {
+    buffer = (buffer << 6) | BASE64_ALPHABET.indexOf(ch);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push((buffer >> bits) & 0xff);
+    }
+  }
+  return new Uint8Array(out);
+}
+
+function quotedPrintableBytes(text: string): Uint8Array {
+  const out: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "_") out.push(0x20);
+    else if (ch === "=" && /^[0-9A-Fa-f]{2}$/.test(text.slice(i + 1, i + 3))) {
+      out.push(parseInt(text.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else out.push(ch.charCodeAt(0) & 0xff);
+  }
+  return new Uint8Array(out);
+}
+
+function decodeBytes(bytes: Uint8Array, charset: string): string {
+  try {
+    return new TextDecoder(charset).decode(bytes);
+  } catch {
+    // An unknown label: UTF-8 is the best guess and never throws.
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+}
+
+/**
+ * Decodes RFC 2047 encoded words ("=?UTF-8?B?...?=", "=?iso-8859-1?Q?...?=")
+ * in a header value. Whitespace between two adjacent encoded words is dropped,
+ * as the RFC requires; anything that is not a well formed encoded word is left
+ * exactly as written.
+ */
+export function decodeEncodedWords(value: string): string {
+  if (!value.includes("=?")) return value;
+  const word = /=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\?=/g;
+  const joined = value.replace(
+    /(=\?[^?\s]+\?[BbQq]\?[^?\s]*\?=)\s+(?==\?[^?\s]+\?[BbQq]\?)/g,
+    "$1",
+  );
+  return joined.replace(word, (match, charset: string, encoding: string, text: string) => {
+    const label = charset.split("*")[0];
+    const bytes = encoding.toUpperCase() === "B" ? base64Bytes(text) : quotedPrintableBytes(text);
+    return bytes.length || !text ? decodeBytes(bytes, label) : match;
+  });
+}
+
 function parseHeaders(raw: string): Header[] {
   const lines = raw.replace(/\r\n?/g, "\n").split("\n");
 
@@ -94,7 +166,13 @@ function parseHeaders(raw: string): Header[] {
     if (colon <= 0) return; // mbox "From " separator or junk: skip it
     const name = line.slice(0, colon).trim();
     if (!/^[!-9;-~]+$/.test(name)) return; // printable, no spaces, per RFC 5322
-    headers.push({ name, lower: name.toLowerCase(), value: line.slice(colon + 1).trim() });
+    const lower = name.toLowerCase();
+    const value = line.slice(colon + 1).trim();
+    headers.push({
+      name,
+      lower,
+      value: ENCODED_WORD_HEADERS.has(lower) ? decodeEncodedWords(value) : value,
+    });
   };
 
   for (const line of block) {
@@ -122,7 +200,10 @@ function all(headers: Header[], name: string): string[] {
 /** Pull the domain out of an address field like `Alice <alice@example.com>`. */
 function addressDomain(value: string | undefined): string | undefined {
   if (!value) return undefined;
-  const angle = value.match(/<([^>]*)>/);
+  // The address is the LAST <...> group: a display name (decoded from RFC 2047
+  // or not) may carry its own "<a@bank.example>" to pose as the sender.
+  const groups = [...value.matchAll(/<([^<>]*)>/g)];
+  const angle = groups[groups.length - 1];
   const addr = (angle ? angle[1] : value).trim();
   const at = addr.lastIndexOf("@");
   if (at < 0) return undefined;
@@ -300,6 +381,18 @@ function parseAuthResults(values: string[]): { servers: string[]; entries: AuthE
   }
 
   return { servers, entries };
+}
+
+/**
+ * The signing domain a dkim= verdict is about. Receivers write either
+ * header.d=domain or header.i=@domain (Gmail uses the second); the identity
+ * form may carry a local part, so everything up to the last @ is dropped.
+ */
+function dkimDomainOf(entry: AuthEntry): string {
+  const d = (entry.props["header.d"] || "").trim();
+  if (d) return d.toLowerCase();
+  const i = (entry.props["header.i"] || "").trim();
+  return i.slice(i.lastIndexOf("@") + 1).toLowerCase();
 }
 
 /** Parse a DKIM-Signature value into its tag=value pairs. */
@@ -519,13 +612,11 @@ function renderAuth(headers: Header[]): string[] {
     let matched = dkimEntries.findIndex(
       (e, j) =>
         !used.has(j) &&
-        (e.props["header.d"] || "").toLowerCase() === domain &&
+        dkimDomainOf(e) === domain &&
         (!e.props["header.s"] || e.props["header.s"] === selector),
     );
     if (matched < 0) {
-      matched = dkimEntries.findIndex(
-        (e, j) => !used.has(j) && (e.props["header.d"] || "").toLowerCase() === domain,
-      );
+      matched = dkimEntries.findIndex((e, j) => !used.has(j) && dkimDomainOf(e) === domain);
     }
     const entry = matched >= 0 ? dkimEntries[matched] : undefined;
     if (matched >= 0) used.add(matched);
@@ -545,7 +636,7 @@ function renderAuth(headers: Header[]): string[] {
 
   dkimEntries.forEach((entry, j) => {
     if (used.has(j)) return;
-    const domain = entry.props["header.d"] || entry.props["header.i"] || "(no domain given)";
+    const domain = dkimDomainOf(entry) || "(no domain given)";
     const selector = entry.props["header.s"];
     const parts = [
       `${signatures.length + j + 1}. domain ${domain}`,
@@ -888,7 +979,7 @@ function toAuthView(entry: AuthEntry, fromDomain: string | undefined, fromArc: b
   if (entry.method === "spf") {
     domain = addressDomain(props["smtp.mailfrom"]) ?? props["smtp.mailfrom"] ?? props["smtp.helo"];
   } else if (entry.method === "dkim") {
-    domain = props["header.d"] ?? addressDomain(props["header.i"]);
+    domain = dkimDomainOf(entry) || undefined;
   } else if (entry.method === "dmarc") {
     domain = props["header.from"];
   } else if (entry.method === "arc") {

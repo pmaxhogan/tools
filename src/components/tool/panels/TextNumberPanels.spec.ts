@@ -292,3 +292,86 @@ describe("round 2 regressions", () => {
     wrapper.unmount();
   });
 });
+
+describe("round 3 regressions", () => {
+  const val = (wrapper: ReturnType<typeof mount>, selector: string) =>
+    (wrapper.get(selector).element as HTMLInputElement).value;
+
+  it("clamps an out of range custom base, shows it in the box and says so", async () => {
+    history.replaceState(null, "", "#i=10&r=7");
+    const wrapper = mount(BaseConverterPanel, { props: { meta: baseMeta } });
+    await settle();
+    const el = wrapper.get("#bc-radix").element as HTMLInputElement;
+    el.value = "99";
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    await flushPromises();
+    expect(el.value).toBe("62");
+    expect(wrapper.get('[data-testid="radix-note"]').text()).toContain("2 to 62");
+    el.value = "1";
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    await flushPromises();
+    expect(el.value).toBe("2");
+    el.value = "16";
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="radix-note"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("reads a prefixed value typed into another row, but keeps a row's own reading", async () => {
+    history.replaceState(null, "", "#i=1");
+    const wrapper = mount(BaseConverterPanel, { props: { meta: baseMeta } });
+    await settle();
+    const type = async (id: string, text: string) => {
+      const el = wrapper.get(`input[data-base="${id}"]`).element as HTMLInputElement;
+      el.dispatchEvent(new Event("focus"));
+      el.value = text;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      await flushPromises();
+      el.dispatchEvent(new Event("blur"));
+      await flushPromises();
+    };
+    await type("dec", "0xFF");
+    expect(val(wrapper, 'input[data-base="oct"]')).toBe("377");
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    await type("hex", "0b1");
+    expect(val(wrapper, 'input[data-base="dec"]')).toBe("177");
+    wrapper.unmount();
+  });
+
+  it("renders the example and its chip before mount, so hydration moves nothing", async () => {
+    const { renderToString } = await import("vue/server-renderer");
+    const { createSSRApp } = await import("vue");
+    const html = await renderToString(
+      createSSRApp(CharacterCounterPanel, { meta: counterMeta }).provide("toolSlug", "test"),
+    );
+    expect(html).toContain("Example text");
+    expect(html).toContain("Clear example");
+  });
+
+  it("flags a custom limit that is not a positive whole number", async () => {
+    history.replaceState(null, "", "#i=abc");
+    const wrapper = mount(CharacterCounterPanel, {
+      props: { meta: counterMeta },
+      global: { provide },
+    });
+    await settle();
+    const el = wrapper.get("#cc-limit").element as HTMLInputElement;
+    el.value = "-5";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    await flushPromises();
+    expect(wrapper.text()).toContain("Enter a whole number, 1 or more.");
+    wrapper.unmount();
+  });
+
+  it("moves focus to Play when Stop is used", async () => {
+    history.replaceState(null, "", "#i=SOS");
+    const wrapper = mount(MorseCodePanel, { props: { meta: morseMeta }, attachTo: document.body });
+    await settle();
+    const stopButton = wrapper.findAll("button").find((b) => b.text().trim() === "Stop");
+    (stopButton!.element as HTMLButtonElement).removeAttribute("disabled");
+    await stopButton!.trigger("click");
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="play"]').element);
+    wrapper.unmount();
+  });
+});

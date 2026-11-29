@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   attackEstimate,
+  BCRYPT_CONFIRM_ABOVE,
+  bcryptCost,
   describeHash,
+  estimateBcryptMs,
   detectAlgorithm,
   humanDuration,
   run,
@@ -119,5 +122,21 @@ describe("attackEstimate and humanDuration", () => {
     expect(humanDuration(3600)).toBe("1.0 hour");
     expect(humanDuration(31_557_600 * 12)).toBe("12 years");
     expect(humanDuration(Number.NaN)).toBe("under a second");
+  });
+});
+
+describe("the high cost guard for Verify", () => {
+  it("reads the cost from a bcrypt prefix, even with a damaged tail", () => {
+    expect(bcryptCost("$2b$10$abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQ")).toBe(10);
+    expect(bcryptCost("  $2a$31$truncated")).toBe(31);
+    expect(bcryptCost("$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$ZGlnZXN0")).toBeNull();
+    expect(bcryptCost("not a hash")).toBeNull();
+  });
+
+  it("doubles the estimate per cost step and asks above cost 16", () => {
+    expect(estimateBcryptMs(10)).toBe(60);
+    expect(estimateBcryptMs(11)).toBe(120);
+    expect(estimateBcryptMs(31) / 1000 / 3600).toBeGreaterThan(30);
+    expect(BCRYPT_CONFIRM_ABOVE).toBe(16);
   });
 });

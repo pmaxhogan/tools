@@ -100,11 +100,18 @@ describe("solvePrep", () => {
 });
 
 describe("run", () => {
+  it("keeps significant figures on a small mass", () => {
+    // 1 mmol of NaCl is 0.05844 g: two fixed decimals used to print 0.06.
+    const out = run("NaCl, C=0.1 M, V=10 mL", { decimals: 2 });
+    expect(out["Mass of solute"]).toMatch(/^0\.0584 g/);
+    expect(out["Moles of solute"]).toMatch(/^1(\.0+)?e-3 mol$/);
+  });
+
   it("prints the recipe and the derived concentrations", () => {
     const out = run("NaCl, C=0.5 M, V=250 mL", { decimals: 4 });
     expect(out["Compound"]).toBe("NaCl");
     expect(out["Mass of solute"]).toContain((0.125 * M_NACL).toFixed(4));
-    expect(out["Normality"]).toContain("0.5000 N");
+    expect(out["Normality"]).toContain("0.5 N");
     expect(out["Step 1"]).toContain("Weigh");
     expect(out["Step 3"]).toContain("250.0000 mL");
     expect(out["Safety"]).toContain("add the acid to the water");

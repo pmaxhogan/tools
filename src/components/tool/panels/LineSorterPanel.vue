@@ -110,11 +110,16 @@ let applyingExample = false;
 /* ------------------------------------------------------------------ */
 
 /**
- * How long a regex filter may run before its worker is stopped. A 200,000
- * line list with dedupe and natural sort finishes in about three seconds, so
- * this leaves honest work room and still ends a runaway pattern quickly.
+ * How long a regex filter may run before its worker is stopped. Two seconds
+ * is plenty for an ordinary list, and it ends a runaway pattern on a two line
+ * input quickly. A big input earns more room: a 200,000 line list with dedupe
+ * and natural sort honestly needs about three seconds.
  */
-const FILTER_BUDGET_MS = 6000;
+const FILTER_BUDGET_BASE_MS = 2000;
+const FILTER_BUDGET_MAX_MS = 10000;
+function filterBudget(inputLength: number): number {
+  return Math.min(FILTER_BUDGET_MAX_MS, FILTER_BUDGET_BASE_MS + Math.floor(inputLength / 500));
+}
 
 interface Problem {
   message: string;
@@ -130,6 +135,18 @@ const fileProblem = ref<string | null>(null);
 /** True while a regex filter is running in the worker. */
 const filtering = ref(false);
 const resultText = computed(() => result.value?.text ?? "");
+/**
+ * The input the result on screen was computed from. While a filter is pending
+ * the previous result stays visible only if it came from this same input (the
+ * visitor is editing the pattern); a result for different text, such as the
+ * server rendered example when a shared link replaces it, is cleared instead
+ * of being shown, copied, or downloaded as if it were the answer.
+ */
+let resultInput: string | null = null;
+function setResult(next: PipelineResult | null, from: string | null): void {
+  result.value = next;
+  resultInput = from;
+}
 
 /*
  * A regex the visitor typed (or one restored from a shared link) never runs on
@@ -144,6 +161,8 @@ let workerBroken = false;
 let pendingId = 0;
 let pendingTimer: ReturnType<typeof setTimeout> | undefined;
 let busy = false;
+/** The input the outstanding worker request was sent with. */
+let pendingInput: string | null = null;
 
 function stopWorker(): void {
   clearTimeout(pendingTimer);
@@ -154,7 +173,7 @@ function stopWorker(): void {
 
 /** Runs everything except a regex filter, which is safe on this thread. */
 function runWithoutFilter(snapshot: PipelineOpts): void {
-  result.value = processLines(settledInput.value, { ...snapshot, filter: "" });
+  setResult(processLines(settledInput.value, { ...snapshot, filter: "" }), settledInput.value);
 }
 
 interface WorkerReply {
@@ -176,7 +195,7 @@ function ensureWorker(): Worker | null {
       busy = false;
       filtering.value = false;
       if (event.data.result) {
-        result.value = event.data.result;
+        setResult(event.data.result, pendingInput);
         problem.value = null;
       } else {
         runWithoutFilter({ ...opts });
@@ -217,7 +236,7 @@ function recompute(): void {
     stopWorker();
     filtering.value = false;
     problem.value = null;
-    result.value = processLines(settledInput.value, snapshot);
+    setResult(processLines(settledInput.value, snapshot), settledInput.value);
     return;
   }
 
@@ -241,7 +260,7 @@ function recompute(): void {
     // browser. The server only ever renders the built in example, which has
     // no filter, so no visitor supplied pattern reaches this line in a tab.
     problem.value = null;
-    result.value = processLines(settledInput.value, snapshot);
+    setResult(processLines(settledInput.value, snapshot), settledInput.value);
     return;
   }
 
@@ -257,6 +276,8 @@ function recompute(): void {
   const id = ++pendingId;
   busy = true;
   filtering.value = true;
+  pendingInput = settledInput.value;
+  if (resultInput !== pendingInput) setResult(null, null);
   pendingTimer = setTimeout(() => {
     if (id !== pendingId) return;
     stopWorker();
@@ -268,7 +289,7 @@ function recompute(): void {
       hint: "Patterns with nested repeats such as (a+)+ can take almost forever on some lines. Simplify the pattern, or turn Regex off.",
       variant: "warning",
     };
-  }, FILTER_BUDGET_MS);
+  }, filterBudget(settledInput.value.length));
   target.postMessage({ id, input: settledInput.value, opts: snapshot });
 }
 
@@ -568,7 +589,7 @@ onBeforeUnmount(() => {
               v-if="opts.sort === 'shuffle' && opts.seed === ''"
               variant="ghost"
               size="sm"
-              :disabled="resultText === ''"
+              :disabled="resultText === '' || filtering"
               @click="shuffleNonce++"
             >
               <Shuffle class="size-4" aria-hidden="true" />
@@ -577,7 +598,7 @@ onBeforeUnmount(() => {
             <Button
               variant="ghost"
               size="sm"
-              :disabled="resultText === '' || resultText === input"
+              :disabled="resultText === '' || resultText === input || filtering"
               title="Use the result as the new input"
               @click="useResult"
             >
@@ -588,24 +609,34 @@ onBeforeUnmount(() => {
               variant="ghost"
               size="sm"
               aria-label="Download the result as a text file"
-              :disabled="resultText === ''"
+              :disabled="resultText === '' || filtering"
               @click="download"
             >
               <Download class="size-4" aria-hidden="true" />
             </Button>
-            <CopyButton :text="resultText" label="Copy" :disabled="resultText === ''" />
+            <CopyButton
+              :text="resultText"
+              label="Copy"
+              :disabled="resultText === '' || filtering"
+            />
           </div>
         </div>
         <textarea
           readonly
           :value="resultText"
           aria-labelledby="lines-result-label"
+          :aria-busy="filtering ? 'true' : undefined"
           spellcheck="false"
-          placeholder="The processed lines appear here"
+          :placeholder="filtering ? 'Filtering' : 'The processed lines appear here'"
+          :class="filtering ? 'opacity-60' : undefined"
           class="block min-h-64 w-full grow resize-y bg-transparent px-3 py-2 font-mono text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
         />
         <p class="px-3 pb-2 text-xs text-muted-foreground tabular-nums" aria-live="polite">
-          {{ filtering ? "Filtering" : summary || "Nothing to process yet" }}
+          {{
+            filtering
+              ? "Filtering. Copy and Download unlock when it finishes."
+              : summary || "Nothing to process yet"
+          }}
         </p>
       </div>
     </div>

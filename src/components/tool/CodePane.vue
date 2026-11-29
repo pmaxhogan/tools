@@ -48,6 +48,14 @@ const props = withDefaults(
     bodyLabel?: string;
     /** Hide the Copy and Download buttons (a pane whose slot shows a preview). */
     hideActions?: boolean;
+    /**
+     * The text no longer matches the input (a large input waiting on Convert
+     * now, or a conversion still running). The pane dims, says so, and turns
+     * Copy and Download off so a stale result cannot be taken for the new one.
+     */
+    stale?: boolean;
+    /** Wording of the stale note. */
+    staleNote?: string;
   }>(),
   {
     readonly: false,
@@ -61,6 +69,8 @@ const props = withDefaults(
     wrapDefault: false,
     bodyLabel: undefined,
     hideActions: false,
+    stale: false,
+    staleNote: "This result is from the earlier input.",
   },
 );
 
@@ -215,6 +225,13 @@ defineExpose({ jumpTo, focus });
             data-testid="code-pane-readout"
             >{{ readout }}</span
           >
+          <span
+            v-if="stale && modelValue"
+            class="text-xs font-medium text-muted-foreground"
+            role="status"
+            data-testid="code-pane-stale"
+            >{{ staleNote }}</span
+          >
         </div>
 
         <div class="flex flex-wrap items-center gap-1">
@@ -243,13 +260,13 @@ defineExpose({ jumpTo, focus });
               :text="modelValue"
               label="Copy"
               :aria-label="`Copy ${label}`"
-              :disabled="!modelValue"
+              :disabled="!modelValue || stale"
             />
             <Button
               v-if="filename"
               variant="ghost"
               size="sm"
-              :disabled="!modelValue"
+              :disabled="!modelValue || stale"
               :aria-label="`Download ${label}`"
               @click="download"
             >
@@ -267,12 +284,18 @@ defineExpose({ jumpTo, focus });
         role="region"
         :aria-label="bodyLabel ?? label"
         data-testid="code-pane-body"
+        :class="stale ? 'opacity-50' : ''"
         @click.stop
       >
         <slot />
       </div>
 
-      <div v-else class="relative flex h-72 overflow-hidden lg:h-[26rem]" @click.stop>
+      <div
+        v-else
+        class="relative flex h-72 overflow-hidden transition-opacity duration-[120ms] lg:h-[26rem]"
+        :class="stale ? 'opacity-50' : ''"
+        @click.stop
+      >
         <div
           v-if="errorTop !== null"
           class="pointer-events-none absolute inset-x-0 bg-destructive/10"

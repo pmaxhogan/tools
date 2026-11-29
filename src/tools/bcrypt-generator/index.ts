@@ -563,6 +563,27 @@ export function describeHash(hash: string): HashPart[] {
   return [];
 }
 
+/** Verify asks for a confirmation before running a bcrypt hash above this cost. */
+export const BCRYPT_CONFIRM_ABOVE = 16;
+
+/**
+ * The cost a bcrypt hash declares, read from its prefix alone so a pasted hash
+ * with a damaged tail still reports it. Null when the text is not bcrypt.
+ */
+export function bcryptCost(hash: string): number | null {
+  const m = /^\$2[aby]\$(\d{2})\$/.exec(hash.trim());
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * A rough time for one bcrypt run at `cost`. Each step up doubles the work,
+ * so the estimate scales a cost 10 baseline (about 60 ms in a current
+ * browser) by 2^(cost - 10).
+ */
+export function estimateBcryptMs(cost: number, msAtCost10 = 60): number {
+  return msAtCost10 * 2 ** (cost - 10);
+}
+
 /** Seconds as the largest sensible unit, one decimal at most. */
 export function humanDuration(seconds: number): string {
   const units: [number, string][] = [

@@ -164,16 +164,31 @@ export function convertUnit(kind: QuantityKind, value: number, from: string, to:
     const scale = 10 ** places;
     return Math.round(n * scale) / scale;
   };
-  if (kind === "pressure") {
-    const out = paToUnit(pressureToPa(value, from as PressureUnit), to as PressureUnit);
-    return round(out, to === "inHg" ? 3 : to === "mmHg" ? 1 : 2);
-  }
-  if (kind === "length") {
-    return round(mToUnit(lengthToM(value, from as LengthUnit), to as LengthUnit), 2);
-  }
-  const celsius = from === "F" ? ((value - 32) * 5) / 9 : value;
-  return round(to === "F" ? celsius * 1.8 + 32 : celsius, 1);
+  const out = convertExact(kind, value, from, to);
+  if (kind === "pressure") return round(out, to === "inHg" ? 3 : to === "mmHg" ? 1 : 2);
+  return round(out, kind === "length" ? 2 : 1);
 }
+
+/**
+ * The same conversion with no rounding. A form keeps each reading in one
+ * canonical unit (hPa, m, C) through this, and rounds only what it shows, so
+ * hopping hPa to inHg to mmHg and back lands on the number first typed.
+ */
+export function convertExact(kind: QuantityKind, value: number, from: string, to: string): number {
+  if (!Number.isFinite(value) || from === to) return value;
+  if (kind === "pressure")
+    return paToUnit(pressureToPa(value, from as PressureUnit), to as PressureUnit);
+  if (kind === "length") return mToUnit(lengthToM(value, from as LengthUnit), to as LengthUnit);
+  const celsius = from === "F" ? ((value - 32) * 5) / 9 : value;
+  return to === "F" ? celsius * 1.8 + 32 : celsius;
+}
+
+/**
+ * Plausible station pressures. The floor is ISA pressure at 20,000 m, the top
+ * of the model; the ceiling sits above the highest sea level pressure ever
+ * recorded (about 1,084 hPa), with room for a field below sea level.
+ */
+export const STATION_PRESSURE_MAX_PA = 110_000;
 
 function tempToK(value: number, unit: TempUnit): number {
   const c = unit === "F" ? ((value - 32) * 5) / 9 : value;
@@ -287,6 +302,13 @@ export function run(
     );
 
   const stationPressurePa = pressureToPa(stationPressureRaw, pressureUnit);
+  const minPa = isaPressurePa(STRATOSPHERE_CEILING_M);
+  if (stationPressurePa < minPa || stationPressurePa > STATION_PRESSURE_MAX_PA)
+    throw new ToolError(
+      "pressure-out-of-range",
+      `A station pressure of ${fmtPressure(stationPressurePa)} is outside what this calculator covers: ${fmtNum(minPa / 100)} to ${fmtNum(STATION_PRESSURE_MAX_PA / 100)} hPa, from 20,000 m up to below the lowest land on Earth.`,
+      "Check the unit beside the box, then enter the pressure the barometer reads at the field, such as 1013.25 hPa or 29.92 inHg.",
+    );
   const elevationM = lengthToM(elevationRaw, altitudeUnit);
   const temperatureK = tempToK(temperatureRaw, temperatureUnit);
 

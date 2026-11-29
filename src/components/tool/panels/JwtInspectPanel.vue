@@ -73,6 +73,8 @@ async function check(): Promise<void> {
       secret: keyIsPem.value ? "" : keyText.value,
       wordlist: wordlist.value,
       now: now.value,
+      // Only a flag: run() words its asymmetric finding by whether a key came.
+      publicKeyGiven: keyIsPem.value,
     });
     let verdict: PublicKeyVerdict | null = null;
     if (keyIsPem.value) {
@@ -172,6 +174,25 @@ const signature = computed<SignatureState | null>(() => {
 
 const expiry = computed(() => result.value?.Expired ?? "");
 const expired = computed(() => expiry.value.startsWith("yes"));
+/** The nbf row run() writes says "not valid yet" while nbf is in the future. */
+const notYet = computed(() => (result.value?.["Not before (nbf)"] ?? "").includes("not valid yet"));
+const notYetText = computed(() => {
+  const row = result.value?.["Not before (nbf)"] ?? "";
+  const at = row.indexOf("starts in ");
+  return at >= 0 ? `Not valid yet: it ${row.slice(at)}.` : "Not valid yet.";
+});
+
+/**
+ * A password input drops line breaks, so a PEM block pasted into it would
+ * arrive as one broken line. Catch the paste and keep the text whole; the box
+ * then switches to a textarea because the text now looks like PEM.
+ */
+function onKeyPaste(event: ClipboardEvent): void {
+  const text = event.clipboardData?.getData("text/plain") ?? "";
+  if (!looksLikePem(text)) return;
+  event.preventDefault();
+  keyText.value = text;
+}
 
 function clearAll(): void {
   exampleActive.value = false;
@@ -219,7 +240,7 @@ const TONE_CLASS: Record<string, string> = {
     <!-- inputs -->
     <div class="flex flex-col gap-4 rounded-[10px] bg-secondary p-4 shadow-[var(--sh-inset)]">
       <div class="flex flex-col gap-1.5">
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="flex min-h-8 flex-wrap items-center gap-2">
           <Label for="jwt-inspect-token" class="text-xs text-muted-foreground">Token</Label>
           <span
             v-if="exampleActive"
@@ -272,6 +293,7 @@ const TONE_CLASS: Record<string, string> = {
             autocapitalize="off"
             spellcheck="false"
             placeholder="HMAC secret, or paste a BEGIN PUBLIC KEY block"
+            @paste="onKeyPaste"
           />
           <Button
             variant="outline"
@@ -377,14 +399,17 @@ const TONE_CLASS: Record<string, string> = {
         >
           <span
             class="grid size-8 shrink-0 place-items-center rounded-full"
-            :class="expired ? TONE_CLASS.bad : TONE_CLASS.neutral"
+            :class="expired || notYet ? TONE_CLASS.bad : TONE_CLASS.neutral"
           >
-            <X v-if="expired" class="size-4" aria-hidden="true" />
+            <X v-if="expired || notYet" class="size-4" aria-hidden="true" />
             <Check v-else class="size-4" aria-hidden="true" />
           </span>
           <div class="min-w-0">
-            <p class="text-sm font-semibold">{{ expired ? "Expired" : "Expiry" }}</p>
+            <p class="text-sm font-semibold">
+              {{ expired ? "Expired" : notYet ? "Not valid yet" : "Expiry" }}
+            </p>
             <p class="text-xs text-muted-foreground">{{ expiry }}</p>
+            <p v-if="notYet" class="text-xs text-foreground">{{ notYetText }}</p>
           </div>
         </div>
         <div

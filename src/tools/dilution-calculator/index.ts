@@ -297,6 +297,9 @@ function fmt(value: number, decimals: number): string {
   if (value === 0) return "0";
   const abs = Math.abs(value);
   if (abs < 10 ** -decimals || abs >= 1e7) return value.toExponential(Math.max(2, decimals - 1));
+  // Below one, keep significant figures (a 1.5 uL transfer, a 2.5e-4 M tube)
+  // rather than fixed decimals that throw them away.
+  if (abs < 1) return String(Number(value.toPrecision(Math.max(3, decimals))));
   // Decimal places are a ceiling, not padding: "100 mL", not "100.0000 mL".
   return String(Number(value.toFixed(decimals)));
 }

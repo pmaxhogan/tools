@@ -4,8 +4,12 @@ import { Check, Eye, EyeOff, Sparkles, X } from "@lucide/vue";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import {
   attackEstimate,
+  BCRYPT_CONFIRM_ABOVE,
+  bcryptCost,
   describeHash,
   detectAlgorithm,
+  estimateBcryptMs,
+  humanDuration,
   run as runKdf,
   type BcryptOpts,
   type BcryptResult,
@@ -146,12 +150,36 @@ const durationText = computed(() =>
     : `${(durationMs.value / 1000).toFixed(2)} s`,
 );
 
+/**
+ * A pasted bcrypt hash can declare any cost up to 31, and one check at cost 31
+ * runs for more than a day. Above BCRYPT_CONFIRM_ABOVE the panel shows the
+ * estimate and waits for an explicit "Verify anyway".
+ */
+const verifyCost = computed(() =>
+  settings.value.mode === "verify" ? bcryptCost(hashToCheck.value) : null,
+);
+const costConfirmed = ref(false);
+const needsCostConfirm = computed(
+  () => verifyCost.value !== null && verifyCost.value > BCRYPT_CONFIRM_ABOVE,
+);
+const costEstimateText = computed(() =>
+  verifyCost.value === null ? "" : humanDuration(estimateBcryptMs(verifyCost.value) / 1000),
+);
+
 const canRun = computed(() => {
   if (running.value) return false;
   if (password.value === "") return false;
-  if (settings.value.mode === "verify") return hashToCheck.value.trim() !== "";
+  if (settings.value.mode === "verify") {
+    if (needsCostConfirm.value && !costConfirmed.value) return false;
+    return hashToCheck.value.trim() !== "";
+  }
   return true;
 });
+
+function verifyAnyway(): void {
+  costConfirmed.value = true;
+  start();
+}
 
 /* ------------------------------------------------------------------ */
 /* worker                                                              */
@@ -249,6 +277,8 @@ async function runInline(input: string, opts: BcryptOpts): Promise<void> {
 
 function start(): void {
   if (!canRun.value) return;
+  // A confirmation covers one run: the next press of Verify asks again.
+  costConfirmed.value = false;
   const s = settings.value;
   const verify = s.mode === "verify";
   // Verify takes the password on the first line and the hash on the second,
@@ -364,14 +394,19 @@ function onPanelKey(event: KeyboardEvent): void {
 onMounted(() => {
   const shared = loadFragment();
   ready.value = true;
-  // A first visit shows the tool working on an obviously fake password. A
+  // A first visit fills in an obviously fake password, ready to hash, but runs
+  // nothing: the page copy promises that only the button starts a hash. A
   // shared link carries settings the visitor chose, so it stays empty.
   if (!shared) {
     password.value = EXAMPLE_PASSWORD;
     exampleActive.value = true;
     showPassword.value = true;
-    start();
   }
+});
+
+// A confirmation covers the hash it was given, not whatever is pasted next.
+watch(hashToCheck, () => {
+  costConfirmed.value = false;
 });
 
 watch(password, (value) => {
@@ -427,7 +462,8 @@ const algorithmNote = computed(() => {
     <!-- inputs -->
     <div class="flex flex-col gap-4 rounded-[10px] bg-secondary p-4 shadow-[var(--sh-inset)]">
       <div class="flex flex-col gap-1.5">
-        <div class="flex flex-wrap items-center gap-2">
+        <!-- min-h holds the row at the chip's height, so the chip appearing after hydration moves nothing -->
+        <div class="flex min-h-7 flex-wrap items-center gap-2">
           <Label for="kdf-password" class="text-xs text-muted-foreground">Password</Label>
           <span
             v-if="exampleActive"
@@ -496,6 +532,27 @@ const algorithmNote = computed(() => {
             $argon2i$, $argon2d$ or $scrypt$).
           </template>
         </p>
+        <div
+          v-if="needsCostConfirm && !costConfirmed"
+          class="flex flex-col gap-2 rounded-[10px] border bg-card p-3 text-sm"
+          role="status"
+          data-testid="cost-confirm"
+        >
+          <p>
+            This hash declares cost {{ verifyCost }}, which is 2^{{ verifyCost }} rounds. One check
+            takes roughly {{ costEstimateText }} in a typical browser, and it keeps running until it
+            finishes or you press Cancel.
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            class="self-start"
+            :disabled="password === '' || running"
+            @click="verifyAnyway"
+          >
+            Verify anyway
+          </Button>
+        </div>
       </div>
     </div>
 

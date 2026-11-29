@@ -16,14 +16,24 @@ the plan for all 168 tools.
 
 - `src/tools/<url-slug>/` — pure logic (`index.ts`), tests, `meta.ts`. Never
   imports Vue, never touches DOM/fetch/localStorage (eslint enforces this).
-- `src/tools/registry.ts` — hand-maintained: eager meta imports + lazy logic
-  loaders keyed by URL slug. Only the orchestrator edits it in parallel work.
+- `src/tools/registry.ts` — hand-maintained: eager meta imports, one per tool.
+  `src/tools/loaders.ts` holds the lazy logic loaders keyed by URL slug, apart
+  from the registry on purpose: client code that only needs to load one tool
+  imports `loaders` from there, so the full meta list (page copy included)
+  stays out of its chunk. A new tool is wired in both files plus, for a
+  bespoke panel, `PanelHost.vue`. Only the orchestrator edits them in parallel
+  work.
 - `src/pages/[slug].astro` — one dynamic route renders every tool page from the
   registry. `src/layouts/ToolPage.astro` carries SEO metadata, JSON-LD, copy.
 - `src/components/tool/ToolShell.vue` — the generic island: paste/drop/picker
   input, schema-driven options, output with copy buttons, URL-fragment state.
   Tools flagged "needs custom panel" get a bespoke island later; string and
-  Record<string,string> outputs render generically.
+  Record<string,string> outputs render generically. The shell is driven by
+  optional meta fields documented at the end of `.claude/tool-authoring.md`:
+  `inputs` (several named input panes, never a separator line in one box),
+  `fields` (a labeled form over a `key=value` shorthand), `visibleWhen` on
+  options and fields, `inputStyle`, `regenerate`, `outputStyle`,
+  `primaryOutput`, `inputPlaceholder`. Reach for those before a bespoke panel.
 - `worker/index.ts` — Cloudflare Worker: serves static assets plus the
   stateless `/api/<slug>` endpoints for tools whose meta declares `http`.
 - Media tools (Phase 3): `src/lib/ffmpeg.ts` loads the self-hosted single
@@ -31,9 +41,13 @@ the plan for all 168 tools.
   (generated from node_modules by `scripts/prepare-ffmpeg.mjs`, gitignored,
   the Workers asset cap is 25 MiB per file). `MediaShell.vue` is the shared
   media panel; tool logic layers export pure ffmpeg arg builders that are
-  unit tested, panels execute them via `runJob`. The engine download is
-  opt-in, never automatic, and the service worker never precaches files
-  over 2 MB.
+  unit tested, panels execute them via `runJob`. The engine downloads on
+  first visit unless the connection is metered or Save-Data is on
+  (`src/lib/connection.ts`).
+- Service worker (`scripts/generate-sw.mjs`): precaches only the shell (about
+  2 MB), then caches each page and chunk as it is visited, so offline means
+  "what you have opened". Page navigations are network first. It never
+  precaches everything: that was a 280 MB download for a first-time visitor.
 - URL slugs are keyword-shaped for SEO (`qr-code-generator`); `matrixSlug`
   maps back to `tool-matrix.csv` when they differ.
 - `training/qr-detector/` — the PyTorch pipeline (synthetic data, training,
@@ -118,7 +132,8 @@ the plan for all 168 tools.
 3. Tool logic never goes inside a component (rule 27).
 4. Shareable state goes in the URL fragment, never the query string;
    localStorage holds preferences only, never content.
-5. Parallel tool agents never edit `registry.ts` or `package.json`.
+5. Parallel tool agents never edit `registry.ts`, `loaders.ts`, `PanelHost.vue`
+   or `package.json`.
 6. The privacy claim is exactly "your files and inputs never leave your
    device"; never claim "zero network requests".
 7. Do not hand-roll a byte formatter or a download. `src/lib/format.ts` and

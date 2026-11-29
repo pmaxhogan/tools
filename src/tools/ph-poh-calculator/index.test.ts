@@ -213,3 +213,35 @@ describe("audit regressions: notation the mode label itself uses", () => {
     expect(parseFields("3.4")).toEqual({ ph: 3.4 });
   });
 });
+
+describe("audit regression: concentrations keep their significant figures", () => {
+  // Both inputs are the examples in meta.ts, run with the default options.
+  it("prints [H+] for 0.1 M acetic acid as 0.00131, not 0.001", () => {
+    const out = run("C=0.1, pKa=4.76", { mode: "weak-acid" });
+    expect(out["pH"]).toBe("2.883");
+    expect(out["[H+]"]).toBe("0.00131 mol/L");
+    expect(out["Ka"]).toBe("1.738e-5");
+  });
+
+  it("prints [OH-] for 0.1 M ammonia as 0.001325, not 0.001", () => {
+    const out = run("C=0.1, pKb=4.75", { mode: "weak-base" });
+    expect(out["pH"]).toBe("11.119");
+    expect(out["[OH-]"]).toBe("0.001325 mol/L");
+    expect(out["Kb"]).toBe("1.778e-5");
+  });
+
+  it("drops trailing-zero noise and keeps 3 to 4 figures at any decimals", () => {
+    expect(run("C=0.01", { mode: "strong-base" })["[OH-]"]).toBe("0.01 mol/L");
+    expect(run("C=1", { mode: "strong-acid" })["[H+]"]).toBe("1 mol/L");
+    expect(run("H=1e-7", { mode: "convert" })["[H+]"]).toBe("1e-7 mol/L");
+    expect(run("C=1e-8", { mode: "strong-acid" })["[H+]"]).toBe("1.055e-7 mol/L");
+    const coarse = run("C=0.1, pKa=4.76", { mode: "weak-acid", decimals: 0 });
+    expect(coarse["[H+]"]).toBe("0.00131 mol/L");
+    const fine = run("C=0.1, pKa=4.76", { mode: "weak-acid", decimals: 6 });
+    expect(fine["[H+]"]).toBe("0.00131 mol/L");
+  });
+
+  it("never prints a negative zero pH", () => {
+    expect(run("C=1", { mode: "strong-acid" })["pH"]).toBe("0.000");
+  });
+});

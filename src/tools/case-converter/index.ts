@@ -256,9 +256,19 @@ function capitalizeWords(line: string): string {
   return line.replace(WORD_IN_TEXT, (word) => word.charAt(0).toUpperCase() + word.slice(1));
 }
 
-/** Sentence case over running text: lower everything, then raise the first letter of each sentence. */
+/**
+ * Sentence case over running text: lower each word, then raise the first
+ * letter of each sentence. A word with deliberate interior capitals
+ * (parseHTTPResponse, iPhone) or an acronym inside mixed case text (NASA) is
+ * kept as written rather than flattened into "parsehttpresponse".
+ */
 function sentenceText(line: string): string {
-  return line.toLowerCase().replace(/(^\s*|[.!?]\s+)(\p{L})/gu, (_m, lead: string, ch: string) => {
+  const shouting = line === line.toUpperCase();
+  const lowered = line.replace(WORD_IN_TEXT, (word) => {
+    if (!shouting && /\p{Lu}/u.test(word.slice(1))) return word;
+    return word.toLowerCase();
+  });
+  return lowered.replace(/(^\s*|[.!?]\s+)(\p{L})/gu, (_m, lead: string, ch: string) => {
     return lead + ch.toUpperCase();
   });
 }

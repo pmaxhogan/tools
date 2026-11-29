@@ -154,7 +154,7 @@ function swap(): void {
       v-if="paused"
       variant="info"
       title="Large input"
-      message="Live conversion is paused for an input this large so typing stays responsive. Converting it can take a while, and the page may not respond until it finishes."
+      message="Live conversion is paused for an input this large so typing stays responsive. Converting it can take a few seconds, and the page may not respond until it finishes. The result shown is from the earlier input."
     >
       <Button size="sm" @click="convertNow">Convert now</Button>
     </ErrorBanner>
@@ -174,6 +174,7 @@ function swap(): void {
         :model-value="output"
         :label="`Result (${FORMAT_LABEL[to]})`"
         readonly
+        :stale="paused"
         placeholder="The converted document appears here."
         :filename="`converted.${to === 'yaml' ? 'yaml' : to}`"
         :mime="MIME[to]"

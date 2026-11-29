@@ -288,4 +288,137 @@ export function run(input: string, opts: SqlFormatOpts): string {
   }
 }
 
+/* ------------------------------------------------------------------ *
+ * Large inputs: format statement by statement
+ * ------------------------------------------------------------------ */
+
+/**
+ * Splits a script into its top level statements, each keeping its own
+ * trailing semicolon. Semicolons inside strings, quoted identifiers, comments,
+ * and dollar-quoted bodies do not split. A procedure body with semicolons
+ * between BEGIN and END does split; `formatChunked` copes with that by falling
+ * back to formatting the whole script when a piece will not parse alone.
+ */
+export function splitStatements(sql: string, dialect = "sql"): string[] {
+  const hashComments = dialect === "mysql" || dialect === "mariadb";
+  const out: string[] = [];
+  let start = 0;
+  let i = 0;
+  const n = sql.length;
+  while (i < n) {
+    const ch = sql[i]!;
+    const next = sql[i + 1] ?? "";
+    if ((ch === "-" && next === "-") || (hashComments && ch === "#")) {
+      const end = sql.indexOf("\n", i);
+      i = end === -1 ? n : end + 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      i = end === -1 ? n : end + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      let j = i + 1;
+      while (j < n) {
+        if (sql[j] === "\\" && ch !== '"' && j + 1 < n) {
+          j += 2;
+          continue;
+        }
+        if (sql[j] === ch) {
+          if (sql[j + 1] === ch) {
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        j += 1;
+      }
+      i = j + 1;
+      continue;
+    }
+    if (ch === "$") {
+      const tag = /^\$[A-Za-z_]*\$/.exec(sql.slice(i, i + 64));
+      const end = tag ? sql.indexOf(tag[0], i + tag[0].length) : -1;
+      if (tag && end !== -1) {
+        i = end + tag[0].length;
+        continue;
+      }
+    }
+    if (ch === ";") {
+      out.push(sql.slice(start, i + 1));
+      start = i + 1;
+    }
+    i += 1;
+  }
+  const rest = sql.slice(start);
+  if (rest.trim()) out.push(rest);
+  return out.filter((statement) => statement.trim() !== "");
+}
+
+/** Roughly how much SQL one piece of a chunked run formats at a time. */
+export const CHUNK_CHARS = 40_000;
+
+/** Groups statements into pieces of about `budget` characters, never splitting one. */
+export function chunkStatements(statements: string[], budget = CHUNK_CHARS): string[] {
+  const chunks: string[] = [];
+  let current = "";
+  for (const statement of statements) {
+    if (current && current.length + statement.length > budget) {
+      chunks.push(current);
+      current = "";
+    }
+    current += statement;
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+export interface ChunkProgress {
+  done: number;
+  total: number;
+}
+
+/**
+ * The same result as `run`, produced a piece at a time so a caller (the
+ * panel's worker) can report progress on a multi megabyte script. Pieces are
+ * whole statements, formatted separately and joined with the blank lines
+ * `linesBetweenQueries` asks for, which is what formatting the whole script
+ * produces. If any piece fails to parse on its own (a BEGIN ... END body split
+ * at an inner semicolon, say), the whole script is formatted in one go
+ * instead, so the result and any error, with its true line number, are
+ * exactly what `run` would give.
+ */
+export function formatChunked(
+  input: string,
+  opts: SqlFormatOpts,
+  onProgress?: (progress: ChunkProgress) => void,
+): string {
+  if (opts.mode === "minify") {
+    const result = run(input, opts);
+    onProgress?.({ done: 1, total: 1 });
+    return result;
+  }
+  const chunks = chunkStatements(splitStatements(input ?? "", opts.dialect || "sql"));
+  if (chunks.length <= 1) {
+    const result = run(input, opts);
+    onProgress?.({ done: 1, total: 1 });
+    return result;
+  }
+  const blank = Number.isFinite(opts.linesBetweenQueries) ? opts.linesBetweenQueries : 1;
+  const joiner = "\n" + "\n".repeat(Math.max(0, blank));
+  const parts: string[] = [];
+  for (let index = 0; index < chunks.length; index += 1) {
+    try {
+      parts.push(run(chunks[index]!, opts));
+    } catch {
+      const result = run(input, opts);
+      onProgress?.({ done: chunks.length, total: chunks.length });
+      return result;
+    }
+    onProgress?.({ done: index + 1, total: chunks.length });
+  }
+  return parts.join(joiner);
+}
+
 export default { run } satisfies ToolLogic<string, string, SqlFormatOpts>;

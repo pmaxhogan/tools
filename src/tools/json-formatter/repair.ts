@@ -1,5 +1,11 @@
 import { ToolError } from "../types";
 import { lineColumnAt } from "./locate";
+import {
+  emitLossless,
+  type LosslessArray,
+  type LosslessNode,
+  type LosslessObject,
+} from "./lossless";
 
 /**
  * Repair for "almost JSON": the things people actually paste. A JavaScript
@@ -8,10 +14,13 @@ import { lineColumnAt } from "./locate";
  * code fence around it, or a response that was cut off mid document.
  *
  * It is a tolerant recursive descent parser, not a pile of regular
- * expressions: it reads the text into a value and the caller re-serializes
- * that value, so the result is valid JSON by construction. Every liberty it
- * takes is counted, and the counts are reported, because a repair that does
- * not say what it changed is a guess the visitor cannot check.
+ * expressions. It reads the text into the same tree of raw lexemes the
+ * lossless formatter uses (lossless.ts), so the result is valid JSON by
+ * construction, and everything that was already valid survives untouched:
+ * number text such as 12345678901234567890 or 1.0, string escapes, key
+ * order and duplicate keys. Only the parts it repairs are rewritten. Every
+ * liberty it takes is counted, and the counts are reported, because a repair
+ * that does not say what it changed is a guess the visitor cannot check.
  *
  * Pure: no DOM, no globals.
  */
@@ -25,7 +34,12 @@ export interface RepairChange {
 }
 
 export interface RepairResult {
-  /** The repaired value. */
+  /**
+   * The repaired document as raw lexemes, for `emitLossless`. Valid parts of
+   * the input keep their exact text, order and duplicates.
+   */
+  tree: LosslessNode;
+  /** The repaired value, parsed (so duplicate keys collapse and big numbers round). */
   value: unknown;
   /** Everything the repair changed, in the order it first happened. Empty when the input was already valid. */
   changes: RepairChange[];
@@ -88,21 +102,22 @@ const LABELS: Record<ChangeId, [one: string, many: string]> = {
 
 const MAX_DEPTH = 2000;
 
-const LITERALS: Record<string, { value: unknown; changed: boolean }> = {
-  true: { value: true, changed: false },
-  false: { value: false, changed: false },
-  null: { value: null, changed: false },
-  True: { value: true, changed: true },
-  False: { value: false, changed: true },
-  None: { value: null, changed: true },
-  TRUE: { value: true, changed: true },
-  FALSE: { value: false, changed: true },
-  NULL: { value: null, changed: true },
-  Null: { value: null, changed: true },
-  nil: { value: null, changed: true },
-  undefined: { value: null, changed: true },
-  NaN: { value: null, changed: true },
-  Infinity: { value: null, changed: true },
+/** Bare words the repair accepts, mapped to the JSON literal they become. */
+const LITERALS: Record<string, { lexeme: string; changed: boolean }> = {
+  true: { lexeme: "true", changed: false },
+  false: { lexeme: "false", changed: false },
+  null: { lexeme: "null", changed: false },
+  True: { lexeme: "true", changed: true },
+  False: { lexeme: "false", changed: true },
+  None: { lexeme: "null", changed: true },
+  TRUE: { lexeme: "true", changed: true },
+  FALSE: { lexeme: "false", changed: true },
+  NULL: { lexeme: "null", changed: true },
+  Null: { lexeme: "null", changed: true },
+  nil: { lexeme: "null", changed: true },
+  undefined: { lexeme: "null", changed: true },
+  NaN: { lexeme: "null", changed: true },
+  Infinity: { lexeme: "null", changed: true },
 };
 
 const OPEN_QUOTES = "\"'`\u201c\u201d\u2018\u2019";
@@ -123,7 +138,35 @@ function stripFence(source: string): string | null {
 }
 
 /**
- * Parses almost-JSON into a value, recording every fix.
+ * Rewrites a number JSON does not allow (+1, .5, 5., 007, 1_000, 0x1F) as a
+ * JSON numeral, textually, so no digit is lost on the way: 0x prefixed values
+ * go through BigInt rather than a double. Returns null when the text is not a
+ * number after all.
+ */
+export function toJsonNumeral(word: string): string | null {
+  const compact = word.replace(/_/g, "");
+  const negative = compact.startsWith("-");
+  const body = compact.replace(/^[+-]/, "");
+  if (/^0[xX][0-9a-fA-F]+$/.test(body)) {
+    const digits = BigInt(body).toString();
+    return negative && digits !== "0" ? "-" + digits : digits;
+  }
+  const m = /^(\d*)(?:\.(\d*))?(?:([eE])([+-]?\d+))?$/.exec(body);
+  if (!m || (m[1] === "" && (m[2] ?? "") === "")) return null;
+  const whole = m[1].replace(/^0+(?=\d)/, "") || "0";
+  const fraction = m[2] ? "." + m[2] : "";
+  const exponent = m[3] ? m[3] + m[4] : "";
+  const numeral = (negative ? "-" : "") + whole + fraction + exponent;
+  return STRICT_NUMBER.test(numeral) ? numeral : null;
+}
+
+/** Parses a repaired lexeme tree into a value. Depth is capped well below the engine limit. */
+function valueOf(tree: LosslessNode): unknown {
+  return JSON.parse(emitLossless(tree, { style: "minify" }));
+}
+
+/**
+ * Parses almost-JSON into a lexeme tree, recording every fix.
  *
  * Throws `ToolError("unrepairable")` when the text is too far from JSON to
  * guess at safely (an empty input, or a character no rule covers).
@@ -179,20 +222,31 @@ export function repairJson(input: string): RepairResult {
     }
   };
 
+  /**
+   * Reads a string and returns its JSON lexeme. A double quoted string that
+   * needed no fix is returned exactly as written, escapes and all; anything
+   * else is decoded and re-encoded.
+   */
   const parseString = (): string => {
+    const start = i;
     const quote = source[i];
     const closers = closersFor(quote);
+    let clean = quote === '"';
     if (quote === "'" || quote === "`") note("single-quote");
     else if (quote !== '"') note("smart-quote");
     i++;
     let out = "";
     let rawBreak = false;
+    const fixedEscape = () => {
+      clean = false;
+      note("escape");
+    };
     while (i < n) {
       const ch = source[i];
       if (closers.includes(ch)) {
         i++;
         if (rawBreak) note("line-break");
-        return out;
+        return clean && !rawBreak ? source.slice(start, i) : JSON.stringify(out);
       }
       if (ch === "\\") {
         const next = source[i + 1];
@@ -229,7 +283,7 @@ export function repairJson(input: string): RepairResult {
               i += 4;
             } else {
               out += "u";
-              note("escape");
+              fixedEscape();
             }
             break;
           }
@@ -241,32 +295,32 @@ export function repairJson(input: string): RepairResult {
             } else {
               out += "x";
             }
-            note("escape");
+            fixedEscape();
             break;
           }
           case "\n":
             // A JavaScript line continuation: the break is not part of the string.
-            note("escape");
+            fixedEscape();
             break;
           case "\r":
             if (source[i] === "\n") i++;
-            note("escape");
+            fixedEscape();
             break;
           default:
             // \' and friends: keep the character, drop the backslash.
             out += next;
-            note("escape");
+            fixedEscape();
         }
         continue;
       }
-      if (ch === "\n" || ch === "\r" || ch === "\t") rawBreak = true;
+      if (ch === "\n" || ch === "\r" || ch === "\t" || ch.charCodeAt(0) < 32) rawBreak = true;
       out += ch;
       i++;
     }
     // Ran off the end: the string was never closed.
     if (rawBreak) note("line-break");
     note("closed");
-    return out;
+    return JSON.stringify(out);
   };
 
   /** Reads a run of characters that is not a delimiter, for bare words and numbers. */
@@ -284,13 +338,13 @@ export function repairJson(input: string): RepairResult {
     return source.slice(start, i).trim();
   };
 
-  const parseNumberOrWord = (start: number, depth: number): unknown => {
+  const parseNumberOrWord = (start: number, depth: number): LosslessNode => {
     // A number or a literal ends at the first space; only free text may run on.
     let tokenEnd = start;
     while (tokenEnd < n && !TOKEN_END.test(source[tokenEnd])) tokenEnd++;
     const token = source.slice(start, tokenEnd);
     let word: string;
-    if (token in LITERALS || NUMBERISH.test(token) || /^[+-]Infinity$/.test(token)) {
+    if (Object.hasOwn(LITERALS, token) || NUMBERISH.test(token) || /^[+-]Infinity$/.test(token)) {
       word = token;
       i = tokenEnd;
     } else {
@@ -298,29 +352,22 @@ export function repairJson(input: string): RepairResult {
     }
     if (word === "") throw unrepairable(start, `unexpected ${JSON.stringify(source[start] ?? "")}`);
 
-    if (word in LITERALS) {
+    if (Object.hasOwn(LITERALS, word)) {
       const literal = LITERALS[word];
       if (literal.changed) note("literal");
-      return literal.value;
+      return literal.lexeme;
     }
     if (word === "-Infinity" || word === "+Infinity") {
       note("literal");
-      return null;
+      return "null";
     }
-    if (STRICT_NUMBER.test(word)) return Number(word);
-
-    const compact = word.replace(/_/g, "");
-    if (/^[+-]?0[xX][0-9a-fA-F]+$/.test(compact)) {
-      note("number");
-      const negative = compact.startsWith("-");
-      const value = parseInt(compact.replace(/^[+-]/, ""), 16);
-      return negative ? -value : value;
-    }
-    if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(compact)) {
-      const value = Number(compact);
-      if (Number.isFinite(value)) {
+    // Already a JSON number: kept exactly as written, whatever its size.
+    if (STRICT_NUMBER.test(word)) return word;
+    if (NUMBERISH.test(word)) {
+      const numeral = toJsonNumeral(word);
+      if (numeral !== null) {
         note("number");
-        return value;
+        return numeral;
       }
     }
 
@@ -334,20 +381,20 @@ export function repairJson(input: string): RepairResult {
       // The whole call fit in one bare run, e.g. NumberLong(42).
       note("wrapper");
       const inner = word.slice(word.indexOf("(") + 1, -1).trim();
-      if (STRICT_NUMBER.test(inner)) return Number(inner);
-      return inner === "" ? null : inner;
+      if (STRICT_NUMBER.test(inner)) return inner;
+      return inner === "" ? "null" : JSON.stringify(inner);
     }
 
     note("bare-value");
-    return word;
+    return JSON.stringify(word);
   };
 
   /** After `Name(` was consumed as a bare run: reads the first argument and the closing paren. */
-  const parseWrapperArgs = (depth: number): unknown => {
+  const parseWrapperArgs = (depth: number): LosslessNode => {
     note("wrapper");
     if (source[i] === "(") i++;
     skip();
-    let value: unknown = null;
+    let value: LosslessNode = "null";
     if (i < n && source[i] !== ")") value = parseValue(depth + 1);
     // Drop any further arguments.
     let guard = 0;
@@ -366,9 +413,9 @@ export function repairJson(input: string): RepairResult {
     return value;
   };
 
-  const parseObject = (depth: number): Record<string, unknown> => {
+  const parseObject = (depth: number): LosslessObject => {
     i++; // {
-    const out: Record<string, unknown> = {};
+    const out: LosslessObject = { kind: "object", keys: [], values: [] };
     let expectComma = false;
     let sawComma = false;
     while (true) {
@@ -405,10 +452,12 @@ export function repairJson(input: string): RepairResult {
       } else {
         const start = i;
         while (i < n && !/[\s:,}\]]/.test(source[i])) i++;
-        key = source.slice(start, i);
-        if (key === "") throw unrepairable(start, `unexpected ${JSON.stringify(ch)}`);
+        const bare = source.slice(start, i);
+        if (bare === "") throw unrepairable(start, `unexpected ${JSON.stringify(ch)}`);
+        key = JSON.stringify(bare);
         note("unquoted-key");
       }
+      out.keys.push(key);
       skip();
       if (source[i] === ":" || source[i] === "=") {
         if (source[i] === "=" && source[i + 1] === ">") i++;
@@ -416,23 +465,23 @@ export function repairJson(input: string): RepairResult {
         skip();
         if (i >= n || source[i] === "}" || source[i] === ",") {
           // A key with nothing after its colon.
-          out[key] = null;
+          out.values.push("null");
           note("closed");
         } else {
-          out[key] = parseValue(depth + 1);
+          out.values.push(parseValue(depth + 1));
         }
       } else {
         // A key with no colon at all: keep it, with a null value.
-        out[key] = null;
+        out.values.push("null");
         note("closed");
       }
       expectComma = true;
     }
   };
 
-  const parseArray = (depth: number): unknown[] => {
+  const parseArray = (depth: number): LosslessArray => {
     i++; // [
-    const out: unknown[] = [];
+    const out: LosslessArray = { kind: "array", items: [] };
     let expectComma = false;
     let sawComma = false;
     while (true) {
@@ -461,17 +510,17 @@ export function repairJson(input: string): RepairResult {
       }
       if (expectComma) note("missing-comma");
       sawComma = false;
-      out.push(parseValue(depth + 1));
+      out.items.push(parseValue(depth + 1));
       expectComma = true;
     }
   };
 
-  function parseValue(depth: number): unknown {
+  function parseValue(depth: number): LosslessNode {
     if (depth > MAX_DEPTH) throw unrepairable(i, "nesting is deeper than 2,000 levels");
     skip();
     if (i >= n) {
       note("closed");
-      return null;
+      return "null";
     }
     const ch = source[i];
     if (ch === "{") return parseObject(depth);
@@ -498,8 +547,7 @@ export function repairJson(input: string): RepairResult {
     );
   }
 
-  let root: unknown;
-  const docs: unknown[] = [];
+  const docs: LosslessNode[] = [];
   try {
     docs.push(parseValue(0));
     // Anything left over: more documents (JSON Lines), stray closers, or junk.
@@ -534,11 +582,12 @@ export function repairJson(input: string): RepairResult {
     throw err;
   }
 
+  let tree: LosslessNode;
   if (docs.length > 1) {
     note("multiple", docs.length);
-    root = docs;
+    tree = { kind: "array", items: docs };
   } else {
-    root = docs[0];
+    tree = docs[0];
   }
 
   const changes: RepairChange[] = [];
@@ -550,5 +599,5 @@ export function repairJson(input: string): RepairResult {
       label: count === 1 ? one : many.replace("#", count.toLocaleString("en-US")),
     });
   }
-  return { value: root, changes };
+  return { tree, value: valueOf(tree), changes };
 }

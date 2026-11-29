@@ -30,7 +30,10 @@ function mountPanel() {
   });
 }
 
-describe("HashGeneratorPanel", () => {
+// Every case waits on real wasm hashing through settle(). That takes well under
+// a second alone, but `npm run check` runs the suite beside the build and both
+// typechecks, and under that load one case went past the 5 s default.
+describe("HashGeneratorPanel", { timeout: 20_000 }, () => {
   beforeEach(() => {
     history.replaceState(null, "", window.location.pathname);
   });

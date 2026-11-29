@@ -690,6 +690,25 @@ const RENAMED_ZONES: [string, string][] = [
   ["America/Louisville", "America/Kentucky/Louisville"],
 ];
 
+/**
+ * The current IANA spelling of a zone. Browsers still list some zones under
+ * a retired name (Chromium lists Asia/Calcutta, not Asia/Kolkata), and that
+ * retired name is the id Intl needs, so it stays the option value while the
+ * label shows the name people know today.
+ */
+export function modernZoneName(zone: string): string {
+  for (const [older, newer] of RENAMED_ZONES) if (zone === older) return newer;
+  return zone;
+}
+
+/** Drop a retired spelling when the list also carries the current one. */
+export function dedupeZones(zones: string[]): string[] {
+  const present = new Set(zones);
+  return zones.filter(
+    (zone) => modernZoneName(zone) === zone || !present.has(modernZoneName(zone)),
+  );
+}
+
 function cityWords(zone: string): string {
   return zone
     .slice(zone.indexOf("/") + 1)
@@ -737,13 +756,13 @@ export function buildZoneGroups(zones: string[], localZone: string): ZoneGroup[]
       { value: "UTC", label: "UTC", synonyms: ["gmt", "coordinated universal time", "zulu", "z"] },
       {
         value: "local",
-        label: localZone ? `Local time (${localZone})` : "Local time",
+        label: localZone ? `Local time (${modernZoneName(localZone)})` : "Local time",
         synonyms: ["my time zone", "browser time zone", "device time zone", "system"],
       },
     ],
   };
   const byRegion = new Map<string, ZoneOption[]>();
-  for (const zone of zones) {
+  for (const zone of dedupeZones(zones)) {
     if (zone === "UTC") continue;
     const slash = zone.indexOf("/");
     const region = slash > 0 ? zone.slice(0, slash) : "Other";
@@ -754,7 +773,7 @@ export function buildZoneGroups(zones: string[], localZone: string): ZoneGroup[]
     const list = byRegion.get(region) ?? [];
     list.push({
       value: zone,
-      label: zone,
+      label: modernZoneName(zone),
       synonyms: [city.toLowerCase(), ...(ZONE_ALIASES[zone] ?? []), ...renamedSynonyms(zone)],
     });
     byRegion.set(region, list);
@@ -764,7 +783,8 @@ export function buildZoneGroups(zones: string[], localZone: string): ZoneGroup[]
     groups.push({
       label: REGION_LABELS[region] ?? region,
       synonyms: [region.toLowerCase()],
-      options: byRegion.get(region) ?? [],
+      // Sorted by what is shown, so a relabeled zone sits where it is read.
+      options: (byRegion.get(region) ?? []).sort((a, b) => a.label.localeCompare(b.label)),
     });
   }
   return groups;

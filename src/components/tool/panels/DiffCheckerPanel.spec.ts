@@ -236,6 +236,38 @@ describe("DiffCheckerPanel", () => {
     expect(html).not.toContain("Nothing to compare yet");
   });
 
+  it("hydrates the server render with no mismatch", async () => {
+    // The same render the page ships: the worked example, no fragment.
+    const html = await renderToString(
+      createSSRApp(DiffCheckerPanel, { meta })
+        .provide("toolSlug", meta.slug)
+        .provide("toolName", meta.name),
+    );
+    // The example's row 3 used to be the culprit: an unchanged original line
+    // split into two adjacent text nodes that the server HTML merges into one.
+    expect(html).toContain("ssl_certificate /etc/ssl/certs/api.crt;");
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.appendChild(container);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const app = createSSRApp(DiffCheckerPanel, { meta })
+      .provide("toolSlug", meta.slug)
+      .provide("toolName", meta.name);
+    try {
+      app.mount(container);
+      await nextTick();
+      const logged = [...warn.mock.calls, ...error.mock.calls].map((call) => call.join(" "));
+      expect(logged.filter((line) => /hydration|mismatch/i.test(line))).toEqual([]);
+    } finally {
+      app.unmount();
+      container.remove();
+      warn.mockRestore();
+      error.mockRestore();
+    }
+  });
+
   it("loads the worked example on a clean visit and keeps it out of the URL", async () => {
     wrapper = mountPanel();
     await settle();

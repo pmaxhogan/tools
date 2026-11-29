@@ -163,6 +163,18 @@ describe("hmac-generator errors", () => {
     expect(() => run("   \n  ", {})).toThrow(/Nothing to authenticate/);
   });
 
+  it("computes the MAC of an empty message when the key option is set", () => {
+    // HMAC-SHA256 with key "key" over zero bytes, a widely published vector.
+    expect(run("", { key: "key" }).MAC).toBe(
+      "5d5d139563c95b5967b9bd9a8c9b233a9dedb45072794cd232dc1b74832607d0",
+    );
+  });
+
+  it("names a short key without an article that would need to agree with it", () => {
+    const note = run("m", { key: "12345678901" }).Note ?? "";
+    expect(note.startsWith("This key is 11 bytes, short")).toBe(true);
+  });
+
   it("throws when no key is given in either place", () => {
     try {
       run("just a message", {});

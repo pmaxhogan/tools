@@ -21,6 +21,7 @@ import {
   fromPickerValues,
   isValidZone,
   isoInZone,
+  modernZoneName,
   parseInstant,
   relativeTime,
   toPickerValues,
@@ -114,7 +115,9 @@ const resolvedZone = computed(() => {
   if (tz.value === "local") return localZone.value || "UTC";
   return isValidZone(tz.value) ? tz.value : "UTC";
 });
-const zoneLabel = computed(() => (tz.value === "local" ? "Local time" : resolvedZone.value));
+const zoneLabel = computed(() =>
+  tz.value === "local" ? "Local time" : modernZoneName(resolvedZone.value),
+);
 
 /* ---------------------------------------------------------------- */
 /* single conversion                                                 */

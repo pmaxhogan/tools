@@ -411,6 +411,9 @@ function fmt(value: number, decimals: number): string {
   if (value === 0) return "0";
   const abs = Math.abs(value);
   if (abs < 10 ** -decimals || abs >= 1e7) return value.toExponential(Math.max(2, decimals - 1));
+  // Below one, fixed decimals throw the figures away (a Ka of 1.74e-5 or a
+  // 2.5 mM amount), so keep significant figures there instead.
+  if (abs < 1) return String(Number(value.toPrecision(Math.max(3, decimals))));
   return value.toFixed(decimals);
 }
 

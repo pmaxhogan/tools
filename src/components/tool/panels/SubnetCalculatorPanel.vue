@@ -227,6 +227,20 @@ watch(input, (value) => {
   if (exampleActive.value && value !== exampleText) exampleActive.value = false;
 });
 
+/*
+ * Any change to the planning tools is the visitor's own state, even on the
+ * example network: without this, a new split count on the example wrote no
+ * fragment and a copied link reopened with 4. Sync, so the restore in
+ * onMounted (which runs before `mounted` is set) does not count as an edit.
+ */
+watch(
+  [tab, splitCount, hostList, aggregateList, probe],
+  () => {
+    if (mounted.value) exampleActive.value = false;
+  },
+  { flush: "sync" },
+);
+
 watch([input, tab, splitCount, hostList, aggregateList, probe], () => {
   clearTimeout(debounce);
   debounce = setTimeout(() => {
@@ -260,9 +274,18 @@ onMounted(() => {
   if (opts.ip !== undefined) probe.value = opts.ip;
 
   if (frag.input) input.value = frag.input;
-  else if (exampleText && !exampleDismissed) loadExample();
+  else if (exampleDismissed) clearExample();
   mounted.value = true;
 });
+
+/*
+ * Seeded in setup so the server render already holds the result table, the
+ * bit view and the planning tabs (filling it in onMounted grew the panel from
+ * about 600 to 1,850 px at phone width, a large layout shift). The server
+ * cannot see the fragment, so it always renders the example; onMounted swaps
+ * in a shared link, or empties the box if the visitor dismissed the example.
+ */
+if (exampleText) loadExample();
 
 onUnmounted(() => clearTimeout(debounce));
 

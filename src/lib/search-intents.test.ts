@@ -76,6 +76,30 @@ describe("ranking on the real registry", () => {
     expect(top("ip", 2)).toContain("dns-lookup");
   });
 
+  it.each(["base64", "b64", "base 64", "Base64"])("%s lands on Escape / Unescape", (query) => {
+    expect(top(query)).toEqual(["escape-unescape"]);
+  });
+
+  it("never offers Lorem Ipsum for ip", () => {
+    for (const query of ["ip", "ip address", "IP"]) {
+      const slugs = searchTools(index, query).map((result) => result.tool.slug);
+      expect(slugs, query).not.toContain("lorem-ipsum-generator");
+    }
+  });
+
+  it("still finds a tool from the first letters of its name", () => {
+    expect(top("qr", 3)).toContain("qr-code-generator");
+    expect(top("lo", 5)).toContain("lorem-ipsum-generator");
+  });
+
+  it("keeps Lorem Ipsum for a query on its way to its name", () => {
+    expect(top("lorem ip", 3)).toContain("lorem-ipsum-generator");
+  });
+
+  it("leads with the IP tools for ip", () => {
+    expect(top("ip", 2)).toEqual(["subnet-calculator", "dns-lookup"]);
+  });
+
   it("does not let a short synonym prefix match an unrelated name", () => {
     // "subnet" expands to "ip", which used to prefix match "Ipsum".
     const slugs = searchTools(index, "subnet").map((result) => result.tool.slug);

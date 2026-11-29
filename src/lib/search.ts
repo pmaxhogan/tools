@@ -207,6 +207,19 @@ const EXPANSION_FACTOR = 0.6;
  */
 const SHORT_EXPANSION_LENGTH = 3;
 
+/** A lone typed token this short that is a curated intent only matches strictly. */
+const STRICT_INTENT_LENGTH = 2;
+
+/**
+ * The tiers a short typed token keeps when it is itself a curated intent:
+ * whole words, the start of the name, and the name's initials.
+ */
+const STRICT_SHORT_TIERS: ReadonlySet<number> = new Set([
+  ...WHOLE_WORD_TIERS,
+  NAME_START,
+  NAME_ACRONYM,
+]);
+
 /** Added to the best text score for the first curated intent slug; later ones step down. */
 const INTENT_MARGIN = 100;
 
@@ -410,8 +423,14 @@ function directTier(index: SearchIndex, needle: string): number {
 }
 
 /** Best tier for a token counting its curated synonyms, which score lower. */
-function tierFor(index: SearchIndex, needle: string, expansions: readonly string[]): number {
+function tierFor(
+  index: SearchIndex,
+  needle: string,
+  expansions: readonly string[],
+  strict = false,
+): number {
   let best = directTier(index, needle);
+  if (strict && !STRICT_SHORT_TIERS.has(best)) best = 0;
   if (best >= NAME_EXACT || expansions.length === 0) return best;
   for (const expansion of expansions) {
     const direct = directTier(index, expansion);
@@ -473,6 +492,16 @@ export function searchTools<T extends SearchTool>(
 
   const indexes = tools.map(toolIndex);
   const expansions = tokens.map((token) => expandToken(token));
+  // A two letter query the intent map already defines means that intent, not
+  // any word it happens to start: "ip" is the IP tools, never Lorem Ipsum.
+  // Only a lone token, so "lorem ip" typed on the way to "lorem ipsum" still
+  // finds Lorem Ipsum.
+  const strict = tokens.map(
+    (token) =>
+      tokens.length === 1 &&
+      token.length <= STRICT_INTENT_LENGTH &&
+      intentSlugs([token]).length > 0,
+  );
   const toolCount = tools.length;
   const tokenCount = tokens.length;
 
@@ -481,7 +510,7 @@ export function searchTools<T extends SearchTool>(
   const hits = new Array<number>(tokenCount).fill(0);
   for (let t = 0; t < toolCount; t++) {
     for (let k = 0; k < tokenCount; k++) {
-      const tier = tierFor(indexes[t], tokens[k], expansions[k]);
+      const tier = tierFor(indexes[t], tokens[k], expansions[k], strict[k]);
       tiers[t * tokenCount + k] = tier;
       if (tier > 0) hits[k]++;
     }

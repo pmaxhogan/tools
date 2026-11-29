@@ -196,4 +196,17 @@ describe("QA regressions", () => {
       "The Lord of the Rings: A Tale of Two Cities",
     );
   });
+
+  it("keeps interior capitals and acronyms in Sentence case", () => {
+    const sentence = (text: string) => convertAll(text).find((r) => r.id === "sentence")!.value;
+    expect(sentence("parseHTTPResponse for the user_profile page")).toBe(
+      "ParseHTTPResponse for the user_profile page",
+    );
+    expect(sentence("XMLHttpRequest IOError")).toBe("XMLHttpRequest IOError");
+    expect(sentence("Ask NASA About The Launch. Then Go Home.")).toBe(
+      "Ask NASA about the launch. Then go home.",
+    );
+    expect(sentence("ALL CAPS TEXT. SECOND ONE.")).toBe("All caps text. Second one.");
+    expect(sentence("an iPhone")).toBe("An iPhone");
+  });
 });

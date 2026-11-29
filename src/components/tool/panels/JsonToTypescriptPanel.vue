@@ -98,7 +98,7 @@ function goToError(): void {
       v-if="paused"
       variant="info"
       title="Large input"
-      message="Live conversion is paused for an input this large so typing stays responsive. Converting it can take a while, and the page may not respond until it finishes."
+      message="Live conversion is paused for an input this large so typing stays responsive. Converting it can take a few seconds, and the page may not respond until it finishes. The result shown is from the earlier input."
     >
       <Button size="sm" @click="convertNow">Convert now</Button>
     </ErrorBanner>
@@ -118,6 +118,7 @@ function goToError(): void {
         :model-value="output"
         :label="target.label"
         readonly
+        :stale="paused"
         placeholder="The generated code appears here."
         :filename="filename"
         :mime="target.mime"

@@ -209,4 +209,39 @@ describe("JsonFormatterPanel", () => {
     await tree.trigger("keydown", { key: "Home" });
     expect(wrapper.get("code").text()).toBe("$");
   });
+
+  it("repairs without changing numbers, key order or duplicate keys", async () => {
+    const wrapper = mountPanel();
+    await wrapper
+      .get("#json-input")
+      .setValue(`{big:12345678901234567890, 'f':1.0, 'h':1e400, "dup":1, "dup":2, "10":1, "2":2,}`);
+    await vi.waitFor(() => expect(wrapper.text()).toContain("Invalid JSON"));
+    await button(wrapper, "Repair it").trigger("click");
+    expect(inputOf(wrapper).value).toBe(
+      [
+        "{",
+        '  "big": 12345678901234567890,',
+        '  "f": 1.0,',
+        '  "h": 1e400,',
+        '  "dup": 1,',
+        '  "dup": 2,',
+        '  "10": 1,',
+        '  "2": 2',
+        "}",
+      ].join("\n"),
+    );
+    expect(wrapper.text()).toContain("Quoted 1 bare key");
+  });
+
+  it("pauses live formatting for a very large input until Format now", async () => {
+    const wrapper = mountPanel();
+    const big = "[" + Array.from({ length: 90_000 }, (_, i) => `"item ${i}"`).join(",") + "]";
+    expect(big.length).toBeGreaterThan(1_000_000);
+    await wrapper.get("#json-input").setValue(big);
+    await vi.waitFor(() => expect(wrapper.text()).toContain("Live formatting is paused"));
+    expect(wrapper.find('[role="region"]').exists()).toBe(false);
+    await button(wrapper, "Format now").trigger("click");
+    await vi.waitFor(() => expect(wrapper.find('[role="region"]').exists()).toBe(true));
+    expect(wrapper.text()).not.toContain("Live formatting is paused");
+  });
 });

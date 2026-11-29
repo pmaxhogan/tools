@@ -260,13 +260,87 @@ export function looksLikeCalendar(raw: string): boolean {
   return /[\d*]/.test(value) && /^[A-Za-z0-9*:,.\-/~ ]+$/.test(value);
 }
 
+function isBlankNumber(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value === "string") return value.trim() === "";
+  return typeof value === "number" && Number.isNaN(value);
+}
+
+/**
+ * The numbers in one calendar component ("3", "1,15", "9..17", "0/15"), or
+ * null when the component is a wildcard or otherwise not concrete. A step's
+ * repeat value is not a position, so only the part before "/" is checked.
+ */
+function concreteNumbers(part: string): number[] | null {
+  if (!part || /[*~]/.test(part)) return null;
+  const out: number[] = [];
+  for (const item of part.split(",")) {
+    const start = item.split("/")[0];
+    for (const end of start.split("..")) {
+      if (!/^\d+(\.\d+)?$/.test(end)) return null;
+      out.push(Number(end));
+    }
+  }
+  return out;
+}
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/**
+ * Range check for the concrete parts of an OnCalendar spec: hours 0 to 23,
+ * minutes and seconds 0 to 59, months 1 to 12, and a day that exists in its
+ * month ("2026-02-30" does not). Wildcards, steps and "~" are left alone.
+ * Returns a message for the first problem, or null when nothing is wrong.
+ */
+export function calendarRangeError(raw: string): string | null {
+  const value = (raw ?? "").trim();
+  if (!value || CALENDAR_SHORTHAND.has(value.toLowerCase())) return null;
+  for (const token of value.split(/\s+/)) {
+    if (token.includes(":")) {
+      const [h, m, s] = token.split(":");
+      // Each limit is exclusive, so a fractional second such as 59.5 passes.
+      const checks: [string | undefined, number, string][] = [
+        [h, 24, "Hours run from 0 to 23"],
+        [m, 60, "Minutes run from 0 to 59"],
+        [s, 60, "Seconds run from 0 to 59"],
+      ];
+      for (const [part, limit, message] of checks) {
+        const nums = part === undefined ? null : concreteNumbers(part);
+        if (nums && nums.some((n) => n >= limit))
+          return `${message}, so "${token}" is not a time systemd can match.`;
+      }
+    } else if (/^[\d*][\d*,./~-]*$/.test(token) && token.includes("-")) {
+      const pieces = token.split("-");
+      const [y, mo, d] = pieces.length >= 3 ? pieces : [undefined, pieces[0], pieces[1]];
+      const months = concreteNumbers(mo ?? "");
+      if (months && months.some((n) => n < 1 || n > 12))
+        return `Months run from 1 to 12, so "${token}" is not a date.`;
+      const days = concreteNumbers(d ?? "");
+      if (days && days.some((n) => n < 1 || n > 31))
+        return `Days run from 1 to 31, so "${token}" is not a date.`;
+      if (months?.length === 1 && days?.length === 1) {
+        const years = y === undefined ? null : concreteNumbers(y);
+        // With no fixed year, February 29 is fine: leap years have it.
+        const year = years?.length === 1 ? years[0] : 2024;
+        if (days[0] > daysInMonth(year, months[0]))
+          return `"${token}" is not a real date: that month has ${daysInMonth(year, months[0])} days${years?.length === 1 ? ` in ${year}` : ""}.`;
+      }
+    }
+  }
+  return null;
+}
+
 /** Options as buildUnit wants them, from the form's richer shape. */
 export function toOpts(form: UnitForm): SystemdUnitOpts {
   const { name: _name, hardeningLines, ...rest } = form;
   void _name;
   return {
     ...rest,
-    restartSec: Number(form.restartSec),
+    // An emptied box means "no RestartSec line", never 0: with Restart= set, a
+    // zero delay is a tight restart loop.
+    restartSec: isBlankNumber(form.restartSec) ? null : Number(form.restartSec),
     hardening: hardeningLines.length > 0,
     hardeningList: hardeningList(hardeningLines),
   };
@@ -292,7 +366,7 @@ export function validateForm(form: UnitForm): FieldErrors {
     errors.execStop = "Use an absolute path here too, such as /usr/bin/docker stop web.";
   }
   const restartSec = Number(form.restartSec);
-  if (!Number.isFinite(restartSec) || restartSec < 0) {
+  if (!isBlankNumber(form.restartSec) && (!Number.isFinite(restartSec) || restartSec < 0)) {
     errors.restartSec = "Use 0 to restart at once, or a number of seconds to wait.";
   }
   for (const key of ["user", "group"] as const) {
@@ -315,6 +389,9 @@ export function validateForm(form: UnitForm): FieldErrors {
   if (form.timer && !looksLikeCalendar(form.onCalendar)) {
     errors.onCalendar =
       'Use a word such as daily or hourly, or a calendar spec such as "*-*-* 03:00:00" or "Mon..Fri 09:00".';
+  } else if (form.timer) {
+    const rangeError = calendarRangeError(form.onCalendar);
+    if (rangeError) errors.onCalendar = rangeError;
   }
   if (form.timer && form.type !== "oneshot" && form.restart !== "no" && !errors.exec) {
     errors.restart =
@@ -419,7 +496,11 @@ export function paramsToForm(params: Record<string, string>, input?: string): Un
   for (const key of STRING_KEYS) {
     if (params[key] !== undefined) form[key] = params[key];
   }
-  if (params.restartSec !== undefined && Number.isFinite(Number(params.restartSec))) {
+  if (
+    params.restartSec !== undefined &&
+    params.restartSec.trim() !== "" &&
+    Number.isFinite(Number(params.restartSec))
+  ) {
     form.restartSec = Number(params.restartSec);
   }
   if (params.timer !== undefined) form.timer = params.timer === "true";

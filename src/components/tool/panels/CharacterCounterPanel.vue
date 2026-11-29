@@ -58,10 +58,16 @@ const LIMIT_UNITS = [
 
 const example = props.meta.examples?.[0]?.input ?? "";
 
-const text = ref("");
+/**
+ * The example is the initial state, not something added on mount, so the
+ * server HTML already carries the chip and the counts and nothing moves when
+ * the island hydrates. A shared link replaces it in onMounted.
+ */
+const startWithExample = example !== "" && !exampleDismissed;
+const text = ref(startWithExample ? example : "");
 /** The text the stats describe: `text`, debounced so a huge paste stays typeable. */
-const analyzed = ref("");
-const exampleActive = ref(false);
+const analyzed = ref(startWithExample ? example : "");
+const exampleActive = ref(startWithExample);
 const encoding = ref("o200k_base");
 const customLimit = ref<number | null>(null);
 const customUnit = ref("characters");
@@ -278,8 +284,13 @@ function toggleOverflow(id: string): void {
 function onCustomLimit(event: Event): void {
   const raw = (event.target as HTMLInputElement).value.trim();
   const value = Math.floor(Number(raw));
-  customLimit.value = raw !== "" && Number.isFinite(value) && value > 0 ? value : null;
+  const valid = raw !== "" && Number.isFinite(value) && value > 0;
+  limitInvalid.value = raw !== "" && !valid;
+  customLimit.value = valid ? value : null;
 }
+
+/** True while the limit box holds something that is not a whole number above zero. */
+const limitInvalid = ref(false);
 
 /* ---------------------------------------------------------------- */
 /* input plumbing                                                    */
@@ -342,12 +353,9 @@ onMounted(() => {
   if (frag.opts.stop === "keep") excludeStopWords.value = false;
 
   if (frag.input) {
+    exampleActive.value = false;
     text.value = frag.input;
     analyzed.value = frag.input;
-  } else if (example && !exampleDismissed) {
-    exampleActive.value = true;
-    text.value = example;
-    analyzed.value = example;
   }
   ready.value = true;
   document.addEventListener("selectionchange", onSelectionChange);
@@ -541,12 +549,16 @@ const frequencyCsv = computed(() =>
             inputmode="numeric"
             min="1"
             placeholder="none"
+            :aria-invalid="limitInvalid"
             :value="customLimit ?? ''"
             class="w-28 font-mono tabular-nums"
             @input="onCustomLimit"
           />
         </div>
         <Segmented v-model="customUnit" :options="LIMIT_UNITS" label="Limit counts" />
+        <p v-if="limitInvalid" role="alert" class="basis-full text-xs text-destructive">
+          Enter a whole number, 1 or more.
+        </p>
       </div>
 
       <div

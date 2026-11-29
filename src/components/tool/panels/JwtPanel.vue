@@ -70,6 +70,8 @@ const exampleActive = ref(false);
 
 /** Public half of a demo key pair, shown so the token can be verified later. */
 const demoPublicKey = ref("");
+/** The private half of that pair, so an edited key box can drop a public key that no longer matches. */
+const demoPrivateKey = ref("");
 const demoBusy = ref(false);
 
 const signed = ref<SignedToken | null>(null);
@@ -85,6 +87,12 @@ const now = ref(Math.floor(Date.now() / 1000));
 let clock: ReturnType<typeof setInterval> | undefined;
 
 const isHmac = computed(() => alg.value.startsWith("HS"));
+/** RFC 7518 asks for an HMAC key at least as long as the hash output. */
+const minSecretBytes = computed(() => Number(alg.value.slice(2)) / 8);
+const shortSecret = computed(() => {
+  if (!isHmac.value || keyText.value === "") return false;
+  return new TextEncoder().encode(keyText.value).length < minSecretBytes.value;
+});
 const headerPlaceholder = computed(() => JSON.stringify({ alg: alg.value, typ: "JWT" }, null, 2));
 
 function toError(e: unknown): { message: string; fix?: string } {
@@ -139,6 +147,9 @@ const claims = computed<ExplainedClaim[]>(() =>
 );
 
 function applyClaim(name: string, value: unknown): void {
+  // The claim buttons write the current time, so the clock the claim list is
+  // judged against has to be current too, or "nbf = now" reads as not valid yet.
+  now.value = Math.floor(Date.now() / 1000);
   const next = setClaim(payloadText.value, name, value);
   if (next !== null) payloadText.value = next;
 }
@@ -161,6 +172,7 @@ async function makeDemoKey(): Promise<void> {
   demoBusy.value = true;
   try {
     const pair = await generateDemoKeyPair(alg.value as JwtAlgorithm);
+    demoPrivateKey.value = pair.privateKeyPem;
     keyText.value = pair.privateKeyPem;
     demoPublicKey.value = pair.publicKeyPem;
   } catch (e) {
@@ -291,6 +303,23 @@ watch(alg, (next, previous) => {
   } else if (!next.startsWith("HS") && next !== previous) {
     keyText.value = "";
     demoPublicKey.value = "";
+  }
+});
+
+watch(keyText, (value) => {
+  // Any edit to the key box means the demo public key may no longer match the
+  // key that signs, and handing verifiers the wrong key is worse than none.
+  if (demoPublicKey.value !== "" && value !== demoPrivateKey.value) {
+    demoPublicKey.value = "";
+    demoPrivateKey.value = "";
+  }
+});
+
+watch(mode, (next) => {
+  // Switching to Verify by hand carries the token just signed, like "Verify it".
+  if (next === "verify" && verifyToken.value === "" && signed.value) {
+    verifyToken.value = signed.value.token;
+    verifyKey.value = isHmac.value ? keyText.value : demoPublicKey.value;
   }
 });
 
@@ -451,7 +480,12 @@ const STATUS_TEXT: Record<string, string> = {
             <Eye v-else class="size-4" aria-hidden="true" />
           </Button>
         </div>
-        <template v-else>
+        <p v-if="shortSecret" class="text-xs text-foreground" role="status">
+          This secret is shorter than {{ minSecretBytes }} bytes. {{ alg }} expects a key at least
+          as long as its hash, and a short secret can be guessed: the JWT Vulnerability Check tries
+          common ones in seconds.
+        </p>
+        <template v-if="!isHmac">
           <Textarea
             id="jwt-key"
             v-model="keyText"

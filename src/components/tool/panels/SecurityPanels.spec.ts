@@ -43,8 +43,13 @@ function button(wrapper: VueWrapper, text: string) {
 }
 
 describe("BcryptPanel", () => {
-  it("hashes the example on a first visit and splits the result", async () => {
+  it("fills the example on a first visit, hashes it only on the button, and splits the result", async () => {
     const wrapper = mount(BcryptPanel, { props: { meta: bcryptMeta } });
+    await flushPromises();
+    // The copy says nothing runs until Hash is pressed, so the example waits.
+    expect((wrapper.get("#kdf-password").element as HTMLInputElement).value).not.toBe("");
+    expect(wrapper.find('[data-testid="hash-result"]').exists()).toBe(false);
+    await button(wrapper, "Hash").trigger("click");
     await settle(() => wrapper.find('[data-testid="hash-value"]').exists());
     const hash = wrapper.get('[data-testid="hash-value"]').text();
     expect(hash).toMatch(/^\$2b\$10\$[./A-Za-z0-9]{53}$/);
@@ -87,6 +92,27 @@ describe("BcryptPanel", () => {
     expect(wrapper.get('[data-testid="verify-result"]').text()).not.toContain("No match");
     wrapper.unmount();
   }, 20_000);
+
+  it("asks before verifying a hash whose cost would run for hours", async () => {
+    history.replaceState(null, "", "#mode=verify");
+    const wrapper = mount(BcryptPanel, { props: { meta: bcryptMeta } });
+    await flushPromises();
+    await wrapper.get("#kdf-password").setValue("pw");
+    await wrapper
+      .get("#kdf-hash")
+      .setValue("$2a$31$abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQ");
+    const confirm = wrapper.get('[data-testid="cost-confirm"]');
+    expect(confirm.text()).toContain("cost 31");
+    expect(confirm.text()).toContain("day");
+    // The main button and Ctrl+Enter do nothing until the cost is confirmed.
+    expect(button(wrapper, "Verify").attributes("disabled")).toBeDefined();
+    // A cost at or under the threshold needs no confirmation.
+    await wrapper
+      .get("#kdf-hash")
+      .setValue("$2a$12$abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQ");
+    expect(wrapper.find('[data-testid="cost-confirm"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
 });
 
 describe("SshKeyPanel", () => {
@@ -164,6 +190,33 @@ describe("JwtPanel", () => {
     expect(decodeURIComponent(window.location.hash)).not.toContain("wrong-secret");
     wrapper.unmount();
   }, 20_000);
+
+  it("drops the demo public key once a different private key is pasted", async () => {
+    const wrapper = mount(JwtPanel, { props: { meta: jwtMeta } });
+    await settle(() => wrapper.find('[data-testid="jwt-token"]').exists());
+    await button(wrapper, "ES256").trigger("click");
+    await flushPromises();
+    await button(wrapper, "Generate a demo key pair").trigger("click");
+    await settle(() => wrapper.text().includes("Matching public key"));
+    await wrapper
+      .get("#jwt-key")
+      .setValue("-----BEGIN PRIVATE KEY-----\nother\n-----END PRIVATE KEY-----");
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("Matching public key");
+    expect(decodeURIComponent(window.location.hash)).not.toContain("PRIVATE KEY");
+    wrapper.unmount();
+  }, 20_000);
+
+  it("judges nbf = now against a fresh clock, so it is not called not valid yet", async () => {
+    const wrapper = mount(JwtPanel, { props: { meta: jwtMeta } });
+    await settle(() => wrapper.find('[data-testid="jwt-token"]').exists());
+    // Let the panel's clock fall behind the wall clock by more than a second.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    await button(wrapper, "nbf = now").trigger("click");
+    await settle(() => wrapper.text().includes("Not before"));
+    expect(wrapper.text()).not.toContain("not valid yet");
+    wrapper.unmount();
+  }, 20_000);
 });
 
 describe("JwtInspectPanel", () => {
@@ -219,6 +272,16 @@ describe("HmacPanel", () => {
     await wrapper.get("#hmac-key").setValue("typed-secret-key");
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(decodeURIComponent(window.location.hash)).not.toContain("typed-secret-key");
+    wrapper.unmount();
+  });
+
+  it("computes the MAC of an empty message, as a bodiless webhook signs", async () => {
+    const wrapper = mount(HmacPanel, { props: { meta: hmacMeta } });
+    await flushPromises();
+    await wrapper.get("#hmac-message").setValue("");
+    const rows = wrapper.get('[data-testid="hmac-rows"]').text();
+    expect(rows).toContain(createHmac("sha256", KEY).update("").digest("hex"));
+    expect(wrapper.text()).toContain("hashed as a single LF");
     wrapper.unmount();
   });
 });

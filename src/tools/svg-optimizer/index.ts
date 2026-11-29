@@ -113,7 +113,8 @@ export function run(input: string, opts: SvgoOpts): SvgoResult {
   }
 
   const optimized = result.data ?? "";
-  const beforeBytes = byteLength(trimmed);
+  // The input as given, trailing newline included, like the panel counts it.
+  const beforeBytes = byteLength(input ?? "");
   const afterBytes = byteLength(optimized);
 
   return {
