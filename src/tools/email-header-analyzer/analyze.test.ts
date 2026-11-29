@@ -151,6 +151,19 @@ describe("round 2 fixes", () => {
     expect(report).not.toMatch(/From domain:?\s*bank\.example/i);
   });
 
+  it("reads the From address from the undecoded header, not the decoded text", () => {
+    // The encoded word decodes to "<ceo@bank.example>" and the header has no
+    // angle address of its own, so in decoded text the bank address would be
+    // the last <...> group. An encoded word can never form an addr-spec, so the
+    // sender is the plain address that follows it.
+    const name = "=?UTF-8?B?PGNlb0BiYW5rLmV4YW1wbGU+?=";
+    const a = analyzeHeaders(
+      `From: ${name} attacker@evil.test\nReply-To: ${name} attacker@evil.test\nAuthentication-Results: mx.example; dmarc=pass header.from=evil.test`,
+    );
+    expect(a.fromDomain).toBe("evil.test");
+    expect(JSON.stringify(a)).not.toMatch(/"fromDomain":"bank\.example"/);
+  });
+
   it("matches header.i=@domain to the signature's d= tag", () => {
     const raw = [
       "From: a@mailer.evil-sender.example",

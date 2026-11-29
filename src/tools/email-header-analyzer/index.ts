@@ -14,8 +14,18 @@ interface Header {
   name: string;
   /** Lowercased field name, for case-insensitive lookup. */
   lower: string;
-  /** Unfolded field value with the leading colon and whitespace removed. */
+  /**
+   * Unfolded field value with the leading colon and whitespace removed, and
+   * RFC 2047 encoded words decoded for display on the headers that allow them.
+   */
   value: string;
+  /**
+   * The same value with encoded words left exactly as sent. Addresses are always
+   * read from this one: an encoded word can never form an addr-spec, so text
+   * that only appears after decoding (a display name that decodes to
+   * "<ceo@bank.example>") must never be taken for the sender.
+   */
+  rawValue: string;
 }
 
 /** One parsed `method=result` chunk of an Authentication-Results header. */
@@ -172,6 +182,7 @@ function parseHeaders(raw: string): Header[] {
       name,
       lower,
       value: ENCODED_WORD_HEADERS.has(lower) ? decodeEncodedWords(value) : value,
+      rawValue: value,
     });
   };
 
@@ -193,6 +204,12 @@ function first(headers: Header[], name: string): string | undefined {
   return hit ? hit.value : undefined;
 }
 
+/** Like `first`, but the undecoded value: the one to read an address from. */
+function firstRaw(headers: Header[], name: string): string | undefined {
+  const hit = headers.find((h) => h.lower === name);
+  return hit ? hit.rawValue : undefined;
+}
+
 function all(headers: Header[], name: string): string[] {
   return headers.filter((h) => h.lower === name).map((h) => h.value);
 }
@@ -200,8 +217,9 @@ function all(headers: Header[], name: string): string[] {
 /** Pull the domain out of an address field like `Alice <alice@example.com>`. */
 function addressDomain(value: string | undefined): string | undefined {
   if (!value) return undefined;
-  // The address is the LAST <...> group: a display name (decoded from RFC 2047
-  // or not) may carry its own "<a@bank.example>" to pose as the sender.
+  // Callers pass the raw, undecoded value (see Header.rawValue). Even then the
+  // address is the LAST <...> group: a plain display name may still carry its
+  // own quoted "<a@bank.example>" to pose as the sender.
   const groups = [...value.matchAll(/<([^<>]*)>/g)];
   const angle = groups[groups.length - 1];
   const addr = (angle ? angle[1] : value).trim();
@@ -504,9 +522,9 @@ function renderSummary(headers: Header[]): string[] {
   const width = Math.max(...fields.map(([label]) => label.length)) + 2;
   for (const [label, value] of fields) out.push(padRight(`${label}:`, width) + value);
 
-  const fromDomain = addressDomain(first(headers, "from"));
-  const replyDomain = addressDomain(first(headers, "reply-to"));
-  const returnDomain = addressDomain(first(headers, "return-path"));
+  const fromDomain = addressDomain(firstRaw(headers, "from"));
+  const replyDomain = addressDomain(firstRaw(headers, "reply-to"));
+  const returnDomain = addressDomain(firstRaw(headers, "return-path"));
 
   const notes: string[] = [];
   if (fromDomain && replyDomain && replyDomain !== fromDomain) {
@@ -1046,9 +1064,9 @@ export function analyzeHeaders(input: string): HeaderAnalysis {
     if (value) fields.push({ label, value });
   }
 
-  const fromDomain = addressDomain(first(headers, "from"));
-  const replyDomain = addressDomain(first(headers, "reply-to"));
-  const returnDomain = addressDomain(first(headers, "return-path"));
+  const fromDomain = addressDomain(firstRaw(headers, "from"));
+  const replyDomain = addressDomain(firstRaw(headers, "reply-to"));
+  const returnDomain = addressDomain(firstRaw(headers, "return-path"));
   const flags: HeaderFlag[] = [];
   if (fromDomain && replyDomain && replyDomain !== fromDomain) {
     flags.push({
