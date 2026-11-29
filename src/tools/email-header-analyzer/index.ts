@@ -222,6 +222,13 @@ function addressDomain(value: string | undefined): string | undefined {
   // blanked out first: `"Pay <ceo@bank.example>" x@evil.test` and
   // `(ceo@bank.example) x@evil.test` must both resolve to evil.test.
   const stripped = stripQuotedAndComments(value);
+  // Exactly one mailbox, or no answer. A list ("a@x, b@y"), a group
+  // ("team: a@x;"), or a second bare address outside the angle brackets
+  // ("ceo@bank.example <x@evil.test>") is ambiguous, and the analyzer must not
+  // pick one: whichever it picked, a spoof could arrange for it to be the wrong
+  // one.
+  if (/[,;]/.test(stripped)) return undefined;
+  if ((stripped.match(/@/g) ?? []).length !== 1) return undefined;
   const groups = [...stripped.matchAll(/<([^<>]*)>/g)];
   // More than one angle address in a single-mailbox field is malformed, and
   // guessing which one is the sender is exactly what a spoof relies on.

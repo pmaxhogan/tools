@@ -172,8 +172,14 @@ describe("round 2 fixes", () => {
     expect(domainOf("attacker@evil.test (<ceo@bank.example>)")).toBe("evil.test");
     expect(domainOf('"a \\" <ceo@bank.example>" <attacker@evil.test>')).toBe("evil.test");
     expect(domainOf("Alice <alice@Example.COM>")).toBe("example.com");
-    // Two angle addresses in one mailbox field: refuse to guess.
+    // More than one mailbox in the field: refuse to guess.
     expect(domainOf("<ceo@bank.example> <attacker@evil.test>")).toBeUndefined();
+    expect(domainOf("attacker@evil.test, ceo@bank.example")).toBeUndefined();
+    expect(domainOf("ceo@bank.example, attacker@evil.test")).toBeUndefined();
+    expect(domainOf("ceo@bank.example <attacker@evil.test>")).toBeUndefined();
+    expect(domainOf("team: ceo@bank.example;")).toBeUndefined();
+    // A comma or a second @ inside a quoted name is fine.
+    expect(domainOf('"Doe, Jane (ceo@bank.example)" <jane@example.com>')).toBe("example.com");
   });
 
   it("strips quoted strings and nested comments with escapes", () => {
