@@ -9,7 +9,7 @@
  * parsing; `run()` still produces the plain text report for Copy and the API.
  * State uses the generic shell's fragment format, so old links load.
  */
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import {
   analyzeHeaders,
@@ -83,10 +83,33 @@ const filtered = computed(() => {
   );
 });
 
+/*
+ * Hop times are shown in the visitor's own zone, which the server render
+ * cannot know. Until the island has mounted they render as a fixed UTC string,
+ * so the server HTML and the first client render match (no hydration
+ * mismatch), and the local form replaces it right after.
+ */
+const mounted = ref(false);
+onMounted(() => {
+  mounted.value = true;
+});
+
 function localTime(iso: string | undefined): string {
   if (!iso) return "";
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
+  if (Number.isNaN(date.getTime())) return "";
+  if (!mounted.value) return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  // Explicit fields, not dateStyle/timeStyle: those cannot be combined with
+  // timeZoneName and the constructor throws if they are.
+  return date.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZoneName: "short",
+  });
 }
 </script>
 
