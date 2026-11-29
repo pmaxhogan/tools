@@ -217,20 +217,59 @@ function all(headers: Header[], name: string): string[] {
 /** Pull the domain out of an address field like `Alice <alice@example.com>`. */
 function addressDomain(value: string | undefined): string | undefined {
   if (!value) return undefined;
-  // Callers pass the raw, undecoded value (see Header.rawValue). Even then the
-  // address is the LAST <...> group: a plain display name may still carry its
-  // own quoted "<a@bank.example>" to pose as the sender.
-  const groups = [...value.matchAll(/<([^<>]*)>/g)];
-  const angle = groups[groups.length - 1];
-  const addr = (angle ? angle[1] : value).trim();
+  // Callers pass the raw, undecoded value (see Header.rawValue). Text inside a
+  // quoted display name or an RFC 5322 comment is never the address, so it is
+  // blanked out first: `"Pay <ceo@bank.example>" x@evil.test` and
+  // `(ceo@bank.example) x@evil.test` must both resolve to evil.test.
+  const stripped = stripQuotedAndComments(value);
+  const groups = [...stripped.matchAll(/<([^<>]*)>/g)];
+  // More than one angle address in a single-mailbox field is malformed, and
+  // guessing which one is the sender is exactly what a spoof relies on.
+  if (groups.length > 1) return undefined;
+  const addr = (groups.length === 1 ? groups[0][1] : stripped).trim();
+  if (addr.includes("<") || addr.includes(">")) return undefined;
   const at = addr.lastIndexOf("@");
   if (at < 0) return undefined;
   const domain = addr
     .slice(at + 1)
-    .replace(/[>,;\s].*$/, "")
+    .replace(/[,;\s].*$/, "")
     .trim()
     .toLowerCase();
-  return domain || undefined;
+  return /^[a-z0-9.-]+$/.test(domain) ? domain : undefined;
+}
+
+/**
+ * Replaces quoted strings ("..." with backslash escapes) and comments
+ * (balanced parentheses, nestable, with backslash escapes) by a space, leaving
+ * only the parts of an address field that can hold the address itself.
+ */
+export function stripQuotedAndComments(value: string): string {
+  let out = "";
+  let depth = 0;
+  let quoted = false;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    if (ch === "\\" && (quoted || depth > 0)) {
+      i++; // the escaped character belongs to the quote or comment
+      continue;
+    }
+    if (quoted) {
+      if (ch === '"') {
+        quoted = false;
+        out += " ";
+      }
+      continue;
+    }
+    if (depth > 0) {
+      if (ch === "(") depth++;
+      else if (ch === ")" && --depth === 0) out += " ";
+      continue;
+    }
+    if (ch === '"') quoted = true;
+    else if (ch === "(") depth = 1;
+    else out += ch;
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------------ *

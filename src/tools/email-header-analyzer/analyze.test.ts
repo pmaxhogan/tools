@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeHeaders, decodeEncodedWords, run } from "./index";
+import { analyzeHeaders, decodeEncodedWords, run, stripQuotedAndComments } from "./index";
 import { meta } from "./meta";
 import { ToolError } from "../types";
 
@@ -162,6 +162,24 @@ describe("round 2 fixes", () => {
     );
     expect(a.fromDomain).toBe("evil.test");
     expect(JSON.stringify(a)).not.toMatch(/"fromDomain":"bank\.example"/);
+  });
+
+  it("ignores addresses inside quoted display names and comments", () => {
+    const domainOf = (from: string) => analyzeHeaders(`From: ${from}`).fromDomain;
+    expect(domainOf('"Pay <ceo@bank.example>" attacker@evil.test')).toBe("evil.test");
+    expect(domainOf('"Pay <ceo@bank.example>" <attacker@evil.test>')).toBe("evil.test");
+    expect(domainOf("(ceo@bank.example) attacker@evil.test")).toBe("evil.test");
+    expect(domainOf("attacker@evil.test (<ceo@bank.example>)")).toBe("evil.test");
+    expect(domainOf('"a \\" <ceo@bank.example>" <attacker@evil.test>')).toBe("evil.test");
+    expect(domainOf("Alice <alice@Example.COM>")).toBe("example.com");
+    // Two angle addresses in one mailbox field: refuse to guess.
+    expect(domainOf("<ceo@bank.example> <attacker@evil.test>")).toBeUndefined();
+  });
+
+  it("strips quoted strings and nested comments with escapes", () => {
+    expect(stripQuotedAndComments('a "b \\" c" d (e (f) \\) g) h').replace(/\s+/g, " ")).toBe(
+      "a d h",
+    );
   });
 
   it("matches header.i=@domain to the signature's d= tag", () => {
