@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { ArrowDown, ArrowUp, Download, Plus, RefreshCw, Trash2 } from "lucide-vue-next";
 import { ToolError, type SelectOptionSpec, type ToolMeta } from "@/tools/types";
 import {
@@ -12,7 +12,7 @@ import {
   createGenerator,
   decodeSchema,
   encodeSchema,
-  exportRows,
+  exportInChunks,
   fieldTypeGroups,
   type Cell,
   type ExportFormat,
@@ -139,6 +139,7 @@ const output = shallowRef("");
 const outputRows = ref(0);
 const busy = ref(false);
 const progress = ref(0);
+const busyLabel = ref("Generating rows");
 let runId = 0;
 let debounce: ReturnType<typeof setTimeout> | undefined;
 
@@ -174,15 +175,47 @@ function options() {
   return { seed: effectiveSeed.value, locale: locale.value };
 }
 
-function serialize(rows: Row[]): string {
-  return exportRows(rows, format.value, {
+/** Lets the browser paint and take input between two pieces of work. */
+function breathe(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * The rows of the last full generation, kept so a change of format, table
+ * name or dialect only re-serializes instead of generating everything again.
+ * Deliberately not reactive: 100,000 rows have no business in a proxy.
+ */
+let allRows: Row[] = [];
+
+/** Serializes `allRows` a piece at a time; false when a newer run took over. */
+async function serializeAll(id: number): Promise<boolean> {
+  const pieces: string[] = [];
+  const large = allRows.length > CHUNK;
+  if (large) {
+    busy.value = true;
+    busyLabel.value = "Building the export";
+    progress.value = 0;
+  }
+  let done = 0;
+  for (const piece of exportInChunks(allRows, format.value, {
     table: table.value,
     dialect: dialect.value,
     fields: cleanFields.value,
-  });
+  })) {
+    pieces.push(piece);
+    if (large) {
+      done += 1;
+      progress.value = Math.min(99, (done / (allRows.length / 5000 + 2)) * 100);
+      await breathe();
+      if (id !== runId) return false;
+    }
+  }
+  output.value = pieces.join("");
+  outputRows.value = allRows.length;
+  return true;
 }
 
-/** Pulls every row in chunks, yielding between them, then serializes once. */
+/** Pulls every row in chunks, yielding between them, then serializes in pieces. */
 async function generateAll(): Promise<void> {
   const id = ++runId;
   const total = clampedCount.value;
@@ -191,24 +224,24 @@ async function generateAll(): Promise<void> {
     error.value = null;
     const rows: Row[] = [];
     busy.value = total > CHUNK;
+    busyLabel.value = "Generating rows";
     progress.value = 0;
     while (rows.length < total) {
       const part = generator.next(Math.min(CHUNK, total - rows.length));
       for (const row of part) rows.push(row);
       if (rows.length < total) {
         progress.value = (rows.length / total) * 100;
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await breathe();
         if (id !== runId) return;
       }
     }
     preview.value = rows.slice(0, PREVIEW_ROWS);
-    output.value = serialize(rows);
-    outputRows.value = total;
+    allRows = rows;
+    await serializeAll(id);
   } catch (e) {
     if (id !== runId) return;
-    preview.value = [];
-    output.value = "";
-    outputRows.value = 0;
+    // The last good preview and output stay on screen (dimmed, with copy and
+    // download off) so fixing a field name does not collapse the page.
     fail(e);
   } finally {
     if (id === runId) busy.value = false;
@@ -219,15 +252,16 @@ async function generateAll(): Promise<void> {
 function refreshPreview(): void {
   runId++;
   busy.value = false;
-  output.value = "";
-  outputRows.value = 0;
   try {
     preview.value = createGenerator(cleanFields.value, options()).next(
       Math.min(PREVIEW_ROWS, clampedCount.value),
     );
     error.value = null;
+    // Only a valid new schema retires the old export.
+    allRows = [];
+    output.value = "";
+    outputRows.value = 0;
   } catch (e) {
-    preview.value = [];
     fail(e);
   }
 }
@@ -235,6 +269,17 @@ function refreshPreview(): void {
 function refresh(): void {
   if (isLive.value) void generateAll();
   else refreshPreview();
+}
+
+/** Format, table name or dialect changed: reuse the rows when there are any. */
+async function reserialize(): Promise<void> {
+  if (allRows.length === 0 || error.value) return;
+  const id = ++runId;
+  try {
+    await serializeAll(id);
+  } finally {
+    if (id === runId) busy.value = false;
+  }
 }
 
 function regenerate(): void {
@@ -270,20 +315,30 @@ function loadFragment(): void {
   if (raw.loc && LOCALES[raw.loc]) locale.value = raw.loc;
   if (raw.fmt && EXPORT_FORMATS.some((f) => f.value === raw.fmt))
     format.value = raw.fmt as ExportFormat;
-  if (raw.tbl) table.value = raw.tbl;
+  if (raw.tbl !== undefined) table.value = raw.tbl;
   if (raw.dia && DIALECTS.some((d) => d.value === raw.dia)) dialect.value = raw.dia as SqlDialect;
   if (raw.seed) seed.value = raw.seed;
 }
 
+/** False until the first result is on screen; see the reserved height below. */
+const settled = ref(false);
+
 onMounted(() => {
   rollAutoSeed();
   loadFragment();
-  ready.value = true;
   refresh();
+  settled.value = true;
+  // After the watchers queued by the lines above have run, so a first visit
+  // neither generates twice nor writes the default schema into the address bar.
+  void nextTick(() => {
+    ready.value = true;
+  });
 });
 
+let serializeDebounce: ReturnType<typeof setTimeout> | undefined;
+
 watch(
-  [fields, count, locale, seed, autoSeed, format, table, dialect],
+  [fields, count, locale, seed, autoSeed],
   () => {
     if (!ready.value) return;
     clearTimeout(debounce);
@@ -295,9 +350,20 @@ watch(
   { deep: true },
 );
 
+watch([format, table, dialect], () => {
+  if (!ready.value) return;
+  clearTimeout(serializeDebounce);
+  serializeDebounce = setTimeout(() => {
+    void reserialize();
+    syncFragment();
+  }, 200);
+});
+
 onBeforeUnmount(() => {
   clearTimeout(debounce);
+  clearTimeout(serializeDebounce);
   runId++;
+  allRows = [];
 });
 
 /* ---------------------------------------------------------------- */
@@ -379,7 +445,8 @@ const outputView = computed(() => {
   return { text: text.slice(0, end - 1), clipped: end < text.length };
 });
 
-const outputSize = computed(() => (output.value ? formatBytes(output.value.length) : ""));
+/** Real bytes, not string length: a non-English locale is not one byte per character. */
+const outputSize = computed(() => (output.value ? formatBytes(new Blob([output.value]).size) : ""));
 
 function download(): void {
   const base = table.value.trim().replace(/[^A-Za-z0-9_-]+/g, "-") || "fake-data";
@@ -579,7 +646,16 @@ const formatOptions = EXPORT_FORMATS.map(({ value, label }) => ({ value, label }
     <ErrorBanner v-if="error" :message="error.message" :hint="error.fix" />
 
     <!-- preview -->
-    <section v-if="preview.length" class="flex flex-col gap-2" aria-label="Preview">
+    <!-- Until the first rows exist the space they will take is held open, so
+         the page copy below does not jump when the panel hydrates. -->
+    <div v-if="!settled" class="min-h-[44rem]" aria-hidden="true" />
+
+    <section
+      v-if="preview.length"
+      class="flex flex-col gap-2 transition-opacity duration-[120ms] motion-reduce:transition-none"
+      :class="error ? 'opacity-60' : ''"
+      aria-label="Preview"
+    >
       <h3 class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase">
         Preview, first {{ preview.length }} of {{ clampedCount.toLocaleString("en-US") }} rows
       </h3>
@@ -660,17 +736,17 @@ const formatOptions = EXPORT_FORMATS.map(({ value, label }) => ({ value, label }
         <ProgressBar
           class="min-w-0 flex-1"
           :value="progress"
-          label="Generating rows"
+          :label="busyLabel"
           :detail="`${Math.round(progress)}%`"
         />
         <Button variant="outline" size="sm" @click="cancel">Cancel</Button>
       </div>
 
       <div
-        v-else-if="!output && !error"
+        v-else-if="!output"
         class="flex flex-wrap items-center gap-3 rounded-[10px] bg-secondary p-4 shadow-[var(--sh-inset)]"
       >
-        <Button @click="generateAll">
+        <Button :disabled="error !== null" @click="generateAll">
           Generate {{ clampedCount.toLocaleString("en-US") }} rows
         </Button>
         <p class="text-sm text-muted-foreground">
@@ -679,15 +755,24 @@ const formatOptions = EXPORT_FORMATS.map(({ value, label }) => ({ value, label }
         </p>
       </div>
 
-      <div v-else-if="output" class="rounded-[10px] bg-secondary shadow-[var(--sh-inset)]">
+      <div
+        v-else-if="output"
+        class="rounded-[10px] bg-secondary shadow-[var(--sh-inset)] transition-opacity duration-[120ms] motion-reduce:transition-none"
+        :class="error ? 'opacity-60' : ''"
+      >
         <div class="flex flex-wrap items-center justify-between gap-2 px-3 pt-2">
           <span class="text-xs text-muted-foreground tabular-nums">
             <span class="font-semibold tracking-[0.04em] uppercase">Output</span>
             {{ outputRows.toLocaleString("en-US") }} rows, {{ outputSize }}
           </span>
           <div class="flex items-center gap-1">
-            <CopyButton :text="output" label="Copy" toast-title="Data copied" />
-            <Button variant="ghost" size="sm" @click="download">
+            <CopyButton
+              :text="output"
+              label="Copy"
+              toast-title="Data copied"
+              :disabled="error !== null"
+            />
+            <Button variant="ghost" size="sm" :disabled="error !== null" @click="download">
               <Download class="size-4" aria-hidden="true" />
               Download .{{ formatInfo.ext }}
             </Button>

@@ -14,6 +14,7 @@ import {
   decodeMorse,
   encodeText,
   isMorseInput,
+  reformatMorse,
   spellOut,
 } from "@/tools/morse-code-translator/index";
 import {
@@ -73,7 +74,16 @@ function fromMorse(): void {
   unknown.value = result.unknown;
 }
 
+/**
+ * An edit ends playback: the audio was scheduled from the old message, and the
+ * highlight would otherwise index into the new one.
+ */
+function stopIfSounding(): void {
+  if (playState.value !== "idle") stop();
+}
+
 function onText(value: string | number): void {
+  stopIfSounding();
   text.value = String(value);
   source.value = "text";
   if (text.value !== example) exampleActive.value = false;
@@ -85,18 +95,24 @@ const DASHES = new Set([0x5f, 0x2013, 0x2014, 0x2212]);
 const DOTS = new Set([0xb7, 0x2022]);
 function plainSymbol(ch: string): string {
   const code = ch.codePointAt(0) ?? 0;
+  // Phones autocorrect three typed dots into the single ellipsis character.
+  if (code === 0x2026) return "...";
   return DASHES.has(code) ? "-" : DOTS.has(code) ? "." : ch;
 }
 
 function onMorse(value: string | number): void {
+  stopIfSounding();
   morse.value = Array.from(String(value), plainSymbol).join("");
   source.value = "morse";
   exampleActive.value = false;
   fromMorse();
 }
 
-watch(separator, () => {
+watch(separator, (value) => {
   if (source.value === "text") fromText();
+  // Typed Morse is rewritten with the chosen separator; the letters are untouched.
+  else if (morse.value.trim())
+    morse.value = reformatMorse(morse.value, value === "space" ? "space" : "slash-words");
 });
 
 function clearAll(): void {
@@ -121,9 +137,19 @@ const unknownNote = computed(() => {
 /* timing                                                            */
 /* ---------------------------------------------------------------- */
 
-watch(wpm, (value) => {
-  if (effective.value > value) effective.value = value;
-});
+/**
+ * Farnsworth is "off" while the effective speed equals the character speed,
+ * so an off setting has to follow Speed in both directions. Only clamping it
+ * down meant that raising Speed quietly switched Farnsworth on.
+ */
+watch(
+  wpm,
+  (value, previous) => {
+    if (effective.value === previous || effective.value > value) effective.value = value;
+  },
+  // Synchronous, so restoring a link can set the speed and then the spacing.
+  { flush: "sync" },
+);
 
 const beat = computed(() => timing(wpm.value, effective.value));
 const timeline = computed(() => buildTimeline(morse.value, beat.value));
@@ -510,7 +536,10 @@ function setSlider(target: "wpm" | "effective" | "frequency", value: number[] | 
         -->
         <span
           class="size-4 rounded-full border motion-reduce:hidden"
-          :class="lightOn ? 'border-transparent bg-[image:var(--grad-brand)]' : 'bg-card'"
+          :class="[
+            lightOn ? 'border-transparent bg-[image:var(--grad-brand)]' : 'bg-card',
+            playState === 'idle' ? 'invisible' : '',
+          ]"
           aria-hidden="true"
           data-testid="lamp"
         />
@@ -520,13 +549,19 @@ function setSlider(target: "wpm" | "effective" | "frequency", value: number[] | 
           role="status"
           >{{ playState === "paused" ? "Paused" : "Playing" }}</span
         >
-        <Button v-if="playState !== 'playing'" :disabled="!timeline.tones.length" @click="play">
-          <Play class="size-4" aria-hidden="true" />
-          {{ playState === "paused" ? "Resume" : "Play" }}
-        </Button>
-        <Button v-else variant="outline" @click="pause">
-          <Pause class="size-4" aria-hidden="true" />
-          Pause
+        <!--
+          One button for play, pause and resume. As two buttons under v-if the
+          focused one was removed on every press, dropping focus to the page.
+        -->
+        <Button
+          :variant="playState === 'playing' ? 'outline' : 'default'"
+          :disabled="playState === 'idle' && !timeline.tones.length"
+          data-testid="play"
+          @click="playState === 'playing' ? pause() : play()"
+        >
+          <Pause v-if="playState === 'playing'" class="size-4" aria-hidden="true" />
+          <Play v-else class="size-4" aria-hidden="true" />
+          {{ playState === "playing" ? "Pause" : playState === "paused" ? "Resume" : "Play" }}
         </Button>
         <Button variant="outline" :disabled="playState === 'idle'" @click="stop">
           <Square class="size-4" aria-hidden="true" />
@@ -540,13 +575,18 @@ function setSlider(target: "wpm" | "effective" | "frequency", value: number[] | 
 
       <p v-if="audioError" role="alert" class="text-sm text-destructive">{{ audioError }}</p>
 
+      <!--
+        Always rendered, with its one line height reserved: appearing on the
+        first keyed symbol would push the key below out from under the pointer.
+      -->
       <p
-        v-if="morse"
-        class="max-h-28 overflow-y-auto rounded-[8px] bg-card px-3 py-2 font-mono text-lg leading-relaxed tracking-widest break-words whitespace-pre-wrap"
+        class="max-h-28 min-h-[2.875rem] overflow-y-auto rounded-[8px] bg-card px-3 py-2 font-mono text-lg leading-relaxed tracking-widest break-words whitespace-pre-wrap"
         aria-hidden="true"
         data-testid="strip"
       >
-        <span>{{ strip.before }}</span
+        <span v-if="!morse" class="text-sm tracking-normal text-muted-foreground"
+          >The dots and dashes appear here as they play.</span
+        ><span>{{ strip.before }}</span
         ><span
           v-if="strip.now"
           class="rounded-[4px] bg-[image:var(--grad-brand)] text-primary-foreground"

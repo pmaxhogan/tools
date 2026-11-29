@@ -46,6 +46,14 @@ function parseIPv4(token: string): bigint {
       `"${token}" is not a valid IPv4 address.`,
       "Use a form like 192.168.1.0.",
     );
+  // 010 is 8 to tools that read a leading zero as octal and 10 to the rest,
+  // so guessing either way would silently pick the wrong network for someone.
+  if ([m[1], m[2], m[3], m[4]].some((o) => o.length > 1 && o.startsWith("0")))
+    throw new ToolError(
+      "bad-ip",
+      `"${token}" has an octet with a leading zero, which some tools read as octal.`,
+      "Write each octet without leading zeros, like 10.1.1.1.",
+    );
   const octets = [m[1], m[2], m[3], m[4]].map(Number);
   if (octets.some((o) => o > 255))
     throw new ToolError(
@@ -126,6 +134,14 @@ function parseIPv6(token: string): bigint {
         "Use a form like 2001:db8::1 or 2001:db8::/48.",
       );
     })();
+
+  // An IPv4-mapped or IPv4-compatible tail (::ffff:192.168.1.1, RFC 4291
+  // section 2.5.5) is the last 32 bits written as a dotted quad.
+  const dotted = /^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/.exec(token);
+  if (dotted) {
+    const v4 = parseIPv4(dotted[2]);
+    return parseIPv6(`${dotted[1]}${(v4 >> 16n).toString(16)}:${(v4 & 0xffffn).toString(16)}`);
+  }
 
   if (!token || !/^[0-9a-fA-F:]+$/.test(token)) return bad();
   const doubleColonCount = (token.match(/::/g) ?? []).length;
@@ -397,7 +413,11 @@ function describeV6(parsed: ParsedCidr, opts: SubnetOpts): SubnetResult {
   rows["Network address"] = formatV6Compressed(network);
   rows["First address"] = formatV6Compressed(network);
   rows["Last address"] = formatV6Compressed(last);
-  rows["Total addresses"] = `2^${V6_BITS - prefix}`;
+  // A power of two reads well for 2^64, and badly for a block of 2 or 1.
+  rows["Total addresses"] =
+    V6_BITS - prefix <= 16
+      ? pow2(V6_BITS - prefix).toLocaleString("en-US")
+      : `2^${V6_BITS - prefix}`;
   rows["Scope"] = classifyV6Address(network);
 
   addSplitRows(rows, 6, network, prefix, opts.split);

@@ -12,9 +12,9 @@
  * visitor just typed. Drafts are replaced only when the string changes from
  * the outside: an example, a shared link, or typing in the raw text box.
  */
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import type { ToolFieldSpec, ToolFieldsFormat } from "@/tools/types";
-import { composeFields, parseFields } from "@/lib/fields";
+import { composeFields, parseFields, visibleFields } from "@/lib/fields";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
@@ -23,6 +23,8 @@ const props = defineProps<{
   format?: ToolFieldsFormat;
   /** The tool's input string. */
   modelValue: string;
+  /** The tool's current option values, for fields with a `visibleWhen`. */
+  opts?: Record<string, unknown>;
   /** Prefix for element ids, so two forms on a page cannot collide. */
   idPrefix: string;
 }>();
@@ -47,6 +49,9 @@ watch(
   { immediate: true },
 );
 
+/** Boxes for the current mode, plus any box that holds a value. */
+const shown = computed(() => visibleFields(props.fields, props.opts, drafts.value));
+
 function onField(key: string, value: string | number): void {
   drafts.value = { ...drafts.value, [key]: String(value) };
   lastEmitted = composeFields(drafts.value, props.fields, props.format, extras);
@@ -60,7 +65,7 @@ function fieldId(field: ToolFieldSpec): string {
 
 <template>
   <div class="grid grid-cols-1 gap-x-3 gap-y-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="fields">
-    <div v-for="field in fields" :key="field.key" class="flex min-w-0 flex-col gap-1.5">
+    <div v-for="field in shown" :key="field.key" class="flex min-w-0 flex-col gap-1.5">
       <Label :for="fieldId(field)" class="text-xs font-medium text-muted-foreground">
         {{ field.label }}
         <span v-if="field.unit" class="sr-only">in {{ field.unit }}</span>
@@ -69,13 +74,13 @@ function fieldId(field: ToolFieldSpec): string {
         <Input
           :id="fieldId(field)"
           :model-value="drafts[field.key] ?? ''"
-          :placeholder="field.placeholder"
+          :placeholder="field.placeholder ? `e.g. ${field.placeholder}` : undefined"
           :list="field.options?.length ? `${fieldId(field)}-options` : undefined"
           :aria-describedby="field.hint ? `${fieldId(field)}-hint` : undefined"
           autocomplete="off"
           autocapitalize="off"
           spellcheck="false"
-          class="bg-card font-mono text-sm dark:bg-card"
+          class="bg-card font-mono text-sm placeholder:font-sans placeholder:text-muted-foreground/70 placeholder:italic dark:bg-card"
           :class="field.unit ? 'pr-14' : ''"
           @update:model-value="onField(field.key, $event)"
         />

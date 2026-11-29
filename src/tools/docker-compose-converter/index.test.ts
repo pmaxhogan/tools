@@ -277,7 +277,7 @@ describe("docker-compose-converter: errors", () => {
 
   it("rejects a compose file with no services", () => {
     expectToolError(() => run("version: '3'\n", { direction: "compose-to-run" }), "no-services");
-    expectToolError(() => run("just some text", { direction: "auto" }), "no-services");
+    expectToolError(() => run("just some text", { direction: "auto" }), "not-recognized");
   });
 
   it("rejects a run command with no image", () => {

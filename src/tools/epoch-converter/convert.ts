@@ -47,6 +47,8 @@ export interface ParsedInstant {
   unit?: EpochUnit;
   /** True when `unit` was guessed rather than forced. */
   unitDetected?: boolean;
+  /** True when the text named no zone or offset, so `tz` was assumed. */
+  zoneAssumed?: boolean;
 }
 
 function outOfRange(raw: string): ToolError {
@@ -122,20 +124,79 @@ function parseRelative(s: string, now: number): number | null {
   return Math.round(backwards ? now - delta : now + delta);
 }
 
-const ISO_SHAPE =
-  /^[+-]?\d{4,6}-\d{2}(-\d{2})?([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
+const ISO_PARTS =
+  /^([+-]?\d{4,6})-(\d{2})(?:-(\d{2}))?(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
 const RFC2822_SHAPE = /^(?:[A-Za-z]{3},\s*)?\d{1,2}\s+[A-Za-z]{3}\s+\d{4}\s+\d{2}:\d{2}/;
+/** A trailing zone name or numeric offset, as free-form dates spell it. */
+const TRAILING_ZONE =
+  /(?:\b(?:Z|UTC?|GMT|[ECMPH][SD]T|AK[SD]T|BST|CES?T|IST|JST|AE[SD]T)|[+-]\d{2}:?\d{2})\s*(?:\([^)]*\))?$/i;
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
+  return [4, 6, 9, 11].includes(month) ? 30 : 31;
+}
+
+function notARealDate(raw: string, why: string): ToolError {
+  return new ToolError(
+    "invalid-date",
+    `"${raw}" is not a real date: ${why}.`,
+    "Check the day, month and time. Dates are written year-month-day, such as 2026-08-06T21:00:00Z.",
+  );
+}
+
+/** Read an ISO 8601 shaped string field by field, so nothing rolls over. */
+function parseIso(s: string, match: RegExpExecArray, tz: string): ParsedInstant {
+  const [, y, mo, d, h, mi, sec, frac, zone] = match;
+  const parts: WallParts = {
+    year: Number(y),
+    month: Number(mo),
+    day: Number(d ?? "1"),
+    hour: Number(h ?? "0"),
+    minute: Number(mi ?? "0"),
+    second: Number(sec ?? "0"),
+  };
+  if (parts.month < 1 || parts.month > 12) throw notARealDate(s, `there is no month ${mo}`);
+  const lastDay = daysInMonth(parts.year, parts.month);
+  if (parts.day < 1 || parts.day > lastDay) throw notARealDate(s, `that month has ${lastDay} days`);
+  if (parts.hour > 23) throw notARealDate(s, "the hour must be 00 to 23");
+  if (parts.minute > 59) throw notARealDate(s, "the minute must be 00 to 59");
+  if (parts.second > 59) throw notARealDate(s, "the second must be 00 to 59");
+  const fraction = frac ? Number((frac + "000").slice(0, 3)) : 0;
+
+  let ms: number;
+  if (zone) {
+    let offset = 0;
+    if (!/^z$/i.test(zone)) {
+      const sign = zone.startsWith("-") ? -1 : 1;
+      const digits = zone.slice(1).replace(":", "");
+      const hours = Number(digits.slice(0, 2));
+      const minutes = Number(digits.slice(2, 4));
+      if (hours > 23 || minutes > 59) throw notARealDate(s, "the UTC offset is out of range");
+      offset = sign * (hours * 60 + minutes);
+    }
+    ms = utcFromWall(parts) - offset * 60000 + fraction;
+  } else {
+    ms = wallToInstant(parts, tz) + fraction;
+  }
+  if (!Number.isFinite(ms) || Math.abs(ms) > MAX_MS) throw outOfRange(s);
+  return zone ? { ms, kind: "iso" } : { ms, kind: "iso", zoneAssumed: true };
+}
 
 /**
  * Read whatever was typed as one instant. Accepts an integer or decimal unix
  * timestamp in any of four units, ISO 8601, RFC 2822, a short relative phrase,
  * or anything else the engine's own date parser understands.
+ *
+ * A date that names no zone or offset is read as wall-clock time in `tz`
+ * (UTC when not given), never in whatever zone the device happens to be in,
+ * and the result says so through `zoneAssumed`.
  */
 export function parseInstant(
   raw: string,
-  opts: { unit?: EpochUnit | "auto"; now: number },
+  opts: { unit?: EpochUnit | "auto"; now: number; tz?: string },
 ): ParsedInstant {
   const s = (raw ?? "").trim();
+  const tz = opts.tz || "UTC";
   if (!s)
     throw new ToolError(
       "empty-input",
@@ -143,8 +204,9 @@ export function parseInstant(
       "Try unix seconds (1754521200), milliseconds, an ISO date like 2026-08-06T21:00:00Z, or a phrase like in 3 hours.",
     );
 
-  // Thousands separators and underscores are common in pasted numbers.
-  const numeric = s.replace(/(?<=\d)[_,](?=\d{3}(?!\d))/g, "");
+  // Thousands separators and underscores are common in pasted numbers, and
+  // GNU date writes a unix time as @1754521200.
+  const numeric = s.replace(/^@(?=[-+]?\d)/, "").replace(/(?<=\d)[_,](?=\d{3}(?!\d))/g, "");
   if (/^[-+]?\d+(\.\d+)?$/.test(numeric)) {
     const forced = opts.unit && opts.unit !== "auto" ? opts.unit : undefined;
     const unit = forced ?? detectUnit(numeric);
@@ -157,19 +219,34 @@ export function parseInstant(
     return { ms: relative, kind: "relative" };
   }
 
-  // "2026-08-06 21:00:00" with a space is ISO in spirit; the engine wants a T.
-  const isoLike = ISO_SHAPE.test(s);
-  const candidate = isoLike
-    ? s.replace(/^(\S+)\s+(\d{2}:)/, "$1T$2").replace(/\s+(?=Z|[+-]\d)/i, "")
-    : s;
-  const ms = new Date(candidate).getTime();
-  if (Number.isNaN(ms))
+  const iso = ISO_PARTS.exec(s);
+  if (iso) return parseIso(s, iso, tz);
+
+  const parsed = new Date(s);
+  const engineMs = parsed.getTime();
+  if (Number.isNaN(engineMs))
     throw new ToolError(
       "unparseable-date",
       `Could not read "${s}" as a timestamp or a date.`,
       "Use a unix timestamp, an ISO 8601 date like 2026-08-06T21:00:00Z, an RFC 2822 date, or a phrase like 2 days ago.",
     );
-  return { ms, kind: isoLike ? "iso" : RFC2822_SHAPE.test(s) ? "rfc2822" : "date" };
+  const kind: InputKind = RFC2822_SHAPE.test(s) ? "rfc2822" : "date";
+  if (TRAILING_ZONE.test(s)) return { ms: engineMs, kind };
+  // The engine read the text as device-local wall time. Take that wall time
+  // back out and place it in the requested zone instead.
+  const ms =
+    wallToInstant(
+      {
+        year: parsed.getFullYear(),
+        month: parsed.getMonth() + 1,
+        day: parsed.getDate(),
+        hour: parsed.getHours(),
+        minute: parsed.getMinutes(),
+        second: parsed.getSeconds(),
+      },
+      tz,
+    ) + parsed.getMilliseconds();
+  return { ms, kind, zoneAssumed: true };
 }
 
 /* ------------------------------------------------------------------ */
@@ -396,6 +473,8 @@ export function wallToInstant(p: WallParts, tz: string): number {
 /** Values for native date and time inputs showing an instant in a zone. */
 export function toPickerValues(ms: number, tz: string): { date: string; time: string } {
   const p = wallParts(ms, tz);
+  // Native date inputs only hold years 0001 to 9999.
+  if (p.year < 1 || p.year > 9999) return { date: "", time: "" };
   return {
     date: `${yearText(p.year)}-${pad(p.month)}-${pad(p.day)}`,
     time: `${pad(p.hour)}:${pad(p.minute)}:${pad(p.second)}`,
@@ -489,7 +568,7 @@ export interface BatchRow {
 export const BATCH_LIMIT = 5000;
 
 const EMBEDDED =
-  /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s?(?:Z|[+-]\d{2}:?\d{2}))?|(?<![\w.])\d{10}(?:\.\d{1,9})?(?![\w.])|(?<![\w.])(?:\d{13}|\d{16}|\d{19})(?![\w.])/g;
+  /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s?(?:Z|[+-]\d{2}:?\d{2}))?|(?<![\w.-])\d{10}(?:\.\d{1,9})?(?![\w.])|(?<![\w.-])(?:\d{13}|\d{16}|\d{19})(?![\w.])/g;
 
 /**
  * Pull every timestamp out of pasted text. A line that is wholly a timestamp
@@ -498,7 +577,7 @@ const EMBEDDED =
  */
 export function extractTimestamps(
   text: string,
-  opts: { unit?: EpochUnit | "auto"; now: number },
+  opts: { unit?: EpochUnit | "auto"; now: number; tz?: string },
 ): { rows: BatchRow[]; truncated: boolean } {
   const rows: BatchRow[] = [];
   let truncated = false;
@@ -591,6 +670,43 @@ const REGION_LABELS: Record<string, string> = {
   Pacific: "Pacific",
 };
 
+/**
+ * Zones whose IANA name changed. Browsers list one spelling and people search
+ * for the other, so each name carries its counterpart as a search alias.
+ */
+const RENAMED_ZONES: [string, string][] = [
+  ["Asia/Calcutta", "Asia/Kolkata"],
+  ["Europe/Kiev", "Europe/Kyiv"],
+  ["Asia/Saigon", "Asia/Ho_Chi_Minh"],
+  ["Asia/Katmandu", "Asia/Kathmandu"],
+  ["Asia/Rangoon", "Asia/Yangon"],
+  ["Atlantic/Faeroe", "Atlantic/Faroe"],
+  ["America/Godthab", "America/Nuuk"],
+  ["Pacific/Truk", "Pacific/Chuuk"],
+  ["Pacific/Ponape", "Pacific/Pohnpei"],
+  ["Pacific/Enderbury", "Pacific/Kanton"],
+  ["America/Buenos_Aires", "America/Argentina/Buenos_Aires"],
+  ["America/Indianapolis", "America/Indiana/Indianapolis"],
+  ["America/Louisville", "America/Kentucky/Louisville"],
+];
+
+function cityWords(zone: string): string {
+  return zone
+    .slice(zone.indexOf("/") + 1)
+    .replace(/[_/]/g, " ")
+    .toLowerCase();
+}
+
+/** The other names a zone has gone by, as search words. */
+function renamedSynonyms(zone: string): string[] {
+  const words: string[] = [];
+  for (const [older, newer] of RENAMED_ZONES) {
+    if (zone === older) words.push(cityWords(newer), ...(ZONE_ALIASES[newer] ?? []));
+    if (zone === newer) words.push(cityWords(older));
+  }
+  return words;
+}
+
 /** Abbreviations people search for, mapped to the zone that observes them. */
 const ZONE_ALIASES: Record<string, string[]> = {
   "America/New_York": ["eastern", "est", "edt", "et"],
@@ -639,7 +755,7 @@ export function buildZoneGroups(zones: string[], localZone: string): ZoneGroup[]
     list.push({
       value: zone,
       label: zone,
-      synonyms: [city.toLowerCase(), ...(ZONE_ALIASES[zone] ?? [])],
+      synonyms: [city.toLowerCase(), ...(ZONE_ALIASES[zone] ?? []), ...renamedSynonyms(zone)],
     });
     byRegion.set(region, list);
   }

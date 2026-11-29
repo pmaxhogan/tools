@@ -20,7 +20,15 @@ import { Textarea } from "@/components/ui/textarea";
 import FileDrop from "./FileDrop.vue";
 
 const props = defineProps<{ spec: ToolInputSpec; modelValue: string }>();
-const emit = defineEmits<{ "update:modelValue": [value: string] }>();
+const emit = defineEmits<{
+  "update:modelValue": [value: string];
+  /**
+   * The pane's own Clear button. The shell empties the pane, offers Undo, and
+   * puts focus back in the box (the button removes itself once the pane is
+   * empty, which would otherwise drop focus on the page body).
+   */
+  clear: [];
+}>();
 
 const controlId = computed(() => `tool-input-${props.spec.id}`);
 
@@ -57,7 +65,7 @@ async function onFiles(files: File[]): Promise<void> {
             variant="ghost"
             size="sm"
             :aria-label="`Clear ${spec.label}`"
-            @click="emit('update:modelValue', '')"
+            @click="emit('clear')"
           >
             <X class="size-4" aria-hidden="true" />
             Clear

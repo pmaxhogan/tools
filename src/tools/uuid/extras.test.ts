@@ -13,8 +13,8 @@ import {
   v5,
   v6,
   v7,
+  v7Batch,
 } from "./index";
-import { ToolError } from "../types";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const base = { version: "v4", count: 1, uppercase: false };
@@ -44,9 +44,10 @@ describe("uuid extras", () => {
     expect(() => run(undefined, { ...custom, customNamespace: "nope" })).toThrowError(
       /not a valid UUID/,
     );
-    expect(() =>
-      run(undefined, { ...base, version: "v3", namespace: "dns", name: "" }),
-    ).toThrowError(ToolError);
+    // An empty name is valid: it hashes the namespace alone.
+    expect(run(undefined, { ...base, version: "v5", namespace: "dns", name: "" })).toBe(
+      "4ebd0208-8328-5d69-8c44-ec50939c0967",
+    );
     expect(() =>
       run(undefined, { ...base, version: "v3", namespace: "bogus", name: "a" }),
     ).toThrowError(/Unknown namespace/);
@@ -90,6 +91,24 @@ describe("uuid extras", () => {
     const low = out.map((u) => Number.parseInt(u.slice(0, 8), 16));
     expect(low[1]! - low[0]!).toBe(1);
     expect(low[2]! - low[1]!).toBe(1);
+  });
+
+  it("keeps a v7 batch in order within one millisecond", () => {
+    for (let round = 0; round < 20; round++) {
+      const out = v7Batch(1000, 1754521200123);
+      expect([...out].sort()).toEqual(out);
+      expect(new Set(out).size).toBe(1000);
+      for (const u of out) expect(u[14]).toBe("7");
+    }
+    expect(generate({ ...base, version: "v7", count: 50 })).toHaveLength(50);
+  });
+
+  it("moves the v7 timestamp on when the counter runs out, staying ordered", () => {
+    const now = 1754521200123;
+    const out = v7Batch(5000, now);
+    expect([...out].sort()).toEqual(out);
+    expect(inspect(out[0]!)["Unix milliseconds"]).toBe(String(now));
+    expect(Number(inspect(out[4999]!)["Unix milliseconds"])).toBeGreaterThan(now);
   });
 
   it("generates nil and max", () => {

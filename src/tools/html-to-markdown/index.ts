@@ -14,7 +14,7 @@ export interface ToMarkdownOpts {
 }
 
 /** Attributes worth keeping. Everything else (class, style, id, dir, lang, mso-*) goes. */
-const KEEP_ATTRS = new Set(["href", "src", "alt", "title", "colspan", "rowspan"]);
+const KEEP_ATTRS = new Set(["href", "src", "alt", "title", "colspan", "rowspan", "start"]);
 /** Checkbox state has to survive or task lists cannot convert. */
 const KEEP_ON_INPUT = new Set(["type", "checked"]);
 
@@ -185,6 +185,21 @@ function looksLikeHtml(text: string): boolean {
   return /<[a-zA-Z!/]/.test(text);
 }
 
+/** Link targets that execute or embed rather than navigate. */
+const UNSAFE_HREF = /^\s*(javascript|vbscript|data):/i;
+
+/**
+ * Cleanup of what the GFM plugin leaves behind. A table it cannot express as
+ * pipes is kept as HTML, which is right, but wrapped in a div carrying the
+ * plugin's own class name, which has no business in the visitor's document.
+ * Task list boxes come out with two spaces after them.
+ */
+function polish(md: string): string {
+  return md
+    .replace(/<div class="joplin-table-wrapper">([\s\S]*?<\/table>)<\/div>/g, "$1")
+    .replace(/^(\s*(?:[-*+]|\d+\.) \[[ xX]\]) {2,}/gm, "$1 ");
+}
+
 function buildService(opts: ToMarkdownOpts): TurndownService {
   const bullet = opts.bullet === "*" || opts.bullet === "+" ? opts.bullet : "-";
   const service = new TurndownService({
@@ -201,6 +216,13 @@ function buildService(opts: ToMarkdownOpts): TurndownService {
   if (opts.keepImages === false) {
     service.addRule("dropImages", { filter: "img", replacement: () => "" });
   }
+  // A link that runs script or carries inline data is not a link worth keeping:
+  // the Markdown gets pasted into a wiki or README, where it would be live.
+  service.addRule("unsafeLinks", {
+    filter: (node) =>
+      node.nodeName === "A" && UNSAFE_HREF.test((node as HTMLElement).getAttribute("href") ?? ""),
+    replacement: (content: string) => content,
+  });
   if (opts.keepLinks === false) {
     service.addRule("unlinkAnchors", { filter: "a", replacement: (content: string) => content });
   }
@@ -244,7 +266,7 @@ export function run(input: string, opts: ToMarkdownOpts): string {
   if (!looksLikeHtml(raw)) return tidy(normalizeNbsp(raw));
 
   const markdown = buildService(opts).turndown(cleanHtml(raw));
-  return tidy(unescapeIntrawordUnderscores(markdown));
+  return tidy(polish(unescapeIntrawordUnderscores(markdown)));
 }
 
 export default { run } satisfies ToolLogic<string, string, ToMarkdownOpts>;

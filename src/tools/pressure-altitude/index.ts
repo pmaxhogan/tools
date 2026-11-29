@@ -149,6 +149,32 @@ function mToUnit(value: number, unit: LengthUnit): number {
   return unit === "ft" ? value / M_PER_FT : value;
 }
 
+export type QuantityKind = "pressure" | "length" | "temperature";
+
+/**
+ * Re-expresses a reading in another unit of the same kind, so a form can keep
+ * the physical quantity fixed when the visitor switches the unit instead of
+ * reinterpreting the number. Rounded to a sensible number of places for an
+ * input box (two for hPa, meters and feet, three for inHg, one for mmHg and
+ * temperatures). A non-finite value comes back unchanged.
+ */
+export function convertUnit(kind: QuantityKind, value: number, from: string, to: string): number {
+  if (!Number.isFinite(value) || from === to) return value;
+  const round = (n: number, places: number): number => {
+    const scale = 10 ** places;
+    return Math.round(n * scale) / scale;
+  };
+  if (kind === "pressure") {
+    const out = paToUnit(pressureToPa(value, from as PressureUnit), to as PressureUnit);
+    return round(out, to === "inHg" ? 3 : to === "mmHg" ? 1 : 2);
+  }
+  if (kind === "length") {
+    return round(mToUnit(lengthToM(value, from as LengthUnit), to as LengthUnit), 2);
+  }
+  const celsius = from === "F" ? ((value - 32) * 5) / 9 : value;
+  return round(to === "F" ? celsius * 1.8 + 32 : celsius, 1);
+}
+
 function tempToK(value: number, unit: TempUnit): number {
   const c = unit === "F" ? ((value - 32) * 5) / 9 : value;
   return c + 273.15;

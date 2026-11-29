@@ -676,7 +676,7 @@ onUnmounted(() => {
               ? 'border-transparent bg-current'
               : i === currentSessionIndex
                 ? 'scale-125 border-current bg-current/30'
-                : 'border-border bg-transparent'
+                : 'border-muted-foreground/60 bg-transparent'
           "
           :title="`Session ${i + 1} of ${workPhases.length}`"
         ></li>

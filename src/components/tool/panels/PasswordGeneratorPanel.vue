@@ -152,6 +152,7 @@ onMounted(() => {
   loadFragment();
   ready.value = true;
   generate();
+  document.addEventListener("keydown", onDocumentKey);
 });
 
 watch(
@@ -164,7 +165,19 @@ watch(
   { deep: true },
 );
 
-/** A number box commits on change (blur or Enter) so a half typed value never clamps mid edit. */
+/**
+ * A number box applies a typed value as soon as it is in range, and clamps
+ * only on change (blur or Enter), so a half typed value is never rewritten
+ * under the cursor.
+ */
+function typeNumber(key: keyof typeof LIMITS, event: Event): void {
+  const text = (event.target as HTMLInputElement).value;
+  const value = Number(text);
+  const [min, max] = LIMITS[key];
+  if (text.trim() !== "" && Number.isInteger(value) && value >= min && value <= max)
+    state.value[key] = value;
+}
+
 function commitNumber(key: keyof typeof LIMITS, event: Event): void {
   const el = event.target as HTMLInputElement;
   const value = clamp(Number(el.value), LIMITS[key], state.value[key]);
@@ -178,8 +191,27 @@ function setSlider(key: keyof typeof LIMITS, value: number[] | undefined): void 
 }
 
 const first = computed(() => results.value[0] ?? null);
-const segments = computed(() => (first.value ? segmentByClass(first.value.value) : []));
-const strength = computed(() => (first.value ? strengthLabel(first.value.bits) : null));
+
+/**
+ * Stands in for the value in the server rendered page and until the first
+ * real one exists, drawn invisibly. A secret cannot be generated at build
+ * time (every visitor would be served the same one), so without this the
+ * whole card appeared on hydration and pushed the controls down the page.
+ * It has the default length, so the card is already the right height.
+ */
+const PLACEHOLDER: Generated = {
+  value: "0".repeat(DEFAULTS.length),
+  bits: 128.9,
+  poolSize: 87,
+  crackTime: "0",
+};
+const pending = computed(() => first.value === null);
+const shown = computed(() => first.value ?? (error.value ? null : PLACEHOLDER));
+const segments = computed(() => (shown.value ? segmentByClass(shown.value.value) : []));
+const strength = computed(() => (shown.value ? strengthLabel(shown.value.bits) : null));
+
+/** A seed pins the output, so asking for another value cannot change anything. */
+const seeded = computed(() => seed.value !== "");
 const allText = computed(() => results.value.map((r) => r.value).join("\n"));
 const isBulk = computed(() => results.value.length > 1);
 
@@ -192,7 +224,7 @@ const noun = computed(() =>
 );
 
 const poolNote = computed(() => {
-  const r = first.value;
+  const r = shown.value;
   if (!r) return "";
   if (state.value.mode === "passphrase")
     return `${state.value.words} words from a list of ${r.poolSize.toLocaleString("en-US")}`;
@@ -219,14 +251,21 @@ const BAR_TONE = [
 
 const valueEl = ref<HTMLElement | null>(null);
 
-/** R anywhere in the panel outside a text field, plus Space and Enter on the value itself. */
-function onPanelKey(event: KeyboardEvent): void {
-  if (event.ctrlKey || event.metaKey || event.altKey) return;
-  const target = event.target as HTMLElement;
-  const onValue = target === valueEl.value;
-  const typing =
-    target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
-  if (typing) return;
+/**
+ * R from anywhere on the page while this panel is mounted, plus Space and
+ * Enter on the value itself. Listening on the document matters: right after
+ * load focus is on the body, and a listener on the panel never saw the key.
+ * Text fields, other editable regions, and modifier chords are left alone.
+ */
+function onDocumentKey(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target as HTMLElement | null;
+  const tag = target?.tagName ?? "";
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable)
+    return;
+  // An open dialog, palette, or dropdown owns the keyboard.
+  if (document.querySelector("[data-dismissable-layer]")) return;
+  const onValue = target !== null && target === valueEl.value;
   if (
     event.key === "r" ||
     event.key === "R" ||
@@ -242,57 +281,61 @@ function download(): void {
 }
 
 onBeforeUnmount(() => {
+  document.removeEventListener("keydown", onDocumentKey);
   // Do not keep generated secrets reachable after the visitor leaves the page.
   results.value = [];
 });
 </script>
 
 <template>
-  <div
-    class="flex flex-col gap-5 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] sm:p-6"
-    @keydown="onPanelKey"
-  >
+  <div class="flex flex-col gap-5 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] sm:p-6">
     <Segmented v-model="state.mode" :options="MODES" label="What to generate" class="self-start" />
 
     <!-- the value -->
     <div
+      v-if="shown"
       class="flex flex-col gap-4 rounded-[10px] bg-secondary p-4 shadow-[var(--sh-inset)] sm:p-6"
+      :class="pending ? 'invisible' : ''"
+      :aria-hidden="pending ? 'true' : undefined"
     >
       <div
-        v-if="first"
         ref="valueEl"
-        tabindex="0"
+        :tabindex="pending ? -1 : 0"
         role="group"
         :aria-label="`Generated ${noun}. Press Space, Enter or R for a new one.`"
         class="rounded-[8px] font-mono text-2xl leading-snug font-medium tracking-[0.02em] break-all outline-none select-all focus-visible:ring-3 focus-visible:ring-ring/50 sm:text-3xl"
         :class="state.mode === 'passphrase' ? 'break-words' : ''"
-        data-testid="generated-value"
+        :data-testid="pending ? undefined : 'generated-value'"
       >
         <span v-for="(part, i) in segments" :key="i" :class="SEGMENT_CLASS[part.kind]">{{
           part.text
         }}</span>
       </div>
 
-      <div v-if="first" class="flex flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <CopyButton
-          :text="first.value"
+          :text="shown.value"
+          :disabled="pending"
           :label="`Copy ${noun}`"
           variant="default"
           size="default"
           :toast-title="`${noun.charAt(0).toUpperCase()}${noun.slice(1)} copied`"
         />
-        <Button variant="outline" @click="generate">
+        <Button variant="outline" :disabled="pending || seeded" @click="generate">
           <RefreshCw class="size-4" aria-hidden="true" />
           Regenerate
         </Button>
-        <span class="hidden text-xs text-muted-foreground sm:inline">
+        <span v-if="seeded" class="text-xs text-muted-foreground">
+          Fixed while a seed is set. Clear the seed for a new value.
+        </span>
+        <span v-else class="hidden text-xs text-muted-foreground sm:inline">
           or press
           <kbd class="rounded-[8px] bg-card px-1.5 py-0.5 font-mono shadow-[var(--sh-sm)]">R</kbd>
         </span>
       </div>
 
       <!-- strength -->
-      <div v-if="first && strength" class="flex flex-col gap-2" role="status" aria-live="off">
+      <div v-if="strength" class="flex flex-col gap-2" role="status" aria-live="off">
         <div class="flex gap-1" aria-hidden="true">
           <span
             v-for="n in 5"
@@ -303,13 +346,13 @@ onBeforeUnmount(() => {
         </div>
         <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
           <span class="font-semibold">{{ strength.label }}</span>
-          <span class="font-mono tabular-nums">{{ first.bits.toFixed(1) }} bits of entropy</span>
+          <span class="font-mono tabular-nums">{{ shown.bits.toFixed(1) }} bits of entropy</span>
           <span class="text-muted-foreground">{{ poolNote }}</span>
         </div>
         <p class="text-xs text-muted-foreground">
           Time to try every combination at {{ rateText }} guesses per second (an offline attack on a
           fast hash):
-          <span class="font-mono font-medium text-foreground">{{ first.crackTime }}</span
+          <span class="font-mono font-medium text-foreground">{{ shown.crackTime }}</span
           >. The estimate assumes the attacker knows these settings but not the value.
         </p>
       </div>
@@ -339,6 +382,7 @@ onBeforeUnmount(() => {
             :max="LIMITS.length[1]"
             :value="state.length"
             class="w-20 font-mono tabular-nums"
+            @input="(e: Event) => typeNumber('length', e)"
             @change="(e: Event) => commitNumber('length', e)"
           />
         </div>
@@ -407,6 +451,7 @@ onBeforeUnmount(() => {
             :max="LIMITS.words[1]"
             :value="state.words"
             class="w-20 font-mono tabular-nums"
+            @input="(e: Event) => typeNumber('words', e)"
             @change="(e: Event) => commitNumber('words', e)"
           />
         </div>
@@ -455,6 +500,7 @@ onBeforeUnmount(() => {
           :max="LIMITS.pinLength[1]"
           :value="state.pinLength"
           class="w-20 font-mono tabular-nums"
+          @input="(e: Event) => typeNumber('pinLength', e)"
           @change="(e: Event) => commitNumber('pinLength', e)"
         />
       </div>
@@ -472,6 +518,7 @@ onBeforeUnmount(() => {
           :max="LIMITS.count[1]"
           :value="state.count"
           class="w-24 font-mono tabular-nums"
+          @input="(e: Event) => typeNumber('count', e)"
           @change="(e: Event) => commitNumber('count', e)"
         />
       </div>

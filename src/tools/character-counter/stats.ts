@@ -150,6 +150,14 @@ for (let cp = 0x20; cp <= 0x7e; cp++) {
   if (cp !== 0x60 && !GSM_EXTENDED.has(cp)) GSM_BASIC.add(cp);
 }
 
+function isGsm(segment: string): boolean {
+  for (const ch of segment) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (!GSM_BASIC.has(cp) && !GSM_EXTENDED.has(cp)) return false;
+  }
+  return true;
+}
+
 export interface SmsInfo {
   encoding: "GSM-7" | "UCS-2";
   /** Septets for GSM-7, UTF-16 code units for UCS-2. */
@@ -165,19 +173,28 @@ export interface SmsInfo {
 
 export function smsInfo(text: string): SmsInfo {
   let septets = 0;
-  const forcing: string[] = [];
-  const seen = new Set<string>();
+  let outside = false;
   for (const ch of text) {
     const cp = ch.codePointAt(0) ?? 0;
     if (GSM_BASIC.has(cp)) septets += 1;
     else if (GSM_EXTENDED.has(cp)) septets += 2;
-    else if (!seen.has(ch)) {
-      seen.add(ch);
-      if (forcing.length < 12) forcing.push(ch);
+    else outside = true;
+  }
+
+  // Named a whole grapheme at a time, so a family emoji reads as the one
+  // character the sender typed and not as its parts and invisible joiners.
+  const forcing: string[] = [];
+  if (outside) {
+    const seen = new Set<string>();
+    for (const { segment } of graphemes.segment(text)) {
+      if (seen.has(segment) || isGsm(segment)) continue;
+      seen.add(segment);
+      forcing.push(segment);
+      if (forcing.length === 12) break;
     }
   }
 
-  if (seen.size === 0) {
+  if (!outside) {
     const single = septets <= 160;
     const perSegment = single ? 160 : 153;
     const segments = septets === 0 ? 0 : single ? 1 : Math.ceil(septets / 153);

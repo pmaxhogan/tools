@@ -51,11 +51,17 @@ export function examplePaneTexts(meta: Pick<ToolMeta, "inputs">, example: ToolEx
 /**
  * The example to pre-fill on first paint, or null to leave the input empty.
  *
- * Three things veto a pre-fill, in this order: a shared link (its fragment
- * input is the visitor's own state and always wins), a file the visitor has
- * already loaded, and a secret input, which must never be seeded with text
- * that looks like a real credential. Tools whose input is bytes get a sample
- * file button instead, so they return null here too.
+ * Two things veto a pre-fill: a shared link (its fragment input is the
+ * visitor's own state and always wins) and a file the visitor has already
+ * loaded. Tools whose input is bytes get a sample file button instead, so
+ * they return null here too.
+ *
+ * A `sensitiveInput` tool is pre-filled like any other. Its example is the
+ * author's obviously fake sample, not a credential, and an untouched example
+ * is never written to the URL fragment or the cross tool carry store; once the
+ * visitor types over it, the shell's own sensitive handling keeps what they
+ * typed out of both, exactly as before. Opening on an empty box only hid what
+ * the tool does.
  */
 export function pickExample(
   meta: ExampleMeta,
@@ -63,7 +69,6 @@ export function pickExample(
   hasFile: boolean,
 ): ToolExample | null {
   if (hasFragmentInput || hasFile) return null;
-  if (meta.sensitiveInput) return null;
   if (!isTextLike(meta.input)) return null;
   return meta.examples?.find((example) => hasExampleText(meta, example)) ?? null;
 }

@@ -39,4 +39,40 @@ describe("SubnetCalculatorPanel", () => {
     expect(wrapper.text()).not.toContain("Example input");
     wrapper.unmount();
   });
+
+  it("survives the split count arriving as a number (live QA blocker)", async () => {
+    window.location.hash = "#i=10.20.4.0%2F22";
+    const wrapper = mount(SubnetCalculatorPanel, { props: { meta }, attachTo: document.body });
+    await flushPromises();
+
+    await wrapper.get("#subnet-split").setValue("8");
+    expect(wrapper.text()).toContain("10.20.4.128/25");
+
+    // What an Input bound with type="number" hands back: a number, not text.
+    const box = wrapper
+      .findAllComponents({ name: "Input" })
+      .find((c) => c.attributes("id") === "subnet-split");
+    box?.vm.$emit("update:modelValue", 2);
+    await flushPromises();
+    expect(wrapper.text()).toContain("10.20.6.0/23");
+    wrapper.unmount();
+  });
+
+  it("does not raise a red error for a network too small to split", async () => {
+    window.location.hash = "#i=192.168.1.37";
+    const wrapper = mount(SubnetCalculatorPanel, { props: { meta }, attachTo: document.body });
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("past /32");
+    wrapper.unmount();
+  });
+
+  it("keeps Aggregate usable with no network entered", async () => {
+    window.location.hash = "#tab=aggregate&list=10.0.0.0%2F24%2010.0.1.0%2F24";
+    const wrapper = mount(SubnetCalculatorPanel, { props: { meta }, attachTo: document.body });
+    await flushPromises();
+    await wrapper.get("#subnet-input").setValue("");
+    expect(wrapper.text()).toContain("10.0.0.0/23");
+    wrapper.unmount();
+  });
 });

@@ -2,7 +2,13 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import type { ChartData, ChartOpts } from "@/tools/chart-maker/index";
-import { formatNumber, parseChartData, renderChart } from "@/tools/chart-maker/index";
+import {
+  describeUnreadable,
+  formatNumber,
+  parseChartData,
+  renderChart,
+  unreadableCells,
+} from "@/tools/chart-maker/index";
 import { readFragment, writeFragment } from "@/lib/fragment";
 import { downloadBlob } from "@/lib/download";
 import { Button } from "@/components/ui/button";
@@ -88,6 +94,11 @@ const error = ref<{ message: string; fix?: string } | null>(null);
  * makes).
  */
 const isHint = computed(() => input.value.trim() === "");
+
+/** Text cells in number columns, which the chart leaves out; null when none. */
+const unreadableNote = computed(() =>
+  svgOutput.value === null ? null : describeUnreadable(unreadableCells(input.value)),
+);
 
 /**
  * Parsing is cached on the exact input text, so dragging the width control
@@ -380,6 +391,13 @@ async function downloadPng() {
       :message="error.message"
       :hint="error.fix"
       :variant="isHint ? 'info' : 'error'"
+    />
+
+    <ErrorBanner
+      v-if="unreadableNote"
+      variant="warning"
+      :message="unreadableNote"
+      hint="Values like 1,234, $99 and 45% are read as numbers; other text is not."
     />
 
     <!-- Preview -->

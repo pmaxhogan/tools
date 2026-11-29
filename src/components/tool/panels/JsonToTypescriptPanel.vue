@@ -36,10 +36,12 @@ const error = ref<{ message: string; hint?: string } | null>(null);
 const position = ref<JsonErrorPosition | null>(null);
 const sourcePane = ref<InstanceType<typeof CodePane> | null>(null);
 
-const { input, opts, exampleActive, clearExample } = useTransformState(props.meta, generate);
+const { input, opts, exampleActive, clearExample, paused, convertNow } = useTransformState(
+  props.meta,
+  generate,
+);
 
-function generate(): void {
-  const text = input.value;
+function generate(text: string, raw: Record<string, unknown>): void {
   if (!text.trim()) {
     output.value = "";
     error.value = null;
@@ -47,7 +49,7 @@ function generate(): void {
     return;
   }
   try {
-    output.value = run(text, opts.value as JsonToTypesOpts);
+    output.value = run(text, raw as JsonToTypesOpts);
     error.value = null;
     position.value = null;
   } catch (e) {
@@ -91,6 +93,15 @@ function goToError(): void {
         <OptionControl v-model="opts[spec.id]" :spec="spec" />
       </div>
     </div>
+
+    <ErrorBanner
+      v-if="paused"
+      variant="info"
+      title="Large input"
+      message="Live conversion is paused for an input this large so typing stays responsive. Converting it can take a while, and the page may not respond until it finishes."
+    >
+      <Button size="sm" @click="convertNow">Convert now</Button>
+    </ErrorBanner>
 
     <div class="grid gap-4 lg:grid-cols-2">
       <CodePane

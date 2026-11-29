@@ -3,6 +3,7 @@ import {
   BASES,
   bitFacts,
   bitLength,
+  bitsNeeded,
   customBase,
   fitsWidth,
   formatInBase,
@@ -130,6 +131,15 @@ describe("fixed width", () => {
     expect(naturalWidth(-1n)).toBeNull();
     expect(bitLength(0n)).toBe(1);
     expect(bitLength(-255n)).toBe(8);
+  });
+
+  it("counts the sign bit for negatives", () => {
+    expect(bitsNeeded(255n)).toBe(8);
+    expect(bitsNeeded(256n)).toBe(9);
+    expect(bitsNeeded(-1n)).toBe(1);
+    expect(bitsNeeded(-128n)).toBe(8);
+    expect(bitsNeeded(-129n)).toBe(9);
+    expect(fitsWidth(-129n, bitsNeeded(-129n))).toBe(true);
   });
 
   it("toggles one bit", () => {

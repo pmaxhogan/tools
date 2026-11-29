@@ -369,3 +369,79 @@ describe("buildZoneGroups", () => {
     );
   });
 });
+
+describe("round 2 regressions", () => {
+  it("reads a date with no offset as wall time in the requested zone", () => {
+    const utc = parseInstant("2025-08-06 23:00", { now: NOW });
+    expect(utc).toEqual({ ms: T, kind: "iso", zoneAssumed: true });
+    const chicago = parseInstant("2025-08-06 23:00", { now: NOW, tz: "America/Chicago" });
+    expect(new Date(chicago.ms).toISOString()).toBe("2025-08-07T04:00:00.000Z");
+    expect(parseInstant("2025-08-06", { now: NOW, tz: "Asia/Kolkata" }).ms).toBe(
+      Date.parse("2025-08-05T18:30:00Z"),
+    );
+    // An explicit offset always wins over the requested zone.
+    const explicit = parseInstant("2025-08-06T23:00:00Z", { now: NOW, tz: "America/Chicago" });
+    expect(explicit).toEqual({ ms: T, kind: "iso" });
+  });
+
+  it("applies the same zone rule to free-form dates, whatever the device zone", () => {
+    const utc = parseInstant("August 6 2025 23:00", { now: NOW });
+    expect(utc.ms).toBe(T);
+    expect(utc.zoneAssumed).toBe(true);
+    expect(parseInstant("August 6 2025", { now: NOW, tz: "America/Chicago" }).ms).toBe(
+      Date.parse("2025-08-06T05:00:00Z"),
+    );
+    const named = parseInstant("August 6 2025 23:00 GMT", { now: NOW, tz: "America/Chicago" });
+    expect(named.ms).toBe(T);
+    expect(named.zoneAssumed).toBeUndefined();
+  });
+
+  it("rejects impossible dates instead of rolling them over", () => {
+    expect(code(() => parseInstant("2025-02-30", { now: NOW }))).toBe("invalid-date");
+    expect(code(() => parseInstant("2025-13-01T00:00:00Z", { now: NOW }))).toBe("invalid-date");
+    expect(code(() => parseInstant("2025-04-31 10:00", { now: NOW }))).toBe("invalid-date");
+    expect(code(() => parseInstant("2025-08-06T24:00:00Z", { now: NOW }))).toBe("invalid-date");
+    expect(code(() => parseInstant("2025-08-06T23:61:00Z", { now: NOW }))).toBe("invalid-date");
+    expect(parseInstant("2024-02-29", { now: NOW }).ms).toBe(Date.parse("2024-02-29T00:00:00Z"));
+    expect(code(() => parseInstant("2025-02-29", { now: NOW }))).toBe("invalid-date");
+  });
+
+  it("keeps fractions and offsets exact", () => {
+    expect(parseInstant("2025-08-06T23:00:00.250Z", { now: NOW }).ms).toBe(T + 250);
+    expect(parseInstant("2025-08-07T04:30:00+05:30", { now: NOW }).ms).toBe(T);
+    expect(parseInstant("2025-08-06T18:00:00-0500", { now: NOW }).ms).toBe(T);
+  });
+
+  it("reads the GNU date @ form", () => {
+    expect(parseInstant("@1754521200", { now: NOW }).ms).toBe(T);
+  });
+
+  it("carries the zone into batch extraction", () => {
+    const { rows } = extractTimestamps("2025-08-06 23:00:00 foo", {
+      now: NOW,
+      tz: "America/Chicago",
+    });
+    expect(new Date(rows[0].ms).toISOString()).toBe("2025-08-07T04:00:00.000Z");
+    expect(extractTimestamps("2025-08-06 23:00:00 foo", { now: NOW }).rows[0].ms).toBe(T);
+  });
+
+  it("treats a hyphen glued to a digit run as a separator in log text", () => {
+    expect(extractTimestamps("job id-1754521200 done", { now: NOW }).rows).toEqual([]);
+    expect(extractTimestamps("ts=1754521200 done", { now: NOW }).rows).toHaveLength(1);
+  });
+
+  it("gives the pickers nothing outside the years they can hold", () => {
+    expect(toPickerValues(253402300800000, "UTC")).toEqual({ date: "", time: "" });
+    expect(toPickerValues(T, "UTC").date).toBe("2025-08-06");
+  });
+
+  it("makes renamed zones findable under either name", () => {
+    const groups = buildZoneGroups(["Asia/Calcutta", "Europe/Kiev", "Asia/Kolkata"], "UTC");
+    const find = (value: string) =>
+      groups.flatMap((g) => g.options).find((o) => o.value === value)?.synonyms ?? [];
+    expect(find("Asia/Calcutta")).toContain("kolkata");
+    expect(find("Asia/Calcutta")).toContain("india");
+    expect(find("Europe/Kiev")).toContain("kyiv");
+    expect(find("Asia/Kolkata")).toContain("calcutta");
+  });
+});

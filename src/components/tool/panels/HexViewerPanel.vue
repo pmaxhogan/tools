@@ -846,6 +846,9 @@ onMounted(() => {
   const state = readFragment();
   const perRow = Number(state.opts["bytesPerRow"]);
   if (Number.isFinite(perRow) && ROW_CHOICES.includes(perRow)) bytesPerRow.value = perRow;
+  // Sixteen bytes do not fit a phone: the row is cut off after about twelve
+  // and the text column is off screen. A shared link's own choice still wins.
+  else if (window.matchMedia("(max-width: 480px)").matches) bytesPerRow.value = 8;
   if (state.opts["uppercase"] === "true") uppercase.value = true;
   const wanted = state.opts["template"];
   if (wanted && (wanted === "auto" || wanted === "custom" || findTemplate(wanted))) {
@@ -1202,7 +1205,9 @@ onUnmounted(() => {
 
       <!-- Views -->
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="inline-flex gap-1 rounded-[10px] bg-secondary p-1 shadow-[var(--sh-inset)]">
+        <div
+          class="inline-flex max-w-full gap-1 overflow-x-auto rounded-[10px] bg-secondary p-1 shadow-[var(--sh-inset)] [&>*]:shrink-0"
+        >
           <Button
             variant="ghost"
             size="sm"

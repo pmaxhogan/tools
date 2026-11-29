@@ -68,7 +68,7 @@ const REPAIRABLE: ReadonlySet<JsonErrorKind> = new Set<JsonErrorKind>([
 ]);
 
 /** Longest slice of a line shown in the error excerpt. */
-const EXCERPT_WIDTH = 120;
+const EXCERPT_WIDTH = 64;
 
 export interface LineColumn {
   line: number;
@@ -192,16 +192,9 @@ export function findJsonError(source: string): JsonSyntaxError | null {
   let state: State = "value";
   let lastComma = -1;
   let i = 0;
-  // A byte order mark is tolerated by nothing, but it is invisible, so say so.
-  if (source.charCodeAt(0) === 0xfeff) {
-    return fail(
-      source,
-      "unexpected",
-      0,
-      "The document starts with an invisible byte order mark",
-      "Remove the BOM character at the very start, or use Repair to strip it.",
-    );
-  }
+  // A leading byte order mark is skipped: it is invisible, files saved by
+  // Windows tools carry one, and every offset below still counts it.
+  if (source.charCodeAt(0) === 0xfeff) i = 1;
 
   /** Errors shared by every position that expects a value or a key. */
   const foreignToken = (at: number, role: "value" | "key"): JsonSyntaxError => {

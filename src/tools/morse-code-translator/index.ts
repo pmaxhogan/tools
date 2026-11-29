@@ -155,18 +155,37 @@ export function encodeText(input: string, wordSep: "space" | "slash-words" = "sp
 }
 
 /**
+ * Splits Morse into words. A word ends at a slash, at a line break, or at two
+ * or more spaces; a line break counts because nobody splits a letter group
+ * across lines, so reading it as a single space would glue two words together.
+ */
+function morseWords(input: string): string[] {
+  return input
+    .trim()
+    .replace(/[/\r\n]+/g, "   ")
+    .split(/\s{2,}/)
+    .map((w) => w.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Rewrites Morse with one space between letters and the chosen separator
+ * between words, leaving every letter group exactly as typed.
+ */
+export function reformatMorse(input: string, wordSep: "space" | "slash-words"): string {
+  return morseWords(input)
+    .map((word) => word.split(/\s+/).join(" "))
+    .join(wordSep === "slash-words" ? " / " : "   ");
+}
+
+/**
  * Morse to text. Word boundaries are a "/" or two or more spaces; a single
  * space separates letters. Never throws: a run that is not a real code
  * becomes UNKNOWN_MARK and is listed in `unknown`.
  */
 export function decodeMorse(input: string): Translation {
   const unknown: string[] = [];
-  const normalized = input.trim().replace(/\//g, "   ");
-  const words = normalized
-    .split(/\s{2,}/)
-    .map((w) => w.trim())
-    .filter(Boolean);
-  const wordTexts = words.map((word) =>
+  const wordTexts = morseWords(input).map((word) =>
     word
       .split(/\s+/)
       .map((code) => {

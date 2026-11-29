@@ -13,10 +13,11 @@
  * image becomes a text placeholder so the page never requests a third-party
  * URL on the visitor's behalf.
  */
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { marked } from "marked";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import { run, type ToMarkdownOpts } from "@/tools/html-to-markdown/index";
+import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import CodePane from "../CodePane.vue";
 import ErrorBanner from "../ErrorBanner.vue";
@@ -30,23 +31,26 @@ const error = ref<{ message: string; hint?: string } | null>(null);
 const view = ref("markdown");
 /** Set when the last paste was captured as rich HTML, so the page can say so. */
 const richPasted = ref(false);
+let pastedText = "";
 
 const VIEWS = [
   { value: "markdown", label: "Markdown" },
   { value: "preview", label: "Preview" },
 ];
 
-const { input, opts, exampleActive, clearExample } = useTransformState(props.meta, convert);
+const { input, opts, exampleActive, clearExample, paused, convertNow } = useTransformState(
+  props.meta,
+  convert,
+);
 
-function convert(): void {
-  const text = input.value;
+function convert(text: string, raw: Record<string, unknown>): void {
   if (!text.trim()) {
     output.value = "";
     error.value = null;
     return;
   }
   try {
-    output.value = run(text, opts.value as ToMarkdownOpts);
+    output.value = run(text, raw as ToMarkdownOpts);
     error.value = null;
   } catch (e) {
     output.value = "";
@@ -74,7 +78,14 @@ function onPaste(event: ClipboardEvent): void {
   const end = el.selectionEnd ?? start;
   input.value = input.value.slice(0, start) + html + input.value.slice(end);
   richPasted.value = true;
+  pastedText = input.value;
 }
+
+// The note describes the text a rich paste left in the box, so it goes away
+// as soon as the box holds anything else (typing, clearing, a loaded file).
+watch(input, (value) => {
+  if (richPasted.value && value !== pastedText) richPasted.value = false;
+});
 
 /* ---------------------------------------------------------------- */
 /* preview                                                          */
@@ -187,6 +198,15 @@ const previewHtml = computed(() => {
       </div>
     </div>
 
+    <ErrorBanner
+      v-if="paused"
+      variant="info"
+      title="Large input"
+      message="Live conversion is paused for an input this large so typing stays responsive. Converting it can take a while, and the page may not respond until it finishes."
+    >
+      <Button size="sm" @click="convertNow">Convert now</Button>
+    </ErrorBanner>
+
     <div class="grid gap-4 lg:grid-cols-2">
       <div class="flex min-w-0 flex-col gap-1.5">
         <CodePane
@@ -207,6 +227,7 @@ const previewHtml = computed(() => {
       <CodePane
         :model-value="output"
         label="Markdown"
+        body-label="Markdown preview"
         readonly
         wrap-default
         placeholder="The Markdown appears here."

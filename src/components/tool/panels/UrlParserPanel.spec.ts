@@ -46,4 +46,34 @@ describe("UrlParserPanel", () => {
     expect(wrapper.text()).toContain("Example input");
     wrapper.unmount();
   });
+
+  it("encodes reserved characters typed into a part (live QA regressions)", async () => {
+    window.location.hash = `#i=${encodeURIComponent("https://example.com/a?x=1#top")}`;
+    const wrapper = mount(UrlParserPanel, { props: { meta }, attachTo: document.body });
+    await flushPromises();
+
+    await wrapper.get("#url-user").setValue("bob");
+    await wrapper.get("#url-pass").setValue("p@ss:w/rd");
+    expect(field(wrapper, "url-pass").value).toBe("p@ss:w/rd");
+    expect(field(wrapper, "url-host").value).toBe("example.com");
+
+    await wrapper.get("#url-path").setValue("/a?b#c");
+    expect(field(wrapper, "url-fragment").value).toBe("top");
+    await wrapper.get("#url-host").setValue("example.org:81");
+    expect(field(wrapper, "url-host").value).toBe("example.org");
+    expect(field(wrapper, "url-port").value).toBe("81");
+    expect(field(wrapper, "url-full").value).toBe(
+      "https://bob:p%40ss%3Aw%2Frd@example.org:81/a%3Fb%23c?x=1#top",
+    );
+    wrapper.unmount();
+  });
+
+  it("keeps a query row while its key is emptied to be retyped", async () => {
+    window.location.hash = `#i=${encodeURIComponent("https://example.com/?a=1&flag&b=2")}`;
+    const wrapper = mount(UrlParserPanel, { props: { meta }, attachTo: document.body });
+    await flushPromises();
+    await wrapper.get('[aria-label="Parameter 2 key"]').setValue("");
+    expect(wrapper.find('[aria-label="Parameter 3 key"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
 });

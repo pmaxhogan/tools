@@ -17,6 +17,7 @@ import {
   parseParts,
   parseWall,
   shift,
+  wholeCalendarParts,
   wallIn,
   type Parts,
 } from "./dates";
@@ -230,5 +231,79 @@ describe("buildZoneSpec", () => {
     expect(spec.groups?.find((g) => g.label === "Europe")?.options?.[0].label).toBe(
       "London (Europe/London)",
     );
+  });
+});
+
+describe("regressions from browser QA", () => {
+  it("keeps the zeros of whole numbers and prints zero", () => {
+    expect(formatNumber(604800, 0)).toBe("604,800");
+    expect(formatNumber(10, 0)).toBe("10");
+    expect(formatNumber(0, 0)).toBe("0");
+    expect(formatNumber(0)).toBe("0");
+    expect(formatNumber(2505600, 0)).toBe("2,505,600");
+    expect(formatNumber(100.5, 2)).toBe("100.5");
+    expect(formatNumber(100, 2)).toBe("100");
+  });
+
+  it("returns NaN instead of throwing when a shift leaves the date range", () => {
+    const start = at(CHI, "2026-03-07T02:30");
+    expect(shift(start, CHI, parts({ days: 1e9 }), 1)).toBeNaN();
+    expect(shift(start, CHI, parts({ years: 275000 }), 1)).toBeNaN();
+    expect(shift(start, CHI, parts({ years: 1e300 }), -1)).toBeNaN();
+    expect(shift(start, CHI, parts({ seconds: 1e300 }), 1)).toBeNaN();
+  });
+
+  it("cuts fractional years and months to whole ones where it can be seen", () => {
+    expect(wholeCalendarParts(parts({ years: 1.9, months: 0.5, days: 1.5 }))).toEqual(
+      parts({ years: 1, months: 0, days: 1.5 }),
+    );
+  });
+
+  it("moves a reading inside a spring forward gap forward", () => {
+    // 02:30 does not exist in Chicago on 2026-03-08.
+    expect(isoIn(CHI, at(CHI, "2026-03-08T02:30"))).toBe("2026-03-08T03:30:00-05:00");
+    const start = at(CHI, "2026-03-07T02:30");
+    const next = shift(start, CHI, parts({ days: 1 }), 1);
+    expect(isoIn(CHI, next)).toBe("2026-03-08T03:30:00-05:00");
+    expect(next - start).toBe(24 * 3_600_000);
+  });
+
+  it("takes the first of a reading that happens twice", () => {
+    expect(isoIn(CHI, at(CHI, "2026-11-01T01:30"))).toBe("2026-11-01T01:30:00-05:00");
+  });
+
+  it("reports the clock change inside a span", () => {
+    const fall = between(at(CHI, "2026-11-01T01:30"), at(CHI, "2026-11-01T02:30"), CHI);
+    expect(fall.parts.hours).toBe(1);
+    expect(fall.totalMs).toBe(2 * 3_600_000);
+    expect(fall.clockShiftMinutes).toBe(-60);
+    const plain = between(at(CHI, "2026-08-17T09:00"), at(CHI, "2026-08-18T09:00"), CHI);
+    expect(plain.clockShiftMinutes).toBe(0);
+  });
+
+  it("reads a bare number as minutes, like the sum mode", () => {
+    expect(parseParts("90")).toEqual(parts({ minutes: 90 }));
+    expect(parseParts("-5m")).toBeNull();
+  });
+
+  it("describes in either clock style", () => {
+    const ms = at(CHI, "2026-12-28T21:00");
+    expect(describeIn(CHI, ms, true)).toBe("Monday, December 28, 2026 at 9:00 PM");
+    expect(describeIn(CHI, at(CHI, "2026-12-28T00:05"), true)).toBe(
+      "Monday, December 28, 2026 at 12:05 AM",
+    );
+  });
+
+  it("pins the leap day rule: Feb 29 to the next Feb 28 is one year", () => {
+    const span = between(at(CHI, "2024-02-29T12:00"), at(CHI, "2025-02-28T12:00"), CHI);
+    expect(span.iso).toBe("P1Y");
+  });
+
+  it("lists renamed cities under the name people search for", () => {
+    const spec = buildZoneSpec(["Asia/Calcutta", "Europe/Kiev"], "UTC", "z", "Zone");
+    const asia = spec.groups?.find((g) => g.label === "Asia")?.options?.[0];
+    expect(asia?.label).toBe("Kolkata (Asia/Calcutta)");
+    expect(asia?.synonyms).toContain("calcutta");
+    expect(asia?.value).toBe("Asia/Calcutta");
   });
 });

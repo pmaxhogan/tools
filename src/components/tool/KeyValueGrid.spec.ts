@@ -55,6 +55,28 @@ describe("KeyValueGrid", () => {
     expect(wrapper.get('[role="group"]').classes()).toContain("whitespace-pre");
   });
 
+  it("draws a delimited value as a real table and still copies the text", () => {
+    const value = "0 dBm | 1.000 mW\n10 dBm | 10.00 mW";
+    const wrapper = mount(KeyValueGrid, {
+      props: { record: { "Reference table": value } },
+    });
+
+    const table = wrapper.get("[data-value-table] table");
+    expect(table.findAll("tbody tr")).toHaveLength(2);
+    expect(table.findAll("tbody tr")[1]!.findAll("td")[1]!.text()).toBe("10.00 mW");
+    expect(wrapper.get("[data-value-table]").attributes("aria-label")).toBe("Reference table");
+    // The row takes the full width, like any other long value.
+    expect(wrapper.get("dl > div").classes()).toContain("col-span-full");
+  });
+
+  it("shows only the start of an enormous value and says so", () => {
+    const huge = "x".repeat(50_000);
+    const wrapper = mount(KeyValueGrid, { props: { record: { Formatted: huge }, copy: false } });
+
+    expect(wrapper.get("[data-cut]").text()).toContain("first 20,000 of 50,000 characters");
+    expect(wrapper.get("dd").text().length).toBeLessThan(21_000);
+  });
+
   it("renders plain text for everything when rich is off", () => {
     const wrapper = mount(KeyValueGrid, {
       props: {

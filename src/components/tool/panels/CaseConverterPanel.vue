@@ -35,11 +35,18 @@ const ACRONYM_OPTIONS = [
   { value: "upper", label: "HTTP" },
 ];
 
-const input = ref("");
+/*
+ * The refs start out holding the worked example rather than empty, so the
+ * server rendered HTML already has the example chip and its results. An empty
+ * first render made the page jump once the example landed in onMounted.
+ * onMounted then swaps in a shared link's state, or empties the box if the
+ * example was dismissed earlier in this session.
+ */
+const input = ref(EXAMPLE);
 const acronyms = ref<CaseOptions["acronyms"]>("word");
 const splitDigits = ref(false);
 const perLine = ref(true);
-const exampleActive = ref(false);
+const exampleActive = ref(true);
 const mounted = ref(false);
 const inputEl = ref<HTMLTextAreaElement | null>(null);
 let debounce: ReturnType<typeof setTimeout> | undefined;
@@ -115,14 +122,13 @@ async function paste(): Promise<void> {
 
 onMounted(() => {
   const frag = readFragment();
-  if (frag.input !== undefined) input.value = frag.input;
   if (frag.opts.acronyms === "upper") acronyms.value = "upper";
   if (frag.opts.digits === "true") splitDigits.value = true;
   if (frag.opts.lines === "false") perLine.value = false;
   const shared = frag.input !== undefined || Object.keys(frag.opts).length > 0;
-  if (!shared && !exampleDismissed) {
-    exampleActive.value = true;
-    input.value = EXAMPLE;
+  if (shared || exampleDismissed) {
+    exampleActive.value = false;
+    input.value = shared ? (frag.input ?? "") : "";
   }
   mounted.value = true;
 });

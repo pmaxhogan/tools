@@ -122,8 +122,17 @@ const slots = useSlots();
 /* state                                                             */
 /* ---------------------------------------------------------------- */
 
-/** False until mounted, which keeps every capability check off the server. */
-const supported = ref(false);
+/**
+ * Optimistic until mounted: the real capability check runs in onMounted, which
+ * keeps it off the server. Starting on `true` means the server render and the
+ * first paint already show the real form at its settled height. Starting on
+ * `false` painted a one-line "starting" banner first and then swapped in the
+ * whole form, which shoved the page copy below it down on every media tool
+ * (measured as 0.14 to 0.23 of layout shift). Nearly every browser has
+ * WebAssembly, so the rare unsupported one sees the form for a frame and then
+ * the banner, instead of everyone else seeing the banner for a frame.
+ */
+const supported = ref(true);
 
 type EngineState = "idle" | "loading" | "ready";
 const engineState = ref<EngineState>("idle");

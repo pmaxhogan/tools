@@ -99,6 +99,12 @@ describe("smsInfo", () => {
     expect(info.forcing).toEqual([SMILE]);
   });
 
+  it("names a forcing emoji as one grapheme, not its code points", () => {
+    expect(smsInfo(`hi ${FAMILY} ${FAMILY}`).forcing).toEqual([FAMILY]);
+    const combined = `e${String.fromCodePoint(0x301)}`;
+    expect(smsInfo(combined).forcing).toEqual([combined]);
+  });
+
   it("uses 67 unit segments for long UCS-2 text", () => {
     const info = smsInfo(`${SMILE}${"a".repeat(70)}`);
     expect(info).toMatchObject({ encoding: "UCS-2", segments: 2, perSegment: 67 });

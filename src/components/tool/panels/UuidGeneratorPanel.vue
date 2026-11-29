@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { Download, RefreshCw } from "lucide-vue-next";
+import { Download, RefreshCw, ScanSearch } from "lucide-vue-next";
 import { ToolError, type SelectOptionSpec, type ToolMeta } from "@/tools/types";
-import { formatUuid, generate, inspect, type UuidOpts } from "@/tools/uuid/index";
+import { NIL, formatUuid, generate, inspect, type UuidOpts } from "@/tools/uuid/index";
 import { readFragment, writeFragment } from "@/lib/fragment";
 import { downloadText } from "@/lib/download";
 import { recordToRows } from "@/lib/key-value";
@@ -77,13 +77,6 @@ function toError(e: unknown): { message: string; fix?: string } {
 
 function regenerate(): void {
   const s = state.value;
-  // A name-based UUID with no name yet is a control waiting to be filled in,
-  // not a failure, so it shows the hint below instead of a red banner.
-  if (isNameBased.value && !s.name) {
-    batch.value = [];
-    error.value = null;
-    return;
-  }
   try {
     batch.value = generate({ ...s } as UuidOpts);
     error.value = null;
@@ -93,7 +86,19 @@ function regenerate(): void {
   }
 }
 
-const rows = computed(() => batch.value.map((u) => formatUuid(u, state.value)));
+/**
+ * True in the server rendered page and until the first batch exists. UUIDs
+ * cannot be generated at build time (every visitor would get the same ones),
+ * so the list is drawn invisibly with stand-in rows of the default count:
+ * the card already has its final height and nothing below it jumps when the
+ * real batch arrives.
+ */
+const pending = computed(() => !ready.value);
+const PLACEHOLDER_ROWS = Array.from({ length: DEFAULTS.count }, () => NIL);
+
+const rows = computed(() =>
+  pending.value ? PLACEHOLDER_ROWS : batch.value.map((u) => formatUuid(u, state.value)),
+);
 const allText = computed(() => rows.value.join("\n"));
 
 function syncFragment(): void {
@@ -149,6 +154,14 @@ watch(
   },
   { deep: true },
 );
+
+/** Applies a typed count as soon as it is valid; clamping waits for blur or Enter. */
+function typeCount(event: Event): void {
+  const text = (event.target as HTMLInputElement).value;
+  const value = Number(text);
+  if (text.trim() !== "" && Number.isInteger(value) && value >= 1 && value <= MAX_COUNT)
+    state.value.count = value;
+}
 
 function commitCount(event: Event): void {
   const el = event.target as HTMLInputElement;
@@ -211,6 +224,7 @@ function inspectRow(index: number): void {
           :value="state.count"
           :disabled="isNameBased"
           class="w-24 font-mono tabular-nums"
+          @input="typeCount"
           @change="commitCount"
         />
       </div>
@@ -275,6 +289,8 @@ function inspectRow(index: number): void {
     <div
       v-if="rows.length"
       class="flex flex-col rounded-[10px] bg-secondary shadow-[var(--sh-inset)]"
+      :class="pending ? 'invisible' : ''"
+      :aria-hidden="pending ? 'true' : undefined"
     >
       <div class="flex flex-wrap items-center justify-between gap-2 px-3 pt-2">
         <span class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase">{{
@@ -294,46 +310,53 @@ function inspectRow(index: number): void {
       </div>
       <ol
         class="max-h-[28rem] overflow-y-auto px-1 py-2"
-        tabindex="0"
+        :tabindex="pending ? -1 : 0"
         aria-label="Generated UUIDs"
-        data-testid="uuid-list"
+        :data-testid="pending ? undefined : 'uuid-list'"
       >
+        <!--
+          On a phone the UUID takes a full line of its own (36 characters fit
+          at this size, so it never wraps mid group) and the row number and
+          the actions sit on the line under it. From sm up it is one row.
+        -->
         <li
           v-for="(row, i) in rows"
           :key="i"
-          class="flex items-center gap-2 rounded-[8px] px-2 py-0.5 hover:bg-card"
+          class="flex flex-wrap items-center gap-x-2 rounded-[8px] px-2 py-0.5 hover:bg-card sm:flex-nowrap"
         >
           <span
-            v-if="rows.length > 1"
-            class="w-9 shrink-0 text-right text-xs text-muted-foreground tabular-nums"
-            >{{ i + 1 }}</span
-          >
-          <span
-            class="min-w-0 flex-1 font-mono break-all"
-            :class="rows.length === 1 ? 'py-2 text-lg sm:text-xl' : 'text-sm'"
+            data-uuid
+            class="min-w-0 basis-full font-mono break-all sm:flex-1 sm:basis-0"
+            :class="rows.length === 1 ? 'py-2 text-xs sm:text-xl' : 'text-xs sm:text-sm'"
             >{{ row }}</span
           >
-          <Button
-            variant="ghost"
-            size="sm"
-            class="hidden text-muted-foreground sm:inline-flex"
-            :aria-label="`Inspect UUID ${i + 1}`"
-            @click="inspectRow(i)"
+          <span
+            v-if="rows.length > 1"
+            class="text-xs text-muted-foreground tabular-nums sm:order-first sm:w-9 sm:shrink-0 sm:text-right"
+            >{{ i + 1 }}</span
           >
-            Inspect
-          </Button>
-          <CopyButton :text="row" :aria-label="`Copy UUID ${i + 1}`" toast-title="UUID copied" />
+          <span class="ml-auto flex shrink-0 items-center">
+            <Button
+              variant="ghost"
+              size="sm"
+              class="text-muted-foreground"
+              :disabled="pending"
+              :aria-label="`Inspect UUID ${i + 1}`"
+              @click="inspectRow(i)"
+            >
+              <ScanSearch class="size-4 sm:hidden" aria-hidden="true" />
+              <span class="hidden sm:inline">Inspect</span>
+            </Button>
+            <CopyButton
+              :text="row"
+              :disabled="pending"
+              :aria-label="`Copy UUID ${i + 1}`"
+              toast-title="UUID copied"
+            />
+          </span>
         </li>
       </ol>
     </div>
-    <p
-      v-else-if="isNameBased && !error"
-      class="rounded-[10px] bg-secondary/60 px-3 py-2 text-sm font-medium text-muted-foreground"
-      role="status"
-    >
-      Type a name to generate its {{ state.version }} UUID.
-    </p>
-
     <!-- inspector -->
     <div class="flex flex-col gap-3 border-t pt-4">
       <div class="flex flex-col gap-1.5">

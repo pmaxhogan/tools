@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeMorse, encodeText, spellOut } from "./index";
+import { decodeMorse, encodeText, reformatMorse, spellOut } from "./index";
 import { buildTimeline, decodeTaps, renderWav, timing } from "./signal";
 
 describe("timing", () => {
@@ -92,6 +92,27 @@ describe("decodeTaps", () => {
     expect(decodeTaps(presses, 60)).toBe("... -- / .");
     expect(decodeMorse(decodeTaps(presses, 60)).output).toBe("SM E");
     expect(decodeTaps([], 60)).toBe("");
+  });
+});
+
+describe("line breaks and separators", () => {
+  const twoLines = [".... ..   - .... . .-. .", "-. --- .--"].join(String.fromCharCode(10));
+
+  it("reads a line break as a word gap when decoding", () => {
+    expect(decodeMorse(twoLines).output).toBe("HI THERE NOW");
+    expect(decodeMorse(["...", "---"].join(String.fromCharCode(13, 10))).output).toBe("S O");
+  });
+
+  it("plays a line break as a word gap", () => {
+    const t = { dit: 1, letterGap: 3, wordGap: 7 };
+    expect(buildTimeline([".", "."].join(String.fromCharCode(10)), t).tones[1]!.start).toBe(8);
+  });
+
+  it("rewrites Morse with the chosen word separator", () => {
+    expect(reformatMorse(".... .. / -", "space")).toBe(".... ..   -");
+    expect(reformatMorse("....  ..   -", "slash-words")).toBe(".... / .. / -");
+    expect(reformatMorse(twoLines, "slash-words")).toBe(".... .. / - .... . .-. . / -. --- .--");
+    expect(reformatMorse("  ", "space")).toBe("");
   });
 });
 

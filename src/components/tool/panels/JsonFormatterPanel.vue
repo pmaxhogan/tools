@@ -33,8 +33,10 @@ import {
 } from "lucide-vue-next";
 import { ToolError, type SelectOptionSpec, type ToolMeta } from "@/tools/types";
 import {
+  formatLossless,
   formatValue,
   parseDocument,
+  readLossless,
   repairJson,
   run,
   type JsonSyntaxError,
@@ -202,6 +204,11 @@ interface Outcome {
   toolError: { message: string; hint?: string } | null;
   /** What live Repair mode changed. */
   changes: RepairChange[] | null;
+  /** Ways a parsed view (the tree, Copy value) differs from the source text. */
+  notes: string[];
+  duplicateKeys: number;
+  /** Valid JSON the engine would not parse (extreme nesting): no tree, no stats. */
+  tooDeep: boolean;
   stats: JsonStats | null;
   inputBytes: number;
   outputBytes: number;
@@ -215,6 +222,9 @@ const EMPTY: Outcome = {
   syntaxError: null,
   toolError: null,
   changes: null,
+  notes: [],
+  duplicateKeys: 0,
+  tooDeep: false,
   stats: null,
   inputBytes: 0,
   outputBytes: 0,
@@ -243,11 +253,17 @@ function evaluate(): void {
         next.syntaxError = parsed.error;
       } else {
         next.value = parsed.value;
-        next.hasValue = true;
+        next.hasValue = parsed.hasValue;
+        next.tooDeep = !parsed.hasValue;
         if (mode.value === "validate") {
           next.record = run(raw, { mode: "validate" }) as Record<string, string>;
         } else {
-          next.text = formatValue(parsed.value, {
+          // Never through the parsed value: Format and Minify only move
+          // whitespace, so numbers, key order and duplicate keys survive.
+          const doc = readLossless(raw);
+          next.notes = doc.notes;
+          next.duplicateKeys = doc.duplicateKeys;
+          next.text = formatLossless(doc.tree, {
             style: mode.value,
             indent: indent.value,
             sortKeys: sortKeys.value,
@@ -270,10 +286,16 @@ function evaluate(): void {
       else next.record = result;
     }
   } catch (e) {
+    next.text = null;
     next.toolError =
       e instanceof ToolError
         ? { message: e.message, hint: e.fix }
-        : { message: e instanceof Error ? e.message : String(e) };
+        : e instanceof RangeError
+          ? {
+              message: "This document is nested too deeply to process in this mode.",
+              hint: "Format and Minify handle any depth. Repair and the other modes stop at a few thousand levels.",
+            }
+          : { message: e instanceof Error ? e.message : String(e) };
   }
   if (next.hasValue) next.stats = jsonStats(next.value);
   if (next.text !== null) next.outputBytes = byteLength(next.text);
@@ -315,7 +337,8 @@ function schedule(): void {
   clearTimeout(debounce);
   // Typing in a small document should feel instant; a large one is reparsed
   // less eagerly so each keystroke does not cost a full parse.
-  const delay = input.value.length > 200_000 ? 400 : 120;
+  const size = input.value.length;
+  const delay = size > 1_000_000 ? 900 : size > 200_000 ? 400 : 120;
   debounce = setTimeout(() => {
     evaluate();
     syncFragment();
@@ -408,6 +431,8 @@ interface VirtualList {
   width: Ref<number>;
   onScroll: () => void;
   scrollToIndex: (index: number) => void;
+  /** Scrolls only as far as needed to bring a row fully into view. */
+  ensureVisible: (index: number) => void;
   dispose: () => void;
 }
 
@@ -454,6 +479,18 @@ function useVirtual(count: Ref<number>, rowHeight: number): VirtualList {
       const top = Math.max(0, index * rowHeight - height.value / 2 + rowHeight);
       el.value.scrollTop = top;
       scrollTop.value = top;
+    },
+    ensureVisible: (index: number) => {
+      if (!el.value) return;
+      const top = index * rowHeight;
+      const current = el.value.scrollTop;
+      let next = current;
+      if (top < current) next = top;
+      else if (top + rowHeight > current + height.value) next = top + rowHeight - height.value;
+      if (next !== current) {
+        el.value.scrollTop = next;
+        scrollTop.value = next;
+      }
     },
     dispose: () => {
       stop();
@@ -556,6 +593,103 @@ const selectedRow = computed(
 );
 const selectedPath = computed(() => (selectedRow.value ? toJsonPath(selectedRow.value.path) : ""));
 
+/** Index of the selected row among the visible rows, or -1. */
+const activeIndex = computed(() =>
+  selectedId.value === null ? -1 : treeRows.value.findIndex((row) => row.id === selectedId.value),
+);
+
+function moveTo(index: number): void {
+  const rows = treeRows.value;
+  if (rows.length === 0) return;
+  const clamped = Math.max(0, Math.min(rows.length - 1, index));
+  selectedId.value = rows[clamped].id;
+  treeList.ensureVisible(clamped);
+}
+
+/** Focus arriving by keyboard needs an active row to announce. */
+function onTreeFocus(): void {
+  if (activeIndex.value < 0) moveTo(0);
+}
+
+/**
+ * The tree is one tab stop. Arrow keys follow the WAI-ARIA tree pattern: Up
+ * and Down move, Right opens a node or steps into it, Left closes a node or
+ * steps out to its parent, Home and End jump, Enter and Space toggle.
+ */
+function onTreeKeydown(event: KeyboardEvent): void {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const rows = treeRows.value;
+  if (rows.length === 0) return;
+  const index = Math.max(0, activeIndex.value);
+  const row = rows[index];
+  switch (event.key) {
+    case "ArrowDown":
+      moveTo(activeIndex.value < 0 ? 0 : index + 1);
+      break;
+    case "ArrowUp":
+      moveTo(index - 1);
+      break;
+    case "PageDown":
+      moveTo(index + 10);
+      break;
+    case "PageUp":
+      moveTo(index - 10);
+      break;
+    case "Home":
+      moveTo(0);
+      break;
+    case "End":
+      moveTo(rows.length - 1);
+      break;
+    case "ArrowRight":
+      if (row.expandable && !row.expanded) toggle(row.id);
+      else if (row.expanded) moveTo(index + 1);
+      break;
+    case "ArrowLeft":
+      if (row.expanded) {
+        toggle(row.id);
+      } else {
+        for (let i = index - 1; i >= 0; i--) {
+          if (rows[i].depth < row.depth) {
+            moveTo(i);
+            break;
+          }
+        }
+      }
+      break;
+    case "Enter":
+    case " ":
+      selectedId.value = row.id;
+      if (row.expandable) toggle(row.id);
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+}
+
+/** A key as the tree shows it: strings quoted, so "" and "0" are unmistakable. */
+function keyText(key: string | number): string {
+  return typeof key === "number" ? String(key) : JSON.stringify(key);
+}
+
+/** What the output pane says about fidelity, if anything. */
+const fidelity = computed<{ title: string; message: string } | null>(() => {
+  const o = outcome.value;
+  if (showTree.value && o.notes.length > 0) {
+    return { title: "The Tree view shows parsed values", message: o.notes.join(" ") };
+  }
+  if (sortKeys.value && o.duplicateKeys > 0 && o.text !== null) {
+    const n = o.duplicateKeys.toLocaleString("en-US");
+    return {
+      title: o.duplicateKeys === 1 ? "1 duplicate key" : `${n} duplicate keys`,
+      message:
+        "Sorting keeps every occurrence, side by side in the order they were written. Most parsers keep only the last one.",
+    };
+  }
+  return null;
+});
+
 function valueText(row: TreeRow): string {
   if (row.type === "string") return row.value as string;
   if (row.type === "object" || row.type === "array") {
@@ -574,7 +708,7 @@ function toggle(id: string): void {
 function expandToDepth(depth: number): void {
   const o = outcome.value;
   if (!o.hasValue) return;
-  const { ids, capped } = collectExpandable(o.value, depth);
+  const { ids, capped } = collectExpandable(o.value, Math.min(depth, 500));
   expanded.value = ids;
   if (capped) {
     toast({
@@ -605,10 +739,6 @@ function summaryOf(row: TreeRow): string {
   const n = row.size.toLocaleString("en-US");
   if (row.type === "array") return `[ ${n} ${row.size === 1 ? "item" : "items"} ]`;
   return `{ ${n} ${row.size === 1 ? "key" : "keys"} }`;
-}
-
-function rowLabel(row: TreeRow): string {
-  return row.key === null ? "the root" : String(row.key);
 }
 
 function indentOf(depth: number): string {
@@ -723,7 +853,7 @@ function download(): void {
   const base = fileName.value.replace(/\.[^.]+$/, "") || "document";
   const suffix = mode.value === "minify" ? ".min" : "";
   downloadText(
-    text,
+    text.endsWith("\n") ? text : text + "\n",
     json ? `${base}${suffix}.json` : `${base}.txt`,
     json ? "application/json" : "text/plain",
   );
@@ -897,64 +1027,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- what the Repair button changed -->
-    <ErrorBanner
-      v-if="repairNote"
-      variant="info"
-      title="Repaired"
-      :message="repairSummary"
-      dismissible
-      @dismiss="repairNote = null"
-    >
-      <Button variant="outline" size="xs" @click="undoRepair">
-        <Undo2 />
-        Undo repair
-      </Button>
-    </ErrorBanner>
-
-    <!-- syntax error, with the exact spot -->
-    <ErrorBanner
-      v-if="outcome.syntaxError"
-      :title="`Invalid JSON at line ${outcome.syntaxError.line.toLocaleString('en-US')}, column ${outcome.syntaxError.column.toLocaleString('en-US')}`"
-      :message="`${outcome.syntaxError.reason}.`"
-      :hint="outcome.syntaxError.hint"
-    >
-      <div class="flex flex-col gap-2">
-        <pre
-          v-if="outcome.syntaxError.lineText !== ''"
-          class="overflow-x-auto rounded-[8px] bg-card px-3 py-2 font-mono text-[13px] leading-5 shadow-[var(--sh-inset)]"
-          aria-hidden="true"
-        ><span class="text-muted-foreground select-none">{{ outcome.syntaxError.line }} | </span>{{ outcome.syntaxError.lineText }}
-<span class="select-none">{{ " ".repeat(String(outcome.syntaxError.line).length + 3 + outcome.syntaxError.caret) }}</span><span class="font-bold text-destructive">^</span></pre>
-        <div class="flex flex-wrap gap-2">
-          <Button variant="outline" size="xs" @click="goToError">Go to error</Button>
-          <Button
-            v-if="outcome.syntaxError.repairable"
-            variant="outline"
-            size="xs"
-            @click="repairInput"
-          >
-            <Wrench />
-            Repair it
-          </Button>
-        </div>
-      </div>
-    </ErrorBanner>
-
-    <ErrorBanner
-      v-if="outcome.toolError"
-      :message="outcome.toolError.message"
-      :hint="outcome.toolError.hint"
-    />
-
-    <!-- live Repair mode: what it is changing -->
-    <ErrorBanner
-      v-if="mode === 'repair' && outcome.changes"
-      variant="info"
-      :title="outcome.changes.length > 0 ? 'Repairs applied to the output' : 'No repairs needed'"
-      :message="liveRepairSummary"
-    />
-
     <div class="grid min-w-0 gap-4 lg:grid-cols-2">
       <!-- input pane -->
       <div class="flex min-w-0 flex-col gap-2">
@@ -966,7 +1038,10 @@ onBeforeUnmount(() => {
           @files="onFiles"
         >
           <template #default="{ open }">
-            <div class="flex flex-wrap items-center justify-between gap-2 px-3 pt-2" @click.stop>
+            <div
+              class="flex min-h-10 flex-wrap items-center justify-between gap-2 px-3 pt-2"
+              @click.stop
+            >
               <div class="flex min-w-0 flex-wrap items-center gap-2">
                 <label
                   for="json-input"
@@ -1030,8 +1105,10 @@ onBeforeUnmount(() => {
 
       <!-- output pane -->
       <div class="flex min-w-0 flex-col gap-2">
-        <div class="flex min-w-0 flex-col rounded-[10px] bg-secondary shadow-[var(--sh-inset)]">
-          <div class="flex flex-wrap items-center justify-between gap-2 px-3 pt-2">
+        <div
+          class="flex min-h-[33rem] min-w-0 flex-col rounded-[10px] bg-secondary shadow-[var(--sh-inset)]"
+        >
+          <div class="flex min-h-10 flex-wrap items-center justify-between gap-2 px-3 pt-2">
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase"
                 >Output</span
@@ -1057,7 +1134,7 @@ onBeforeUnmount(() => {
                 v-if="showCode"
                 variant="ghost"
                 size="sm"
-                :aria-pressed="wrap"
+                :aria-pressed="wrap ? 'true' : 'false'"
                 title="Wrap long lines"
                 @click="wrap = !wrap"
               >
@@ -1078,6 +1155,95 @@ onBeforeUnmount(() => {
             }}</span>
           </div>
 
+          <!--
+            Every notice lives inside the output pane. Above the panes it
+            pushed the input box down by its own height each time the text
+            flipped between valid and invalid, under the visitor's cursor.
+          -->
+          <div
+            v-if="
+              repairNote ||
+              outcome.syntaxError ||
+              outcome.toolError ||
+              fidelity ||
+              outcome.tooDeep ||
+              (mode === 'repair' && outcome.changes)
+            "
+            class="flex flex-col gap-2 px-3 pt-2"
+          >
+            <!-- what the Repair button changed -->
+            <ErrorBanner
+              v-if="repairNote"
+              variant="info"
+              title="Repaired"
+              :message="repairSummary"
+              dismissible
+              @dismiss="repairNote = null"
+            >
+              <Button variant="outline" size="xs" @click="undoRepair">
+                <Undo2 />
+                Undo repair
+              </Button>
+            </ErrorBanner>
+
+            <!-- syntax error, with the exact spot -->
+            <ErrorBanner
+              v-if="outcome.syntaxError"
+              :title="`Invalid JSON at line ${outcome.syntaxError.line.toLocaleString('en-US')}, column ${outcome.syntaxError.column.toLocaleString('en-US')}`"
+              :message="`${outcome.syntaxError.reason}.`"
+              :hint="outcome.syntaxError.hint"
+            >
+              <div class="flex flex-col gap-2">
+                <pre
+                  v-if="outcome.syntaxError.lineText !== ''"
+                  class="overflow-x-auto rounded-[8px] bg-card px-3 py-2 font-mono text-[13px] leading-5 shadow-[var(--sh-inset)]"
+                  aria-hidden="true"
+                ><span class="text-muted-foreground select-none">{{ outcome.syntaxError.line }} | </span>{{ outcome.syntaxError.lineText }}
+<span class="select-none">{{ " ".repeat(String(outcome.syntaxError.line).length + 3 + outcome.syntaxError.caret) }}</span><span class="font-bold text-destructive">^</span></pre>
+                <div class="flex flex-wrap gap-2">
+                  <Button variant="outline" size="xs" @click="goToError">Go to error</Button>
+                  <Button
+                    v-if="outcome.syntaxError.repairable"
+                    variant="outline"
+                    size="xs"
+                    @click="repairInput"
+                  >
+                    <Wrench />
+                    Repair it
+                  </Button>
+                </div>
+              </div>
+            </ErrorBanner>
+
+            <ErrorBanner
+              v-if="outcome.toolError"
+              :message="outcome.toolError.message"
+              :hint="outcome.toolError.hint"
+            />
+
+            <!-- live Repair mode: what it is changing -->
+            <ErrorBanner
+              v-if="mode === 'repair' && outcome.changes"
+              variant="info"
+              :title="
+                outcome.changes.length > 0 ? 'Repairs applied to the output' : 'No repairs needed'
+              "
+              :message="liveRepairSummary"
+            />
+
+            <ErrorBanner
+              v-if="fidelity"
+              variant="warning"
+              :title="fidelity.title"
+              :message="fidelity.message"
+            />
+            <ErrorBanner
+              v-if="outcome.tooDeep"
+              variant="info"
+              message="This document is nested too deeply for the Tree view and the statistics. Format and Minify still work."
+            />
+          </div>
+
           <!-- tree view -->
           <template v-if="showTree">
             <div class="flex flex-wrap items-center gap-2 px-3 pt-2">
@@ -1090,7 +1256,7 @@ onBeforeUnmount(() => {
                   :model-value="searchInput"
                   type="search"
                   aria-label="Search keys and values"
-                  placeholder="Search keys and values"
+                  placeholder="Search"
                   autocomplete="off"
                   spellcheck="false"
                   class="h-8 bg-card pl-8 text-sm"
@@ -1135,57 +1301,68 @@ onBeforeUnmount(() => {
 
             <div
               :ref="(el) => (treeList.el.value = el as HTMLElement | null)"
-              class="mt-2 h-[26rem] max-h-[70vh] overflow-auto border-t border-border/60"
-              tabindex="-1"
+              class="group/tree mt-2 h-[26rem] max-h-[70vh] overflow-auto border-t border-border/60 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
+              role="tree"
+              aria-label="JSON document"
+              tabindex="0"
+              :aria-activedescendant="activeIndex >= 0 ? `json-tree-row-${activeIndex}` : undefined"
               @scroll="treeList.onScroll"
+              @focus="onTreeFocus"
+              @keydown="onTreeKeydown"
             >
-              <div :style="{ height: `${treeRowCount * TREE_ROW}px` }" class="relative min-w-max">
+              <div
+                role="none"
+                :style="{ height: `${treeRowCount * TREE_ROW}px` }"
+                class="relative min-w-max"
+              >
                 <div
+                  role="none"
                   class="absolute inset-x-0 top-0"
                   :style="{ transform: `translateY(${treeList.start.value * TREE_ROW}px)` }"
                 >
                   <div
-                    v-for="row in visibleTreeRows"
+                    v-for="(row, offset) in visibleTreeRows"
+                    :id="`json-tree-row-${treeList.start.value + offset}`"
                     :key="row.id"
-                    class="flex h-[26px] items-center gap-1 pr-3 font-mono text-[13px] whitespace-nowrap"
+                    role="treeitem"
+                    :aria-level="row.depth + 1"
+                    :aria-expanded="row.expandable ? (row.expanded ? 'true' : 'false') : undefined"
+                    :aria-selected="row.id === selectedId ? 'true' : 'false'"
+                    class="flex h-[26px] cursor-default items-center gap-1 pr-3 font-mono text-[13px] whitespace-nowrap"
                     :class="[
-                      row.id === selectedId ? 'bg-[var(--accent-soft)]' : 'hover:bg-accent',
+                      row.id === selectedId
+                        ? 'bg-[var(--accent-soft)] group-focus-visible/tree:ring-2 group-focus-visible/tree:ring-ring group-focus-visible/tree:ring-inset'
+                        : 'hover:bg-accent',
                       row.id === currentMatchId ? 'ring-1 ring-ring ring-inset' : '',
                     ]"
                     :style="{ paddingLeft: indentOf(row.depth) }"
+                    @click="selectedId = row.id"
+                    @dblclick="row.expandable && toggle(row.id)"
                   >
-                    <button
+                    <span
                       v-if="row.expandable"
-                      type="button"
-                      class="grid size-5 shrink-0 place-items-center rounded-[6px] text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-                      :aria-expanded="row.expanded"
-                      :aria-label="`${row.expanded ? 'Collapse' : 'Expand'} ${rowLabel(row)}`"
-                      @click="toggle(row.id)"
+                      class="grid size-5 shrink-0 cursor-pointer place-items-center rounded-[6px] text-muted-foreground hover:bg-secondary hover:text-foreground"
+                      aria-hidden="true"
+                      data-tree-toggle
+                      @click.stop="toggle(row.id)"
                     >
                       <ChevronRight
                         class="size-3.5 transition-transform duration-[120ms] motion-reduce:transition-none"
                         :class="row.expanded ? 'rotate-90' : ''"
-                        aria-hidden="true"
                       />
-                    </button>
+                    </span>
                     <span v-else class="size-5 shrink-0" aria-hidden="true"></span>
 
-                    <button
-                      type="button"
-                      class="flex min-w-0 items-center gap-1.5 rounded-[6px] px-1 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-                      :aria-pressed="row.id === selectedId"
-                      @click="selectedId = row.id"
-                      @dblclick="row.expandable && toggle(row.id)"
-                    >
+                    <span class="flex min-w-0 items-center gap-1.5 px-1">
                       <template v-if="row.key !== null">
                         <span
                           :class="
                             typeof row.key === 'number' ? 'text-muted-foreground' : 'text-primary'
                           "
-                          ><template v-for="(part, i) in hitParts(String(row.key))" :key="i"
+                          ><template v-for="(part, i) in hitParts(keyText(row.key))" :key="i"
                             ><mark
                               v-if="part.hit && matchIds.has(row.id) && typeof row.key === 'string'"
-                              class="rounded-[3px] bg-[color:var(--brand-hairline)] text-inherit"
+                              class="rounded-[3px] bg-primary px-px text-primary-foreground"
                               >{{ part.text }}</mark
                             ><template v-else>{{ part.text }}</template></template
                           ></span
@@ -1202,16 +1379,17 @@ onBeforeUnmount(() => {
                         ><template v-for="(part, i) in hitParts(row.preview)" :key="i"
                           ><mark
                             v-if="part.hit && matchIds.has(row.id)"
-                            class="rounded-[3px] bg-[color:var(--brand-hairline)] text-inherit"
+                            class="rounded-[3px] bg-primary px-px text-primary-foreground"
                             >{{ part.text }}</mark
                           ><template v-else>{{ part.text }}</template></template
                         ></span
                       >
                       <span
                         class="ml-1 rounded-[5px] border border-border/70 px-1 font-sans text-[10px] leading-4 text-muted-foreground"
+                        aria-hidden="true"
                         >{{ TYPE_BADGE[row.type] }}</span
                       >
-                    </button>
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1233,7 +1411,8 @@ onBeforeUnmount(() => {
                 />
               </template>
               <p v-else class="text-xs text-muted-foreground">
-                Select a row to copy its value or its JSONPath. Double-click a row to open it.
+                Select a row to copy its value or its JSONPath. Arrow keys move, Right and Left open
+                and close.
               </p>
             </div>
             <p v-if="treeBuild.truncated" class="px-3 pb-2 text-xs text-muted-foreground">
@@ -1295,7 +1474,7 @@ onBeforeUnmount(() => {
               hint="Paste JSON on the left, drop a file onto it, or use Open file."
             />
             <p v-else class="px-1 py-6 text-center text-sm text-muted-foreground">
-              No output: fix the error above, or press Repair.
+              No output yet: fix the error above, or press Repair.
             </p>
           </div>
         </div>

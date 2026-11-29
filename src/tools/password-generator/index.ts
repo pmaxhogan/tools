@@ -161,12 +161,19 @@ function finish(value: string, bits: number, poolSize: number): Generated {
 function generatePassword(opts: PasswordOpts, next: () => number): Generated {
   const classes = buildClasses(opts);
   const pool = classes.join("");
-  if (!pool)
+  if (!pool) {
+    if (opts.lowercase || opts.uppercase || opts.digits || opts.symbols)
+      throw new ToolError(
+        "no-charset",
+        "Every character in the enabled sets is excluded, so there is nothing to pick from.",
+        "Exclude fewer characters, or turn on another character set.",
+      );
     throw new ToolError(
       "no-charset",
       "At least one character set must be enabled to generate a password.",
-      "Turn on lowercase, uppercase, digits, or symbols, or exclude fewer characters.",
+      "Turn on lowercase, uppercase, digits, or symbols.",
     );
+  }
 
   const length = Math.floor(opts.length);
   if (!Number.isFinite(length) || length < 8 || length > 128)

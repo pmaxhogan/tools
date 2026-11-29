@@ -162,3 +162,133 @@ describe("MorseCodePanel", () => {
     wrapper.unmount();
   });
 });
+
+describe("round 2 regressions", () => {
+  const val = (wrapper: ReturnType<typeof mount>, selector: string) =>
+    (wrapper.get(selector).element as HTMLInputElement).value;
+
+  /** One real keystroke: change the DOM value, then fire the native event. */
+  async function type(wrapper: ReturnType<typeof mount>, selector: string, text: string) {
+    const el = wrapper.get(selector).element as HTMLInputElement;
+    el.value = text;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    await flushPromises();
+  }
+
+  it("lets a base row be typed into one key at a time without reformatting it", async () => {
+    history.replaceState(null, "", "#i=5");
+    const wrapper = mount(BaseConverterPanel, { props: { meta: baseMeta } });
+    await settle();
+    await wrapper.get('input[data-base="dec"]').trigger("focus");
+    await type(wrapper, 'input[data-base="dec"]', "57");
+    expect(val(wrapper, 'input[data-base="dec"]')).toBe("57");
+    expect(val(wrapper, 'input[data-base="hex"]')).toBe("39");
+    await type(wrapper, 'input[data-base="dec"]', "5712");
+    // Still the raw draft: grouping it to 5,712 would move the caret mid edit.
+    expect(val(wrapper, 'input[data-base="dec"]')).toBe("5712");
+    await type(wrapper, 'input[data-base="hex"]', "xyz");
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("shows the custom base on first load and accepts a new one", async () => {
+    history.replaceState(null, "", "#i=10");
+    const wrapper = mount(BaseConverterPanel, { props: { meta: baseMeta } });
+    await settle();
+    expect(val(wrapper, "#bc-radix")).toBe("62");
+    const el = wrapper.get("#bc-radix").element as HTMLInputElement;
+    el.value = "7";
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    await flushPromises();
+    expect(val(wrapper, 'input[data-base="custom"]')).toBe("13");
+    wrapper.unmount();
+  });
+
+  it("counts the sign bit in the overflow notice and locks the grid", async () => {
+    history.replaceState(null, "", "#i=-129&w=8");
+    const wrapper = mount(BaseConverterPanel, { props: { meta: baseMeta } });
+    await settle();
+    expect(wrapper.text()).toContain("needs 9 bits as a signed number");
+    const bit = wrapper.get('[data-testid="bit-grid"] button[aria-label="Bit 0"]');
+    expect(bit.attributes("disabled")).toBeDefined();
+    wrapper.unmount();
+  });
+
+  it("says so when a link's number cannot be read, and keeps one bit in the tab order", async () => {
+    history.replaceState(null, "", "#i=zzz");
+    const wrapper = mount(BaseConverterPanel, { props: { meta: baseMeta } });
+    await settle();
+    expect(wrapper.get('[data-testid="link-error"]').text()).toContain("zzz");
+    const stops = wrapper
+      .findAll('[data-testid="bit-grid"] button')
+      .filter((b) => b.attributes("tabindex") === "0");
+    expect(stops).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("accepts a typed custom limit in the character counter", async () => {
+    history.replaceState(null, "", "#i=one+two+three");
+    const wrapper = mount(CharacterCounterPanel, {
+      props: { meta: counterMeta },
+      global: { provide },
+    });
+    await settle();
+    await type(wrapper, "#cc-limit", "1");
+    await type(wrapper, "#cc-limit", "10");
+    expect(val(wrapper, "#cc-limit")).toBe("10");
+    expect(wrapper.text()).toContain("Your limit (10 characters)");
+    expect(window.location.hash).toContain("limit=10");
+    wrapper.unmount();
+  });
+
+  it("notes when the text is too long for a share link", async () => {
+    history.replaceState(null, "", "#i=seed");
+    const wrapper = mount(CharacterCounterPanel, {
+      props: { meta: counterMeta },
+      global: { provide },
+    });
+    await settle();
+    expect(wrapper.find('[data-testid="link-note"]').exists()).toBe(false);
+    await wrapper.get("textarea").setValue("a".repeat(2001));
+    await settle();
+    expect(wrapper.find('[data-testid="link-note"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("keeps Farnsworth off when the Morse speed is raised, and restores a linked setting", async () => {
+    history.replaceState(null, "", "#i=SOS&wpm=30&fw=20");
+    const linked = mount(MorseCodePanel, { props: { meta: morseMeta } });
+    await settle();
+    expect(linked.text()).toContain("30 WPM");
+    expect(linked.text()).toContain("20 WPM");
+    linked.unmount();
+
+    history.replaceState(null, "", "#i=SOS&wpm=40");
+    const wrapper = mount(MorseCodePanel, { props: { meta: morseMeta } });
+    await settle();
+    expect(wrapper.get("#mc-fw").text()).toContain("off");
+    wrapper.unmount();
+  });
+
+  it("uses one play button and reserves the strip before anything is keyed", async () => {
+    history.replaceState(null, "", "#i=SOS");
+    const wrapper = mount(MorseCodePanel, { props: { meta: morseMeta } });
+    await settle();
+    expect(wrapper.findAll('[data-testid="play"]')).toHaveLength(1);
+    await wrapper.get("#mc-text").setValue("");
+    expect(wrapper.find('[data-testid="strip"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("rewrites typed Morse when the word separator changes, and folds an ellipsis", async () => {
+    const wrapper = mount(MorseCodePanel, { props: { meta: morseMeta } });
+    await settle();
+    await wrapper.get("#mc-morse").setValue(`${String.fromCodePoint(0x2026)} --- ... / .`);
+    const morse = () => (wrapper.get("#mc-morse").element as HTMLTextAreaElement).value;
+    expect(morse()).toBe("... --- ... / .");
+    const wide = wrapper.findAll('[role="radio"]').find((r) => r.text().includes("Wide space"));
+    await wide!.trigger("click");
+    expect(morse()).toBe("... --- ...   .");
+    wrapper.unmount();
+  });
+});

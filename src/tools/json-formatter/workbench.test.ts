@@ -81,7 +81,6 @@ describe("json-formatter: findJsonError", () => {
       "[,1]",
       '{,"a":1}',
       '["a":1]',
-      "\ufeff{}",
     ];
     for (const source of bad) {
       expect(() => JSON.parse(source), source).toThrow();
@@ -196,7 +195,7 @@ describe("json-formatter: lineColumnAt and excerptAt", () => {
 
 describe("json-formatter: parseDocument", () => {
   it("returns the value or a located error, and never throws", () => {
-    expect(parseDocument('{"a":1}')).toEqual({ ok: true, value: { a: 1 } });
+    expect(parseDocument('{"a":1}')).toEqual({ ok: true, value: { a: 1 }, hasValue: true });
     const bad = parseDocument('{"a":1,}');
     expect(bad.ok).toBe(false);
     if (!bad.ok) {

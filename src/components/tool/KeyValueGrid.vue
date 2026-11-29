@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import CopyButton from "./CopyButton.vue";
-import { isLongValue, recordToRows, valueKind, type KeyValueRow } from "@/lib/key-value";
+import {
+  isLongValue,
+  parseTableValue,
+  recordToRows,
+  valueKind,
+  type KeyValueRow,
+  type TableValue,
+} from "@/lib/key-value";
 
 /**
  * The shared labeled value grid. One place to render "here are twelve facts
@@ -98,12 +105,36 @@ const valueTextClass = computed(() => (props.dense ? "text-xs" : "text-sm"));
 
 /** An explicit `long` on the row wins over the length test in both directions. */
 function isLong(row: KeyValueRow): boolean {
-  return row.long ?? isLongValue(row.value);
+  return row.long ?? (isLongValue(row.value) || kindOf(row) === "grid");
+}
+
+/**
+ * The cells of a value `kindOf` called a grid: lines that split cleanly on
+ * tabs or pipes into the same number of cells. Drawn as a real table inside a
+ * scroll wrapper; the copy button still sends the original text.
+ */
+function tableOf(row: KeyValueRow): TableValue {
+  return parseTableValue(row.value.trim()) ?? { header: null, rows: [] };
 }
 
 /** How to draw one value. Always "text" when `rich` is off. */
 function kindOf(row: KeyValueRow): ReturnType<typeof valueKind> {
   return props.rich ? valueKind(row.value) : "text";
+}
+
+/**
+ * Past this many characters a cell shows only the start of its value. A row
+ * that echoes megabytes back (a formatter fed a whole log) would otherwise put
+ * all of it in the DOM and stall the page; the copy button still sends it all.
+ */
+const MAX_CELL_CHARS = 20_000;
+
+function shownValue(row: KeyValueRow): string {
+  return row.value.length > MAX_CELL_CHARS ? row.value.slice(0, MAX_CELL_CHARS) : row.value;
+}
+
+function isCut(row: KeyValueRow): boolean {
+  return row.value.length > MAX_CELL_CHARS;
 }
 
 /** The copy button is unlabeled, so name the row it belongs to. */
@@ -135,6 +166,40 @@ function copyLabel(row: KeyValueRow): string {
             :class="valueTextClass"
             >{{ row.value }}</a
           >
+          <div
+            v-else-if="kindOf(row) === 'grid'"
+            tabindex="0"
+            role="group"
+            :aria-label="row.key"
+            data-value-table
+            class="max-h-72 min-w-0 flex-1 overflow-auto rounded-[4px] outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <table class="border-collapse font-mono tabular-nums" :class="valueTextClass">
+              <thead v-if="tableOf(row).header">
+                <tr>
+                  <th
+                    v-for="(cell, c) in tableOf(row).header"
+                    :key="c"
+                    scope="col"
+                    class="border-b border-border px-2 py-1 text-left text-xs font-semibold whitespace-nowrap text-muted-foreground first:pl-0"
+                  >
+                    {{ cell }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(cells, r) in tableOf(row).rows" :key="r">
+                  <td
+                    v-for="(cell, c) in cells"
+                    :key="c"
+                    class="border-b border-border/60 px-2 py-1 align-top whitespace-nowrap first:pl-0"
+                  >
+                    {{ cell }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
           <span
             v-else-if="kindOf(row) === 'table'"
             tabindex="0"
@@ -159,7 +224,15 @@ function copyLabel(row: KeyValueRow): string {
             <span
               class="min-w-0 flex-1 font-mono break-words whitespace-pre-wrap"
               :class="[valueTextClass, isLong(row) ? 'max-h-40 overflow-y-auto' : '']"
-              >{{ row.value }}</span
+              >{{ shownValue(row)
+              }}<span
+                v-if="isCut(row)"
+                data-cut
+                class="mt-1 block font-sans text-xs text-muted-foreground"
+                >Showing the first {{ MAX_CELL_CHARS.toLocaleString("en-US") }} of
+                {{ row.value.length.toLocaleString("en-US") }} characters. Copy sends all of
+                it.</span
+              ></span
             >
           </span>
           <CopyButton v-if="copy" :text="row.value" :aria-label="copyLabel(row)" class="shrink-0" />

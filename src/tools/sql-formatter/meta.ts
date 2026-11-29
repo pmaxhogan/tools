@@ -163,7 +163,6 @@ export const meta: ToolMeta = {
       default: 50,
       min: 20,
       max: 200,
-      hint: "Longest parenthesized expression kept on one line.",
     },
     {
       kind: "select",
@@ -184,7 +183,7 @@ export const meta: ToolMeta = {
     {
       label: "Join with a filter",
       input:
-        "select o.id, c.name, o.total from orders o join customers c on o.customer_id = c.id where o.status = 'shipped' and o.total > 100 order by o.total desc;",
+        "select o.id, c.name, o.total\nfrom orders o join customers c on o.customer_id = c.id\nwhere o.status = 'shipped' and o.total > 100 order by o.total desc;",
       opts: { dialect: "sql", keywordCase: "upper", tabWidth: "2", linesBetweenQueries: "1" },
     },
   ],

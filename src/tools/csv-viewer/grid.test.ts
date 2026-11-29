@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ToolError } from "../types";
+import * as grid from "./grid";
 import {
   TableBuilder,
   autoColumnWidths,
@@ -470,5 +471,143 @@ describe("csv-viewer grid: layout helpers", () => {
     expect(visibleWindow(2800, 280, 28, 1000, 5)).toEqual({ start: 95, end: 115 });
     expect(visibleWindow(999999, 280, 28, 50, 5)).toEqual({ start: 50, end: 50 });
     expect(visibleWindow(0, 280, 28, 0)).toEqual({ start: 0, end: 0 });
+  });
+
+  // Regression: widths came from the data alone, so a column of one-letter
+  // values squeezed its own heading down to the type badge and the sort icon.
+  it("never sizes a column narrower than its heading needs", () => {
+    const widths = grid.autoColumnWidths({
+      columns: ["k", "unit_price", "x".repeat(80)],
+      rows: [["a", "1", "b"]],
+    });
+    expect(widths[0]).toBeGreaterThanOrEqual(1 * 7 + grid.HEADING_CHROME_PX);
+    expect(widths[1]).toBeGreaterThanOrEqual(10 * 7 + grid.HEADING_CHROME_PX);
+    // A very long name is allowed to truncate rather than take over the grid.
+    expect(widths[2]).toBeLessThanOrEqual(360);
+  });
+
+  it("shares spare width among visible columns only", () => {
+    const out = grid.distributeSpareWidth([100, 100, 200], [0, 2], 600);
+    expect(out).toEqual([200, 100, 400]);
+    // Already wide enough: unchanged, and a copy rather than the same array.
+    const wide = [300, 300];
+    const same = grid.distributeSpareWidth(wide, [0, 1], 500);
+    expect(same).toEqual(wide);
+    expect(same).not.toBe(wide);
+    // Growth is capped so two tiny columns do not balloon across a wide panel.
+    expect(grid.distributeSpareWidth([60, 60], [0, 1], 2000)).toEqual([150, 150]);
+  });
+
+  it("computes column offsets over the visible columns", () => {
+    expect(grid.columnOffsets([100, 50, 80], [0, 2])).toEqual([0, 100, 180]);
+    expect(grid.columnOffsets([], [])).toEqual([0]);
+  });
+
+  // Regression: columns were not windowed, so a 300 column file rendered
+  // every cell of every visible row and scrolled at a few frames per second.
+  it("windows the columns that overlap the viewport", () => {
+    const widths = Array.from({ length: 300 }, () => 100);
+    const visible = widths.map((_, i) => i);
+    const offsets = grid.columnOffsets(widths, visible);
+    expect(grid.visibleColumnWindow(offsets, 0, 1000, 3)).toEqual({ start: 0, end: 13 });
+    expect(grid.visibleColumnWindow(offsets, 15000, 1000, 3)).toEqual({ start: 147, end: 163 });
+    // A boundary column whose right edge sits exactly at scrollLeft is out.
+    expect(grid.visibleColumnWindow(offsets, 100, 100, 0)).toEqual({ start: 1, end: 2 });
+    // Scrolled past the end still renders the last columns, never nothing.
+    expect(grid.visibleColumnWindow(offsets, 99999, 1000, 3)).toEqual({ start: 296, end: 300 });
+    expect(grid.visibleColumnWindow([0], 0, 1000)).toEqual({ start: 0, end: 0 });
+    // A zero-width viewport (not measured yet) still yields one column.
+    expect(grid.visibleColumnWindow(offsets, 0, 0, 0)).toEqual({ start: 0, end: 1 });
+  });
+});
+
+describe("csv-viewer grid: text encoding", () => {
+  const bytes = (...values: number[]) => new Uint8Array(values);
+  const ascii = (text: string) => Array.from(text, (ch) => ch.charCodeAt(0));
+
+  // Regression: a Windows-1252 export (what a spreadsheet app on Windows
+  // writes) was decoded as UTF-8, turning every accented letter into U+FFFD.
+  it("falls back to Windows-1252 when the bytes are not valid UTF-8", () => {
+    const latin = bytes(...ascii("id,name\r\n1,caf"), 0xe9, ...ascii("\r\n2,ni"), 0xf1, 0x6f);
+    expect(grid.detectTextEncoding([latin])).toEqual({ encoding: "windows-1252", bom: false });
+    const decoded = grid.decodeBytes(latin);
+    expect(decoded.encoding).toBe("windows-1252");
+    expect(decoded.text).toBe(
+      `id,name\r\n1,caf${String.fromCharCode(0xe9)}\r\n2,ni${String.fromCharCode(0xf1)}o`,
+    );
+    expect(decoded.text).not.toContain(String.fromCharCode(0xfffd));
+  });
+
+  it("keeps valid UTF-8 as UTF-8, with or without a BOM", () => {
+    const utf8 = bytes(...ascii("name\ncaf"), 0xc3, 0xa9);
+    expect(grid.decodeBytes(utf8)).toEqual({
+      text: `name\ncaf${String.fromCharCode(0xe9)}`,
+      encoding: "utf-8",
+      bom: false,
+    });
+    const withBom = bytes(0xef, 0xbb, 0xbf, ...ascii("a,b"));
+    expect(grid.decodeBytes(withBom)).toEqual({ text: "a,b", encoding: "utf-8", bom: true });
+  });
+
+  it("decodes UTF-16 with a BOM and honors a forced encoding", () => {
+    const utf16 = bytes(0xff, 0xfe, 0x61, 0x00, 0x2c, 0x00, 0x62, 0x00);
+    expect(grid.decodeBytes(utf16)).toEqual({ text: "a,b", encoding: "utf-16le", bom: true });
+    const latin = bytes(0x63, 0x61, 0x66, 0xe9);
+    expect(grid.decodeBytes(latin, "windows-1252").text).toBe(`caf${String.fromCharCode(0xe9)}`);
+    // Forcing UTF-8 on the same bytes is allowed and shows the damage.
+    expect(grid.decodeBytes(latin, "utf-8").text).toContain(String.fromCharCode(0xfffd));
+  });
+
+  it("tolerates a sample cut through a multi-byte character", () => {
+    // The euro sign is E2 82 AC. A middle slice may start or end inside it.
+    expect(grid.isValidUtf8(bytes(0x82, 0xac, 0x61, 0xe2, 0x82), true)).toBe(true);
+    expect(grid.isValidUtf8(bytes(0x82, 0xac, 0x61), false)).toBe(false);
+    expect(grid.isValidUtf8(bytes(0x61, 0xe9, 0x62), true)).toBe(false);
+    const head = bytes(...ascii("a,b\n"));
+    const middle = bytes(0xac, ...ascii("1,2\n"), 0xe2);
+    expect(grid.detectTextEncoding([head, middle]).encoding).toBe("utf-8");
+    const badMiddle = bytes(...ascii("1,caf"), 0xe9, ...ascii("\n"));
+    expect(grid.detectTextEncoding([head, badMiddle]).encoding).toBe("windows-1252");
+  });
+
+  it("rejects binary input instead of drawing a junk table", () => {
+    const zip = bytes(0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00);
+    expect(grid.looksBinary(zip)).toBe(true);
+    expect(() => grid.decodeBytes(zip)).toThrow(ToolError);
+    expect(() => grid.parseCsv(`PK${String.fromCharCode(0)}${String.fromCharCode(0)}junk`)).toThrow(
+      /does not look like a text file/,
+    );
+    expect(grid.looksBinary(bytes(...ascii("a,b\n1,2")))).toBe(false);
+  });
+});
+
+describe("csv-viewer grid: typed JSON export", () => {
+  it("writes number columns as JSON numbers only when nothing is lost", () => {
+    const t = parseCsv(
+      "id,qty,amount,zip,note\n1,4,10.5,02134,7\n2,,1.50,90210,x\n3,-2,3,10001,\n",
+    );
+    const types = inferColumnTypes(t);
+    expect(types).toEqual(["number", "number", "number", "number", "text"]);
+    expect(JSON.parse(toJson(view(t, { types })))).toEqual([
+      // amount holds 1.50 and zip holds 02134, so both whole columns stay text.
+      { id: 1, qty: 4, amount: "10.5", zip: "02134", note: "7" },
+      { id: 2, qty: null, amount: "1.50", zip: "90210", note: "x" },
+      { id: 3, qty: -2, amount: "3", zip: "10001", note: "" },
+    ]);
+  });
+
+  it("keeps every value a string when no types are given", () => {
+    const t = parseCsv("id,amount\n1,10.5\n");
+    expect(JSON.parse(toJson(view(t)))).toEqual([{ id: "1", amount: "10.5" }]);
+  });
+
+  it("converts only canonical numbers", () => {
+    expect(grid.jsonValue("42")).toBe(42);
+    expect(grid.jsonValue("-3.5")).toBe(-3.5);
+    expect(grid.jsonValue("007")).toBe("007");
+    expect(grid.jsonValue("1,234")).toBe("1,234");
+    expect(grid.jsonValue("1e3")).toBe("1e3");
+    expect(grid.jsonValue("+5")).toBe("+5");
+    expect(grid.jsonValue("")).toBe("");
   });
 });

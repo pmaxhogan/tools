@@ -73,6 +73,40 @@ export function v7(now = Date.now()): string {
   return format(stamp(b, 7));
 }
 
+/**
+ * A batch of v7 UUIDs that sorts in the order it was made.
+ *
+ * Every v7 in one call shares a millisecond, and plain v7 fills the rest with
+ * fresh random bits, so such a batch came out shuffled. This is the fixed
+ * length counter of RFC 9562 section 6.2 (method 1): the 12 bits after the
+ * version (rand_a) hold a counter that starts at a random value with its top
+ * bit clear and goes up by one per UUID. If it would overflow, the timestamp
+ * moves on one millisecond and the counter restarts, which keeps the order.
+ */
+export function v7Batch(count: number, now = Date.now()): string[] {
+  const out: string[] = [];
+  const seedBytes = bytes(2);
+  let ms = Math.floor(now);
+  let counter = ((seedBytes[0]! << 8) | seedBytes[1]!) & 0x07ff;
+  for (let i = 0; i < count; i++) {
+    if (counter > 0x0fff) {
+      ms += 1;
+      counter = 0;
+    }
+    const b = bytes(16);
+    let t = ms;
+    for (let k = 5; k >= 0; k--) {
+      b[k] = t & 0xff;
+      t = Math.floor(t / 256);
+    }
+    b[6] = counter >> 8;
+    b[7] = counter & 0xff;
+    out.push(format(stamp(b, 7)));
+    counter += 1;
+  }
+  return out;
+}
+
 /** 100 ns ticks between the Gregorian reform (1582-10-15) and the Unix epoch. */
 const GREGORIAN_OFFSET = 0x01b21dd213814000n;
 
@@ -270,12 +304,7 @@ export function generate(opts: UuidOpts, now = Date.now()): string[] {
         "Use dns, url, oid, x500 or custom.",
       );
     const name = String(opts.name ?? "");
-    if (!name)
-      throw new ToolError(
-        "empty-name",
-        "A name-based UUID needs a name to hash.",
-        "Type a name, for example a domain such as example.com for the DNS namespace.",
-      );
+    // An empty name is a valid input: it hashes the namespace alone.
     // Deterministic: the same namespace and name always give one UUID.
     return [version === "v3" ? v3(namespace, name) : v5(namespace, name)];
   }
@@ -292,7 +321,7 @@ export function generate(opts: UuidOpts, now = Date.now()): string[] {
   if (version === "max") return Array.from({ length: count }, () => MAX);
   if (version === "v1") return Array.from({ length: count }, (_, i) => v1(now, i % 10000));
   if (version === "v6") return Array.from({ length: count }, (_, i) => v6(now, i % 10000));
-  if (version === "v7") return Array.from({ length: count }, () => v7(now));
+  if (version === "v7") return v7Batch(count, now);
   return Array.from({ length: count }, () => v4());
 }
 

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ToolFieldSpec, ToolFieldsFormat } from "../tools/types";
-import { cleanFieldValue, composeFields, parseFields, setFieldValue } from "./fields";
+import {
+  cleanFieldValue,
+  composeFields,
+  parseFields,
+  setFieldValue,
+  visibleFields,
+} from "./fields";
 
 const divider: ToolFieldSpec[] = [
   { key: "vin", label: "Supply voltage", aliases: ["vs", "supply"] },
@@ -55,6 +61,15 @@ describe("parseFields", () => {
       values: { formula: "NaCl", C: "0.5 M", V: "250 mL" },
       extras: [],
     });
+  });
+
+  it("reads a bare field typed with its own key", () => {
+    expect(parseFields("formula=NaCl, C=1 M", prep, COMMA)).toEqual({
+      values: { formula: "NaCl", C: "1 M" },
+      extras: [],
+    });
+    // Written back in the bare form the tool's parser expects.
+    expect(composeFields({ formula: "NaCl", C: "1 M" }, prep, COMMA)).toBe("NaCl, C=1 M");
   });
 
   it("gives only the first bare token to the bare field", () => {
@@ -149,5 +164,28 @@ describe("cleanFieldValue", () => {
     expect(cleanFieldValue("1 0, k")).toBe("10k");
     expect(cleanFieldValue(" 2 M, x ", COMMA)).toBe("2 M  x");
     expect(cleanFieldValue("a, b\nc", LINE)).toBe("a, b c");
+  });
+});
+
+describe("visibleFields", () => {
+  const fields: ToolFieldSpec[] = [
+    { key: "c", label: "Capacitor" },
+    { key: "r1", label: "R1", visibleWhen: { option: "mode", equals: "astable" } },
+    { key: "w", label: "Pulse width", visibleWhen: { option: "mode", equals: "monostable" } },
+  ];
+  const keys = (opts: Record<string, unknown> | undefined, values: Record<string, string>) =>
+    visibleFields(fields, opts, values).map((field) => field.key);
+
+  it("shows only the boxes for the current mode", () => {
+    expect(keys({ mode: "astable" }, {})).toEqual(["c", "r1"]);
+    expect(keys({ mode: "monostable" }, {})).toEqual(["c", "w"]);
+  });
+
+  it("never hides a box that holds a value", () => {
+    expect(keys({ mode: "astable" }, { w: "10m" })).toEqual(["c", "r1", "w"]);
+  });
+
+  it("hides conditional boxes when there are no options to judge by", () => {
+    expect(keys(undefined, {})).toEqual(["c"]);
   });
 });

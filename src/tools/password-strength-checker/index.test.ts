@@ -219,8 +219,10 @@ describe("password-strength-checker helpers", () => {
     expect(scoreFor(10).value).toBe(0);
     expect(scoreFor(1e4).value).toBe(1);
     expect(scoreFor(1e7).value).toBe(2);
-    expect(scoreFor(1e9).value).toBe(3);
-    expect(scoreFor(1e12).value).toBe(4);
+    expect(scoreFor(1e9).value).toBe(2);
+    expect(scoreFor(1e12).value).toBe(3);
+    expect(scoreFor(1e14).value).toBe(3);
+    expect(scoreFor(1e15).value).toBe(4);
   });
 
   it("finds overlapping candidate matches before the search picks between them", () => {

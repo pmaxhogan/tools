@@ -6,7 +6,7 @@ export const meta: ToolMeta = {
   matrixSlug: "svg-optimize",
   name: "SVG Optimizer",
   description:
-    "Run SVGO in your browser to shrink SVG files, with byte-level before and after stats.",
+    "Run SVGO in your browser to shrink SVG files, with a side by side preview and before and after sizes.",
   category: "Images",
   keywords: [
     "svg optimizer",
@@ -75,9 +75,9 @@ export const meta: ToolMeta = {
     },
   ],
   copy: {
-    what: "Runs the real SVGO optimizer engine on your SVG, right in your browser, and shows byte level before and after stats. Comments, editor metadata (Inkscape and Illustrator cruft), and redundant precision get stripped, paths get merged and shortened, and the result is a smaller file that still renders identically. Toggle multipass, decimal precision, viewBox handling, pretty printing, and id cleanup to match your needs.",
-    how: "Paste an SVG file's markup or drop the file itself into the input. Adjust the options if you want a different tradeoff (higher precision for detailed illustrations, pretty printed output for readability, or keep unused ids for scripts and ARIA references). Copy the optimized SVG from the first output row, or read the before, after, and saved byte counts underneath.",
-    why: "The popular SVGO web frontends make you upload your artwork to a server, and many of them lag behind the actual SVGO releases with outdated defaults. This tool runs the current SVGO engine locally: your files and inputs never leave your device. A side by side preview and PNG export are coming next.",
+    what: "Runs the real SVGO optimizer engine on your SVG, right in your browser, and shows byte level before and after stats. Comments, editor metadata (Inkscape and Illustrator cruft), and redundant precision get stripped, paths get merged and shortened, and the result is a smaller file that still renders identically. A side by side preview shows the original next to the result on a checkerboard, light, or dark background, with the raw and gzipped sizes of each. Three presets (Safe, Balanced, Aggressive) cover most files, and every one of the 23 optimizations can be switched on its own.",
+    how: "Drop one or several SVG files, or paste markup into the Source box. Pick a preset, then adjust decimal precision or open the full list of optimizations if you want a different tradeoff (higher precision for detailed illustrations, keep ids for scripts and ARIA references). Compare the two previews, then copy or download the optimized file, or copy it as a data URI, a CSS background, or JSX. A warning appears whenever a setting that can change rendering, such as removing viewBox, is switched on.",
+    why: "The popular SVGO web frontends make you upload your artwork to a server, and many of them lag behind the actual SVGO releases with outdated defaults. This tool runs the current SVGO engine locally: your files and inputs never leave your device. The preview draws both versions through an image element, so a script inside an SVG cannot run on the page.",
     faq: [
       {
         q: "Is this the real SVGO, or a reimplementation?",
@@ -85,7 +85,7 @@ export const meta: ToolMeta = {
       },
       {
         q: "Why does it keep the viewBox attribute by default?",
-        a: 'Removing viewBox breaks an SVG\'s ability to scale responsively with CSS, so it is protected unless you turn off "Keep viewBox".',
+        a: 'Removing viewBox breaks an SVG\'s ability to scale responsively with CSS, so it stays unless you switch on "Remove viewBox" in the Risky group, and the page shows a warning while it is on.',
       },
       {
         q: "Is my SVG file uploaded anywhere?",

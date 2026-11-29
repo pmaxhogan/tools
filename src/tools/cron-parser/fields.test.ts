@@ -5,6 +5,7 @@ import {
   convertDialect,
   dayBuckets,
   describeFields,
+  expandStartStep,
   detectDialect,
   explainField,
   fromStandard,
@@ -17,6 +18,7 @@ import {
   upcomingRuns,
   validateField,
   validateFields,
+  zoneSynonyms,
   type Dialect,
 } from "./fields";
 
@@ -408,5 +410,69 @@ describe("convertDialect", () => {
     expect(toStandard(["0", "0", "9", "?", "*", "2", "2030"], "quartz")).toBeNull();
     expect(toStandard(["0", "9", "15", "*", "2", "*"], "aws")).toBeNull();
     expect(convertDialect(["", "", "", "", ""], "standard", "quartz")).toBeNull();
+  });
+});
+
+describe("round 2 regressions", () => {
+  const runs = (expr: string, dialect: Dialect, count = 3) =>
+    upcomingRuns(splitExpression(expr, dialect).fields, dialect, {
+      tz: "UTC",
+      from: FROM,
+      count,
+    }).map((d) => d.toISOString());
+
+  it("expands start/step into the range it means", () => {
+    expect(expandStartStep(def("quartz", "minute"), "0/15")).toBe("0-59/15");
+    expect(expandStartStep(def("standard", "minute"), "5/20,*/7,1-10/2")).toBe(
+      "5-59/20,*/7,1-10/2",
+    );
+    expect(expandStartStep(def("quartz", "dom"), "1/5")).toBe("1-31/5");
+    expect(expandStartStep(def("standard", "dow"), "1/2")).toBe("1-6/2");
+    expect(expandStartStep(def("quartz", "dow"), "MON/2")).toBe("2-7/2");
+    expect(expandStartStep(def("standard", "month"), "JAN/3")).toBe("1-12/3");
+    expect(expandStartStep(def("standard", "minute"), "*")).toBe("*");
+  });
+
+  it("evaluates start/step in every dialect", () => {
+    expect(runs("0 0/15 * ? * *", "quartz")).toEqual([
+      "2026-11-28T00:15:00.000Z",
+      "2026-11-28T00:30:00.000Z",
+      "2026-11-28T00:45:00.000Z",
+    ]);
+    expect(runs("5/20 * * * *", "standard")).toEqual([
+      "2026-11-28T00:05:00.000Z",
+      "2026-11-28T00:25:00.000Z",
+      "2026-11-28T00:45:00.000Z",
+    ]);
+    expect(runs("0 0 12 1/5 * ?", "quartz", 2)).toEqual([
+      "2026-12-01T12:00:00.000Z",
+      "2026-12-06T12:00:00.000Z",
+    ]);
+    expect(runs("cron(0/15 * ? * MON-FRI *)", "aws", 1)).toEqual(["2026-11-30T00:00:00.000Z"]);
+  });
+
+  it("evaluates and describes each dialect's own example", () => {
+    for (const dialect of ["standard", "seconds", "quartz", "aws"] as Dialect[]) {
+      const { fields, error } = splitExpression(DIALECTS[dialect].example, dialect);
+      expect(error, dialect).toBeUndefined();
+      expect(validateFields(fields, dialect).error, dialect).toBeNull();
+      expect(
+        upcomingRuns(fields, dialect, { tz: "UTC", from: FROM, count: 1 }),
+        dialect,
+      ).toHaveLength(1);
+      expect(describeFields(fields, dialect), dialect).toContain("15 minutes");
+      expect(dayBuckets(fields, dialect, { tz: "UTC", from: FROM, days: 3 })).toHaveLength(3);
+    }
+  });
+
+  it("explains EventBridge rate expressions and @reboot instead of counting fields", () => {
+    expect(splitExpression("rate(5 minutes)", "aws").error).toContain("rate");
+    expect(splitExpression("@reboot", "standard").error).toContain("no schedule");
+  });
+
+  it("makes renamed zones findable under either name", () => {
+    expect(zoneSynonyms("Asia/Calcutta")).toEqual(["calcutta", "kolkata"]);
+    expect(zoneSynonyms("Europe/Kyiv")).toEqual(["kyiv", "kiev"]);
+    expect(zoneSynonyms("America/Argentina/Buenos_Aires")).toContain("argentina buenos aires");
   });
 });

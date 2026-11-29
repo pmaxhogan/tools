@@ -321,10 +321,62 @@ function describeXPathPredicate(body: string): string {
 }
 
 /** Break an XPath expression into readable lines. Never throws. */
+const XPATH_FUNCTIONS: Partial<Record<string, (arg: string) => string>> = {
+  count: (arg) => `Counts the nodes matched by ${arg}.`,
+  sum: (arg) => `Adds up the numeric values of the nodes matched by ${arg}.`,
+  string: (arg) => `The text value of the first node matched by ${arg}.`,
+  number: (arg) => `The first node matched by ${arg}, read as a number.`,
+  boolean: (arg) => `True when ${arg} matches at least one node.`,
+  not: (arg) => `True when ${arg} is false or matches nothing.`,
+  "normalize-space": (arg) => `The text of ${arg} with runs of whitespace collapsed.`,
+  "string-length": (arg) => `The number of characters in the text of ${arg}.`,
+  name: (arg) => `The tag name of the first node matched by ${arg}.`,
+  "local-name": (arg) => `The tag name, without a prefix, of the first node matched by ${arg}.`,
+};
+
+/**
+ * `name(args)` when the whole expression is one function call, else null.
+ * The closing parenthesis must be the one that matches the opening one.
+ */
+function wholeFunctionCall(source: string): { name: string; args: string } | null {
+  const open = /^([a-z][a-z-]*)\(/.exec(source);
+  if (!open || !source.endsWith(")")) return null;
+  let depth = 0;
+  let quote = "";
+  for (let k = open[0].length - 1; k < source.length; k++) {
+    const ch = source[k]!;
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0 && k !== source.length - 1) return null;
+    }
+  }
+  if (depth !== 0) return null;
+  return { name: open[1]!, args: source.slice(open[0].length, -1).trim() };
+}
+
 function explainXPath(expression: string): SelectorPart[] {
   const parts: SelectorPart[] = [];
   const source = expression.trim();
   let i = 0;
+
+  // A function call is not a path: describe the call, then the path inside it.
+  const call = wholeFunctionCall(source);
+  if (call && !["text", "node", "comment", "processing-instruction"].includes(call.name)) {
+    const describe = XPATH_FUNCTIONS[call.name];
+    const head: SelectorPart = {
+      source: `${call.name}()`,
+      description: describe
+        ? describe(call.args || "the current node")
+        : `Calls the XPath function ${call.name}() and returns its value.`,
+    };
+    const inner =
+      describe && call.args !== "" && !call.args.includes(",") ? explainXPath(call.args) : [];
+    return [head, ...inner];
+  }
 
   if (source.startsWith("//")) {
     parts.push({ source: "//", description: "Search the whole document, at any depth." });

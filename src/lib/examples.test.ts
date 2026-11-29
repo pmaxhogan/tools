@@ -70,8 +70,14 @@ describe("pickExample", () => {
     expect(pickExample(textMeta, false, true)).toBeNull();
   });
 
-  it("never pre-fills a secret input", () => {
-    expect(pickExample({ ...textMeta, sensitiveInput: true }, false, false)).toBeNull();
+  it("pre-fills a secret-shaped input with the author's fake sample", () => {
+    const example = pickExample({ ...textMeta, sensitiveInput: true }, false, false);
+    expect(example).not.toBeNull();
+    expect(example).toBe(pickExample(textMeta, false, false));
+  });
+
+  it("still lets a shared link win on a secret-shaped input", () => {
+    expect(pickExample({ ...textMeta, sensitiveInput: true }, true, false)).toBeNull();
   });
 
   it("returns null for byte inputs, which use a sample file instead", () => {

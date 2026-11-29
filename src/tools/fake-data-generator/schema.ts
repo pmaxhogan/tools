@@ -749,6 +749,73 @@ export function exportRows(
   }
 }
 
+/** Rows per piece in exportInChunks. A multiple of the SQL batch size. */
+export const EXPORT_CHUNK = 5000;
+
+/**
+ * The same text as exportRows, produced a piece at a time so a caller can
+ * yield to the browser between pieces: joining every yielded string gives
+ * exactly `exportRows(rows, format, options)`. Serializing 100,000 rows in
+ * one call would otherwise freeze the page at the end of the progress bar.
+ */
+export function* exportInChunks(
+  rows: Row[],
+  format: ExportFormat,
+  options: { table?: string; dialect?: SqlDialect; fields?: SchemaField[] } = {},
+): Generator<string> {
+  if (rows.length <= EXPORT_CHUNK) {
+    yield exportRows(rows, format, options);
+    return;
+  }
+  const cols = columns(rows, options.fields);
+  let head = "";
+  let tail = "";
+  let between = "\n";
+  if (format === "json") {
+    head = "[\n";
+    tail = "\n]";
+    between = ",\n";
+  } else if (format === "csv") {
+    head = `${cols.map(csvCell).join(",")}\n`;
+  } else if (format === "sql") {
+    between = "\n\n";
+  } else if (format === "ts") {
+    const name = toIdentifier(options.table ?? "", "rows");
+    const typeName = `${name.charAt(0).toUpperCase()}${name.slice(1)}Row`;
+    const iface = [
+      `export interface ${typeName} {`,
+      ...cols.map((col) => `  ${tsKey(col)}: ${tsType(rows, col)};`),
+      "}",
+    ].join("\n");
+    head = `${iface}\n\nexport const ${name}: ${typeName}[] = [\n`;
+    tail = "\n];\n";
+  }
+  if (head) yield head;
+  for (let start = 0; start < rows.length; start += EXPORT_CHUNK) {
+    const part = rows.slice(start, start + EXPORT_CHUNK);
+    let text: string;
+    if (format === "json") {
+      // Drop the "[\n" and "\n]" each piece is wrapped in.
+      text = JSON.stringify(part, null, 2).slice(2, -2);
+    } else if (format === "ndjson") {
+      text = toNdjson(part);
+    } else if (format === "csv") {
+      text = part.map((row) => cols.map((col) => csvCell(row[col] ?? null)).join(",")).join("\n");
+    } else if (format === "sql") {
+      text = toSql(part, options);
+    } else {
+      text = part
+        .map(
+          (row) =>
+            `  { ${cols.map((col) => `${tsKey(col)}: ${JSON.stringify(row[col] ?? null)}`).join(", ")} },`,
+        )
+        .join("\n");
+    }
+    yield start === 0 ? text : between + text;
+  }
+  if (tail) yield tail;
+}
+
 /* ------------------------------------------------------------------ */
 /* schema <-> URL fragment                                             */
 /* ------------------------------------------------------------------ */

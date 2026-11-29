@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { ToolError } from "../types";
 import { run } from "./index";
-import { fromLegacyOperation, processLines, readDelimiter } from "./pipeline";
+import {
+  checkFilterRegex,
+  fromLegacyOperation,
+  processLines,
+  readDelimiter,
+  usesRegexFilter,
+} from "./pipeline";
 
 const text = (input: string, opts = {}) => processLines(input, opts).text;
 
@@ -152,5 +158,37 @@ describe("readDelimiter", () => {
     expect(readDelimiter("\\t|")).toBe("\t|");
     expect(readDelimiter("\\\\")).toBe("\\");
     expect(readDelimiter(", ")).toBe(", ");
+  });
+});
+
+describe("checkFilterRegex", () => {
+  it("accepts a valid pattern and ignores a literal filter", () => {
+    expect(
+      checkFilterRegex({ filter: "^a+$", filterRegex: true, caseInsensitive: false }),
+    ).toBeNull();
+    expect(
+      checkFilterRegex({ filter: "(", filterRegex: false, caseInsensitive: false }),
+    ).toBeNull();
+    expect(checkFilterRegex({ filter: "", filterRegex: true, caseInsensitive: false })).toBeNull();
+  });
+
+  it("returns the error for a malformed pattern without running it", () => {
+    const problem = checkFilterRegex({ filter: "([a", filterRegex: true, caseInsensitive: true });
+    expect(problem).toBeInstanceOf(ToolError);
+    expect(problem!.code).toBe("bad-regex");
+  });
+
+  it("compiles a catastrophic pattern instantly, since compiling never matches", () => {
+    const started = Date.now();
+    expect(
+      checkFilterRegex({ filter: "(a+)+$", filterRegex: true, caseInsensitive: false }),
+    ).toBeNull();
+    expect(Date.now() - started).toBeLessThan(200);
+  });
+
+  it("says when a regex filter is in play", () => {
+    expect(usesRegexFilter({ filter: "a", filterRegex: true })).toBe(true);
+    expect(usesRegexFilter({ filter: "", filterRegex: true })).toBe(false);
+    expect(usesRegexFilter({ filter: "a", filterRegex: false })).toBe(false);
   });
 });

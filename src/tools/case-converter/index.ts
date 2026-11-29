@@ -39,8 +39,12 @@ function splitCamel(chunk: string): string[] {
  * any other run of non-alphanumeric characters, then split camelCase runs
  * (including acronyms, so "parseHTMLDocument" -> parse, HTML, Document).
  */
+/** An apostrophe inside a word ("don't") is part of the word, not a separator. */
+const INNER_APOSTROPHE = new RegExp("(\\p{L})['\\u2019](?=\\p{L})", "gu");
+
 function tokenize(line: string): string[] {
   return line
+    .replace(INNER_APOSTROPHE, "$1")
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean)
     .flatMap(splitCamel)
@@ -58,15 +62,43 @@ function foldDiacritics(s: string): string {
   return s.normalize("NFD").replace(COMBINING_MARKS, "");
 }
 
+/**
+ * Letters that have no NFD decomposition, so stripping combining marks leaves
+ * them untouched and the ASCII filter would then delete them outright
+ * ("strasse" must not become "strae"). Lowercase keys; applied after lowering.
+ */
+const SLUG_FOLDS: Record<string, string> = {
+  ß: "ss",
+  æ: "ae",
+  œ: "oe",
+  ø: "o",
+  đ: "d",
+  ð: "d",
+  ł: "l",
+  þ: "th",
+  ı: "i",
+  ħ: "h",
+};
+const SLUG_FOLD_PATTERN = new RegExp(
+  "[\\u00df\\u00e6\\u0153\\u00f8\\u0111\\u00f0\\u0142\\u00fe\\u0131\\u0127]",
+  "g",
+);
+
 function slugify(tokens: string[]): string {
-  return tokens
+  const ascii = tokens
     .map((t) =>
       foldDiacritics(t)
         .toLowerCase()
+        .replace(SLUG_FOLD_PATTERN, (ch) => SLUG_FOLDS[ch] ?? ch)
         .replace(/[^a-z0-9]/g, ""),
     )
     .filter(Boolean)
     .join("-");
+  if (ascii !== "" || tokens.length === 0) return ascii;
+  // Nothing survives as ASCII (Japanese, Cyrillic, Greek): keep the words
+  // themselves. A Unicode slug is valid in a URL (browsers percent-encode it),
+  // and it beats handing back an empty string.
+  return tokens.map((t) => t.toLowerCase()).join("-");
 }
 
 function emptyForms(): Record<Label, string> {
@@ -203,12 +235,19 @@ function titleText(line: string): string {
   const matches = Array.from(line.matchAll(WORD_IN_TEXT));
   const last = matches.length - 1;
   let index = -1;
-  return line.replace(WORD_IN_TEXT, (word) => {
+  return line.replace(WORD_IN_TEXT, (word, offset: number) => {
     index++;
     const lower = word.toLowerCase();
-    if (index !== 0 && index !== last && TITLE_SMALL_WORDS.has(lower)) return lower;
+    // The first word of a subtitle is capitalized like the first word of the title.
+    const afterColon = /:\s*$/.test(line.slice(0, offset));
+    if (index !== 0 && index !== last && !afterColon && TITLE_SMALL_WORDS.has(lower)) return lower;
     // An all caps word in mixed case text is an acronym; leave it alone.
     if (isAcronym(word) && line !== line.toUpperCase()) return word;
+    // Interior capitals are deliberate (parseHTTPResponse, iPhone, McDonald):
+    // raise the first letter and keep the rest as written.
+    if (/\p{Lu}/u.test(word.slice(1)) && /\p{Ll}/u.test(word)) {
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    }
     return lower.charAt(0).toUpperCase() + lower.slice(1);
   });
 }

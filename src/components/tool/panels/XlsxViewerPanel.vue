@@ -195,11 +195,19 @@ const columns = computed<string[]>(() => {
   return Array.from({ length: active.colCount }, (_, i) => mod.columnLetter(i));
 });
 
+/** Which row holds the column names: past any merged title rows at the top. */
+const headerIndex = computed<number>(() => {
+  const mod = logic.value;
+  const active = sheet.value;
+  if (!mod || !active) return 0;
+  return mod.headerRowIndex(active.rows, active.merges);
+});
+
 /** The header row's text, when the first row is being read as column names. */
 const headerCells = computed<string[]>(() => {
   const active = sheet.value;
   if (!useHeader.value || !active || active.rows.length === 0) return [];
-  return active.rows[0] ?? [];
+  return active.rows[headerIndex.value] ?? [];
 });
 
 /**
@@ -210,7 +218,8 @@ const headerCells = computed<string[]>(() => {
 const bodyRows = computed<{ n: number; cells: string[] }[]>(() => {
   const active = sheet.value;
   if (!active) return [];
-  const offset = useHeader.value && active.rows.length > 0 ? 1 : 0;
+  // Title rows above the header are held out with it: they are not data.
+  const offset = useHeader.value && active.rows.length > 0 ? headerIndex.value + 1 : 0;
   return active.rows.slice(offset).map((cells, i) => ({ n: i + offset + 1, cells }));
 });
 
@@ -485,7 +494,13 @@ function markdownText(): string {
               :model-value="useHeader"
               @update:model-value="(v) => (useHeader = Boolean(v))"
             />
-            <Label for="xlsx-header" class="text-xs">First row is a header</Label>
+            <Label for="xlsx-header" class="text-xs">
+              {{
+                headerIndex > 0
+                  ? `Row ${headerIndex + 1} is the header (title above it skipped)`
+                  : "First row is a header"
+              }}
+            </Label>
           </div>
         </div>
 

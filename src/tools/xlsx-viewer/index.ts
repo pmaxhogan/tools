@@ -54,6 +54,31 @@ export interface MergeRange {
   endCol: number;
 }
 
+/**
+ * Zero based index of the row to read as column names.
+ *
+ * A sheet often opens with a title merged across the columns ("Quarterly
+ * orders" over A1:F1) and puts the real column names on the next row. Reading
+ * the title as the header names every column after its letter and pushes the
+ * real names into the data. A leading row counts as a title when one merge
+ * lies entirely on it, spans at least two columns, and the row has at most one
+ * filled cell. At most three such rows are skipped, and a sheet that is all
+ * titles keeps row 0.
+ */
+export function headerRowIndex(rows: string[][], merges: MergeRange[]): number {
+  let index = 0;
+  while (index < 3 && index + 1 < rows.length) {
+    const row = rows[index] ?? [];
+    const filled = row.filter((cell) => String(cell ?? "").trim() !== "").length;
+    const titled = merges.some(
+      (m) => m.startRow === index && m.endRow === index && m.endCol - m.startCol >= 1,
+    );
+    if (!titled || filled > 1) break;
+    index += 1;
+  }
+  return index;
+}
+
 export interface WorkbookSheet {
   name: string;
   /** Position in the workbook's own tab order, zero based. */

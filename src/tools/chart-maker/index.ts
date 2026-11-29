@@ -296,7 +296,42 @@ function takeTitle(lines: string[]): string | undefined {
  * Parse CSV or TSV into the chart shape. Papa auto-detects the delimiter, so
  * comma, tab, semicolon and pipe files all work with no setup step.
  */
+/** A data column holding cells that are text, not numbers. */
+export interface SkippedColumn {
+  column: string;
+  count: number;
+}
+
 export function parseChartData(text: string): ChartData {
+  return parseDetailed(text).data;
+}
+
+/**
+ * Cells that hold text where a number was expected, per column. Those cells
+ * are left out of the chart (a gap or a missing bar), so the panel says so
+ * instead of drawing a chart that silently disagrees with the data. Empty
+ * cells are not counted: a blank is a deliberate gap. Returns an empty list
+ * for input that does not parse at all, since that already raises an error.
+ */
+export function unreadableCells(text: string): SkippedColumn[] {
+  try {
+    return parseDetailed(text).skipped;
+  } catch {
+    return [];
+  }
+}
+
+/** One sentence for the list above, or null when every cell was read. */
+export function describeUnreadable(skipped: SkippedColumn[]): string | null {
+  if (skipped.length === 0) return null;
+  const parts = skipped.map(
+    (s) => `${formatNumber(s.count)} ${s.count === 1 ? "value" : "values"} in ${s.column}`,
+  );
+  const total = skipped.reduce((sum, s) => sum + s.count, 0);
+  return `${parts.join(", ")} ${total === 1 ? "is" : "are"} not a number and ${total === 1 ? "was" : "were"} left out of the chart.`;
+}
+
+function parseDetailed(text: string): { data: ChartData; skipped: SkippedColumn[] } {
   const raw = typeof text === "string" ? text : "";
   if (raw.trim() === "") {
     throw new ToolError(
@@ -366,10 +401,19 @@ export function parseChartData(text: string): ChartData {
   const labels = body.map((row, i) => (width === 1 ? String(i + 1) : String(row[0] ?? "").trim()));
 
   const series: ChartSeries[] = [];
+  const skipped: SkippedColumn[] = [];
   for (let col = valueStart; col < width; col++) {
     const fallback = `Series ${col - valueStart + 1}`;
     const name = hasHeader ? String(headerRow[col] ?? "").trim() || fallback : fallback;
-    series.push({ name, values: body.map((row) => parseNumber(String(row[col] ?? ""))) });
+    let unread = 0;
+    const values = body.map((row) => {
+      const raw = String(row[col] ?? "");
+      const value = parseNumber(raw);
+      if (value === null && raw.trim() !== "") unread += 1;
+      return value;
+    });
+    series.push({ name, values });
+    if (unread > 0) skipped.push({ column: name, count: unread });
   }
 
   if (!series.some((s) => s.values.some((v) => v !== null))) {
@@ -380,7 +424,7 @@ export function parseChartData(text: string): ChartData {
     );
   }
 
-  return title ? { title, labels, series } : { labels, series };
+  return { data: title ? { title, labels, series } : { labels, series }, skipped };
 }
 
 /* ----------------------------------------------------------- axis ticks -- */
@@ -487,7 +531,9 @@ function resolveChoice(
   fallback: string,
 ): string {
   if (value === undefined || value === null || value === "") return fallback;
-  const key = String(value).toLowerCase().replace(/[^a-z]/g, "");
+  const key = String(value)
+    .toLowerCase()
+    .replace(/[^a-z]/g, "");
   const hit = aliases[key];
   if (!hit) {
     throw new ToolError(

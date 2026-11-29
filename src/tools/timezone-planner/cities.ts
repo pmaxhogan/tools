@@ -298,3 +298,18 @@ export const PLACE_COUNT = INDEX.size;
 export function allPlaces(): CityEntry[] {
   return [...INDEX.values()];
 }
+
+/**
+ * Every name and alias in the table, lower cased and grouped by zone, so a
+ * picker can offer "nyc" or "stl" as search words for the zone they sit in.
+ */
+export function aliasesByZone(): Map<string, string[]> {
+  const out = new Map<string, Set<string>>();
+  for (const row of RAW) {
+    const [zone, ...names] = row;
+    let set = out.get(zone);
+    if (!set) out.set(zone, (set = new Set()));
+    for (const name of names) set.add(name.toLowerCase());
+  }
+  return new Map([...out].map(([zone, set]) => [zone, [...set]]));
+}

@@ -298,6 +298,71 @@ const selectedStyle = computed<Record<string, string>>(() => {
 
 function select(el: Element): void {
   symbol.value = el.symbol;
+  rovingSymbol.value = el.symbol;
+}
+
+/* ------------------------------------------------------------------ *
+ * arrow keys in the grid
+ * ------------------------------------------------------------------ */
+
+/**
+ * The one cell in the tab order (a roving tabindex). Without it the grid is
+ * 118 tab stops; with it Tab enters the table once and the arrows walk it by
+ * its geometry. Focus moves on its own: Enter or Space selects, as on any
+ * button.
+ */
+const rovingSymbol = ref(DEFAULTS.symbol!);
+const gridEl = ref<HTMLElement | null>(null);
+
+watch(symbol, (value) => {
+  rovingSymbol.value = value;
+});
+
+const rovingTarget = computed(() =>
+  elementCells.value.some((c) => c.element.symbol === rovingSymbol.value)
+    ? rovingSymbol.value
+    : (elementCells.value[0]?.element.symbol ?? ""),
+);
+
+function neighbor(from: ElementCell, dx: number, dy: number): ElementCell | null {
+  let best: ElementCell | null = null;
+  let bestScore = Infinity;
+  for (const cell of elementCells.value) {
+    const along = dx !== 0 ? (cell.x - from.x) * dx : (cell.y - from.y) * dy;
+    const across = dx !== 0 ? Math.abs(cell.y - from.y) : Math.abs(cell.x - from.x);
+    if (along <= 0) continue;
+    // Sideways moves stay on the row; vertical ones may slide to the nearest
+    // column, which is how the gap above the f block gets crossed.
+    if (dx !== 0 && across !== 0) continue;
+    const score = dx !== 0 ? along : across * 100 + along;
+    if (score < bestScore) {
+      best = cell;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function onGridKeydown(event: KeyboardEvent, cell: ElementCell): void {
+  let next: ElementCell | null;
+  if (event.key === "ArrowRight") next = neighbor(cell, 1, 0);
+  else if (event.key === "ArrowLeft") next = neighbor(cell, -1, 0);
+  else if (event.key === "ArrowDown") next = neighbor(cell, 0, 1);
+  else if (event.key === "ArrowUp") next = neighbor(cell, 0, -1);
+  else if (event.key === "Home") {
+    next = elementCells.value
+      .filter((c) => c.y === cell.y)
+      .reduce((a, b) => (b.x < a.x ? b : a), cell);
+  } else if (event.key === "End") {
+    next = elementCells.value
+      .filter((c) => c.y === cell.y)
+      .reduce((a, b) => (b.x > a.x ? b : a), cell);
+  } else return;
+  event.preventDefault();
+  if (!next || next === cell) return;
+  rovingSymbol.value = next.element.symbol;
+  const target = gridEl.value?.querySelector<HTMLElement>(`[data-symbol="${next.element.symbol}"]`);
+  target?.focus();
 }
 
 /* ------------------------------------------------------------------ *
@@ -387,7 +452,13 @@ onMounted(() => {
 
       <!-- Wider than the box: it scrolls in here, never on the page. -->
       <div class="-mx-1 overflow-x-auto px-1 pb-1">
-        <div class="grid w-full gap-[3px]" :style="gridStyle">
+        <div
+          ref="gridEl"
+          class="grid w-full gap-[3px]"
+          :style="gridStyle"
+          role="group"
+          aria-label="Periodic table. Use the arrow keys to move between elements."
+        >
           <button
             v-for="cell in elementCells"
             :key="cell.element.atomicNumber"
@@ -395,6 +466,8 @@ onMounted(() => {
             :aria-pressed="cell.element.symbol === symbol"
             :aria-label="`${cell.element.name}, element ${cell.element.atomicNumber}`"
             :title="cellTitle(cell.element)"
+            :data-symbol="cell.element.symbol"
+            :tabindex="cell.element.symbol === rovingTarget ? 0 : -1"
             class="relative flex aspect-square flex-col items-center justify-center rounded-[6px] border border-transparent transition-[box-shadow,transform] duration-[120ms] outline-none hover:ring-2 hover:ring-[color:var(--brand-hairline)] focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
             :class="[
               isUnpainted(cell.element) ? 'bg-secondary text-muted-foreground' : '',
@@ -403,6 +476,8 @@ onMounted(() => {
                 : '',
             ]"
             :style="cellStyle(cell)"
+            @keydown="onGridKeydown($event, cell)"
+            @focus="rovingSymbol = cell.element.symbol"
             @click="select(cell.element)"
           >
             <span class="absolute top-0.5 left-1 text-[9px] leading-none opacity-70 tabular-nums">

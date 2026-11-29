@@ -77,7 +77,7 @@ function parseJson(text: string): unknown {
 
 function parseYaml(text: string): unknown {
   try {
-    return YAML.parse(text);
+    return YAML.parse(text, { logLevel: "error" });
   } catch (err) {
     throw new ToolError(
       "invalid-yaml",
@@ -203,7 +203,7 @@ function detect(text: string, csvHeader: boolean): Detected {
   }
 
   try {
-    const value = YAML.parse(text);
+    const value = YAML.parse(text, { logLevel: "error" });
     if (value !== null && value !== undefined && typeof value !== "string") {
       return { format: "yaml", value };
     }
@@ -288,7 +288,12 @@ function toJson(value: unknown, indent: number): string {
 function toYaml(value: unknown, indent: number): string {
   // The yaml package rejects an indent of 0, and "0 means minified" is a
   // JSON-only idea anyway, so fall back to the default width of 2.
-  return YAML.stringify(value, { indent: indent > 0 ? indent : 2 });
+  // Written against the YAML 1.1 rules on purpose. Under 1.2 the strings "yes",
+  // "on", "2024-01-02", "12:30:00", and "1_000" are plain scalars and need no
+  // quotes, but most parsers in the wild (PyYAML, Ruby, go-yaml v2, Ansible)
+  // are 1.1 and would read them back as a boolean, a date, or a number. Quoting
+  // them is valid in both versions, so the document round-trips everywhere.
+  return YAML.stringify(value, { indent: indent > 0 ? indent : 2, version: "1.1" });
 }
 
 /** One CSV cell. Anything still structured after flattening becomes inline JSON. */
@@ -460,7 +465,18 @@ function hasNestedCells(value: unknown): boolean {
 const COMMENT_LINE = /^\s*#|\s#\s/m;
 const YAML_ANCHOR = /(^|[\s[,:-])[&*][A-Za-z0-9_-]+/m;
 const LEADING_ZERO_CELL = /(^|[,;\t|])"?0\d+"?(?=$|[,;\t|\r])/m;
-const HUGE_INTEGER = /(^|[^\d.eE"\w])-?\d{17,}(?![\d.eE])/;
+const LONG_INTEGER = /(^|[^\d.eE"\w+-])(-?\d{16,})(?![\d.eE])/g;
+const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+
+/** True when the JSON text holds a bare integer too large for a double to hold exactly. */
+function hasUnsafeInteger(text: string): boolean {
+  for (const match of text.matchAll(LONG_INTEGER)) {
+    const digits = match[2]!;
+    const magnitude = BigInt(digits.startsWith("-") ? digits.slice(1) : digits);
+    if (magnitude > MAX_SAFE) return true;
+  }
+  return false;
+}
 
 /**
  * Plain language notes about what a conversion could not carry across. Every
@@ -486,8 +502,12 @@ export function lossNotes(
   if (from === "csv" && LEADING_ZERO_CELL.test(text)) {
     notes.push("Cells such as 007 are read as numbers, so their leading zeros are dropped.");
   }
-  if (from === "json" && HUGE_INTEGER.test(text)) {
-    notes.push("Integers beyond 2^53 lose precision when parsed.");
+  if (from === "json" && hasUnsafeInteger(text)) {
+    notes.push(
+      to === "toml"
+        ? "Integers beyond 2^53 lose precision when parsed, and TOML writes them as floats. Quote them in the source to keep every digit."
+        : "Integers beyond 2^53 lose precision when parsed. Quote them in the source to keep every digit.",
+    );
   }
   if (to === "toml") {
     if (!isPlainObject(parsed)) {
@@ -564,7 +584,7 @@ export function errorPosition(
         JSON.parse(source);
         return null;
       case "yaml":
-        YAML.parse(source);
+        YAML.parse(source, { logLevel: "error" });
         return null;
       case "toml":
         TOML.parse(source);

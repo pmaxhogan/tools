@@ -65,9 +65,6 @@ defineProps<{ meta: ToolMeta }>();
 const EXAMPLE_TEXT = "The quick brown fox jumps over the lazy dog";
 const EXAMPLE_EXPECTED = "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592";
 
-/** src/lib/fragment.ts leaves a longer input out of the URL; mirrored here for the note. */
-const FRAGMENT_TEXT_LIMIT = 2000;
-
 const ENCODING_OPTIONS = [
   { value: "hex", label: "hex" },
   { value: "HEX", label: "HEX" },
@@ -254,10 +251,24 @@ async function runJob(job: FileJob): Promise<void> {
   }
 }
 
+/** Identity of a picked file, as far as the browser lets a page tell. */
+function fileKey(file: File): string {
+  return [file.webkitRelativePath || file.name, file.size, file.lastModified].join("|");
+}
+
 function onFiles(files: File[]): void {
   if (files.length === 0) return;
   if (exampleActive.value) clearExample();
-  const added = files.map((file) =>
+  // The same file picked or dropped twice is one file, not two rows.
+  const seen = new Set(jobs.value.map((job) => fileKey(job.file)));
+  const fresh = files.filter((file) => {
+    const key = fileKey(file);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  if (fresh.length === 0) return;
+  const added = fresh.map((file) =>
     shallowReactive<FileJob>({
       id: nextJobId++,
       file,
@@ -369,6 +380,16 @@ function rowsFor(digests: Record<string, Uint8Array>, source: string | undefined
   });
 }
 
+/**
+ * Stands in for a digest that is not computed yet (the server render, and the
+ * first moment after mount) with invisible text of the same length, so the
+ * card does not grow when the real value lands.
+ */
+function placeholderFor(id: string): string {
+  const bytes = getAlgorithm(id)?.bytes ?? 32;
+  return "0".repeat(encoding.value === "base64" ? Math.ceil(bytes / 3) * 4 : bytes * 2);
+}
+
 const textRows = computed(() => rowsFor(textDigests.value, undefined));
 
 function rowsText(rows: ResultRow[]): string {
@@ -390,18 +411,34 @@ const matchSummary = computed(() => {
   return `Match: ${names.join(", ")}`;
 });
 
+/** "A", "A or B", "A, B, or C". */
+function listWords(items: string[], joiner: "or" | "and"): string {
+  if (items.length <= 2) return items.join(` ${joiner} `);
+  return `${items.slice(0, -1).join(", ")}, ${joiner} ${items.at(-1)}`;
+}
+
 const mismatchText = computed(() => {
   const result = comparison.value;
   if (result.status !== "mismatch") return "";
   if (result.likely.length === 0) {
     return "No match. The length of this value does not fit any algorithm offered here.";
   }
-  const likely = result.likely.map((a) => a.label).join(" or ");
+  const likely = listWords(
+    result.likely.map((a) => a.label),
+    "or",
+  );
   if (result.compared.length === 0) {
-    return `Not compared yet. By its length this looks like ${likely}, which is not turned on.`;
+    const verb = result.likely.length === 1 ? "is" : "are";
+    return `Not compared yet. By its length this looks like ${likely}, which ${verb} not turned on.`;
   }
-  const compared = result.compared.map((a) => a.label).join(" and ");
-  return `No match. By its length this looks like ${likely}, and the ${compared} computed here is different.`;
+  if (result.compared.length === 1) {
+    return `No match. By its length this looks like ${likely}, and the ${result.compared[0]!.label} computed here is different.`;
+  }
+  const compared = listWords(
+    result.compared.map((a) => a.label),
+    "and",
+  );
+  return `No match. By its length this looks like ${likely}, and the ${compared} digests computed here are all different.`;
 });
 
 /** Algorithms a miss could still match, offered as one click buttons. */
@@ -480,8 +517,11 @@ function syncFragment(): void {
   if (algorithms) opts.a = algorithms;
   if (encoding.value !== "hex") opts.e = encoding.value;
   if (expected.value.trim()) opts.v = expected.value.trim();
-  // File bytes are never shareable state, so in file mode no input is written.
-  writeFragment({ input: fileMode.value ? undefined : text.value, opts });
+  // The text is deliberately not written. People paste passwords and API keys
+  // into a hasher, and the address bar is browser history. Settings and the
+  // (public) expected hash still round trip, and a link that carries `i` is
+  // still read on load.
+  writeFragment({ opts });
 }
 
 function scheduleFragment(): void {
@@ -489,12 +529,14 @@ function scheduleFragment(): void {
   fragmentTimer = setTimeout(syncFragment, 200);
 }
 
-const textTooLongToShare = computed(
-  () => !fileMode.value && text.value.length > FRAGMENT_TEXT_LIMIT,
-);
-
 watch(text, (value) => {
-  if (exampleActive.value && value !== EXAMPLE_TEXT) exampleActive.value = false;
+  if (exampleActive.value && value !== EXAMPLE_TEXT) {
+    exampleActive.value = false;
+    // The example's compare value belongs to the example text. Left behind, it
+    // would greet the visitor's own text with a red "No match". exampleActive
+    // is only still true here when the compare box was never touched.
+    if (expected.value === EXAMPLE_EXPECTED) expected.value = "";
+  }
   scheduleTextHash();
   scheduleFragment();
 });
@@ -508,7 +550,6 @@ watch(selected, () => {
   scheduleFragment();
 });
 watch(encoding, scheduleFragment);
-watch(fileMode, scheduleFragment);
 
 onMounted(() => {
   const frag = readFragment();
@@ -604,9 +645,7 @@ const textStats = computed(() => {
           />
           <p class="px-3 pb-2 text-xs text-muted-foreground tabular-nums" @click.stop>
             {{ textStats }}
-            <span v-if="textTooLongToShare">
-              (text over 2,000 characters is left out of the share link)
-            </span>
+            <span v-if="text !== ''">(kept out of the address bar and share link)</span>
           </p>
         </template>
         <p v-else class="px-3 pt-1 pb-3 text-xs text-muted-foreground" @click.stop>
@@ -689,9 +728,15 @@ const textStats = computed(() => {
       </div>
     </div>
 
-    <div id="hash-compare-status" aria-live="polite" class="empty:hidden">
+    <div id="hash-compare-status" aria-live="polite">
       <div
-        v-if="comparison.status === 'match'"
+        v-if="comparison.status === 'empty'"
+        class="rounded-[10px] border border-transparent bg-secondary/60 px-3 py-2 text-sm text-muted-foreground"
+      >
+        Paste a published hash above to check it against every digest below.
+      </div>
+      <div
+        v-else-if="comparison.status === 'match'"
         class="flex items-center gap-2 rounded-[10px] border border-[color:var(--positive)]/40 bg-[color:var(--positive)]/10 px-3 py-2 text-sm font-medium text-[color:var(--positive)]"
       >
         <Check class="size-4 shrink-0" aria-hidden="true" />
@@ -773,12 +818,17 @@ const textStats = computed(() => {
           <code
             class="min-w-0 font-mono text-sm break-all select-all"
             :class="row.matched ? 'text-[color:var(--positive)]' : ''"
-            >{{ row.value ?? "..." }}</code
+            ><span v-if="row.value === null" class="invisible" aria-hidden="true">{{
+              placeholderFor(row.id)
+            }}</span
+            ><template v-else>{{ row.value }}</template></code
           >
+          <!-- Always rendered so the row keeps its height before the digest lands. -->
           <CopyButton
-            v-if="row.value !== null"
             class="self-end sm:self-start"
-            :text="row.value"
+            :class="row.value === null ? 'invisible' : ''"
+            :disabled="row.value === null"
+            :text="row.value ?? ''"
             :aria-label="`Copy ${row.label}`"
           />
         </li>
@@ -822,6 +872,7 @@ const textStats = computed(() => {
               v-if="job.status === 'done'"
               :text="rowsText(rowsFor(job.digests, job.name))"
               label="Copy all"
+              :aria-label="`Copy all digests of ${job.name}`"
             />
             <button
               type="button"

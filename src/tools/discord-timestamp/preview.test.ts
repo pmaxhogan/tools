@@ -121,3 +121,24 @@ describe("toLocalInput", () => {
     expect(toLocalInput(T, 330)).toBe("2026-08-07T02:30:05");
   });
 });
+
+describe("regressions from browser QA", () => {
+  it("never writes 1 days", () => {
+    const H = 3_600_000;
+    expect(relativeText(T + 35 * H, T)).toBe("in a day");
+    expect(relativeText(T + 35.6 * H, T)).toBe("in 2 days");
+    expect(relativeText(T + 36 * H, T)).toBe("in 2 days");
+    expect(relativeText(T - 35.9 * H, T)).toBe("2 days ago");
+    for (let h = 20; h < 60; h += 0.25) {
+      expect(relativeText(T + h * H, T)).not.toContain(" 1 ");
+    }
+  });
+
+  it("keeps the leading zero on a 24 hour clock", () => {
+    const early = Date.UTC(2025, 7, 6, 23, 0, 0); // 04:30 in Kolkata
+    expect(previewStyle("t", early, early, "en-GB", "Asia/Kolkata")).toBe("04:30");
+    expect(previewStyle("T", early, early, "en-GB", "Asia/Kolkata")).toBe("04:30:00");
+    expect(previewStyle("f", early, early, "en-GB", "Asia/Kolkata")).toContain("04:30");
+    expect(previewStyle("t", early, early, "en-US", "Asia/Kolkata")).toBe("4:30 AM");
+  });
+});

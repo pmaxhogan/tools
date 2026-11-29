@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
-import { Check, X } from "lucide-vue-next";
+import { Check, Sparkles, X } from "lucide-vue-next";
 import type { SelectOptionSpec, ToolMeta } from "@/tools/types";
 import {
   FORMATS,
@@ -421,8 +421,52 @@ function onImageLoad() {
   drawBoxes();
 }
 
+/**
+ * The picker's accept filter and the MIME check above both pass a file with
+ * no type at all, so the real test is whether the browser can decode it. A
+ * file that cannot be drawn is dropped here, before the engine is ever asked.
+ */
+function onImageError() {
+  const name = fileName.value || "That file";
+  clearImage();
+  error.value = {
+    message: name + " could not be decoded as an image, so there is nothing to recognize.",
+    fix: "Drop a PNG, JPEG, WebP, GIF, or BMP. For a PDF, export the page as an image first.",
+  };
+}
+
 function onFiles(files: File[]) {
   acceptFile(files[0]);
+}
+
+const SAMPLE_LINES = [
+  "Meeting notes, January 15",
+  "1. Ship the new invoice template by Friday.",
+  "2. Call the printer about the 250 flyers.",
+  "3. Total due: $1,482.50 (net 30).",
+];
+
+/**
+ * Draws a few lines of text onto a canvas and loads that as the image, so the
+ * tool can be tried without a screenshot at hand. Made in this tab, not fetched.
+ */
+function loadSample() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 900;
+  canvas.height = 360;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#111111";
+  ctx.textBaseline = "top";
+  SAMPLE_LINES.forEach((line, i) => {
+    ctx.font = i === 0 ? "bold 40px Georgia, serif" : "32px Georgia, serif";
+    ctx.fillText(line, 40, 40 + i * 72);
+  });
+  canvas.toBlob((blob) => {
+    if (blob) acceptFile(new File([blob], "sample-text.png", { type: "image/png" }));
+  }, "image/png");
 }
 
 function clearImage() {
@@ -491,7 +535,13 @@ onUnmounted(() => {
           <span class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase">
             Image
           </span>
-          <Button variant="ghost" size="sm" @click="open"> Open file… </Button>
+          <span class="flex items-center gap-1">
+            <Button v-if="!hasImage" variant="ghost" size="sm" @click.stop="loadSample">
+              <Sparkles class="size-3.5" aria-hidden="true" />
+              Load sample
+            </Button>
+            <Button variant="ghost" size="sm" @click="open"> Open file… </Button>
+          </span>
         </div>
 
         <div v-if="hasImage" class="px-3 pt-2 pb-3">
@@ -660,6 +710,7 @@ onUnmounted(() => {
           draggable="false"
           class="block h-auto max-h-[380px] w-auto max-w-full rounded-[10px] select-none"
           @load="onImageLoad"
+          @error="onImageError"
         />
         <canvas
           ref="overlayEl"

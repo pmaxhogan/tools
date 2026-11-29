@@ -44,6 +44,8 @@ const props = withDefaults(
     paste?: boolean;
     /** Start with soft wrapping on (prose-like content). */
     wrapDefault?: boolean;
+    /** Accessible name of the region a caller's own body renders in. Defaults to `label`. */
+    bodyLabel?: string;
     /** Hide the Copy and Download buttons (a pane whose slot shows a preview). */
     hideActions?: boolean;
   }>(),
@@ -57,6 +59,7 @@ const props = withDefaults(
     exampleActive: false,
     paste: true,
     wrapDefault: false,
+    bodyLabel: undefined,
     hideActions: false,
   },
 );
@@ -182,7 +185,7 @@ defineExpose({ jumpTo, focus });
   >
     <template #default="slotProps">
       <div
-        class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pt-2"
+        class="flex min-h-10 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pt-2"
         @click.stop
       >
         <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -221,6 +224,7 @@ defineExpose({ jumpTo, focus });
             variant="ghost"
             size="sm"
             :aria-pressed="wrap"
+            :aria-label="`Wrap ${label}`"
             :class="wrap ? 'bg-accent' : ''"
             @click="wrap = !wrap"
           >
@@ -235,12 +239,18 @@ defineExpose({ jumpTo, focus });
             Open file...
           </Button>
           <template v-if="!hideActions">
-            <CopyButton :text="modelValue" label="Copy" :disabled="!modelValue" />
+            <CopyButton
+              :text="modelValue"
+              label="Copy"
+              :aria-label="`Copy ${label}`"
+              :disabled="!modelValue"
+            />
             <Button
               v-if="filename"
               variant="ghost"
               size="sm"
               :disabled="!modelValue"
+              :aria-label="`Download ${label}`"
               @click="download"
             >
               Download
@@ -250,7 +260,15 @@ defineExpose({ jumpTo, focus });
       </div>
 
       <!-- A caller's own body (a rendered preview) replaces the text box. -->
-      <div v-if="slots.default" class="h-72 overflow-auto px-3 py-2 lg:h-[26rem]" @click.stop>
+      <div
+        v-if="slots.default"
+        class="h-72 overflow-auto rounded-b-[10px] px-3 py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 lg:h-[26rem]"
+        tabindex="0"
+        role="region"
+        :aria-label="bodyLabel ?? label"
+        data-testid="code-pane-body"
+        @click.stop
+      >
         <slot />
       </div>
 

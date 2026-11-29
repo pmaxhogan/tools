@@ -19,6 +19,7 @@ import {
   parseParts,
   parseWall,
   shift,
+  wholeCalendarParts,
   wallIn,
   type Parts,
 } from "@/tools/duration-calculator/dates";
@@ -57,6 +58,8 @@ const DIRECTIONS = [
 
 const mode = ref<Mode>("between");
 const ready = ref(false);
+/** Whether the visitor's locale writes times as 9:00 PM, like the pickers do. */
+const hour12 = ref(false);
 const localZone = ref("UTC");
 const supported = ref<string[]>([]);
 
@@ -97,9 +100,14 @@ const span = computed(() => {
   const a = parseWall(startText.value);
   const b = parseWall(endText.value);
   if (!a || !b) return null;
-  const aMs = instantOf(startZone.value, a);
-  const bMs = instantOf(endZone.value, b);
-  return { aMs, bMs, result: between(aMs, bMs, startZone.value, holidays.value) };
+  try {
+    const aMs = instantOf(startZone.value, a);
+    const bMs = instantOf(endZone.value, b);
+    if (!Number.isFinite(aMs) || !Number.isFinite(bMs)) return null;
+    return { aMs, bMs, result: between(aMs, bMs, startZone.value, holidays.value) };
+  } catch {
+    return null;
+  }
 });
 
 const spanHeadline = computed(() => {
@@ -153,32 +161,71 @@ const PART_FIELDS: { key: keyof Parts; label: string }[] = [
   { key: "seconds", label: "Seconds" },
 ];
 
+/** Bumped to redraw the part fields when a typed value is refused. */
+const partsKey = ref(0);
+/** A one line explanation of the last refused or adjusted entry. */
+const partNote = ref("");
+
+const WHOLE_ONLY: ReadonlySet<keyof Parts> = new Set(["years", "months"]);
+
 function onPart(key: keyof Parts, raw: string | number): void {
   const n = raw === "" ? 0 : Number(raw);
-  if (!Number.isFinite(n) || n < 0) return;
-  parts.value = { ...parts.value, [key]: n };
+  if (!Number.isFinite(n)) return;
+  if (n < 0) {
+    // The field keeps showing what was typed unless it is redrawn.
+    partNote.value = "Durations are positive here. Switch to Subtract to go back in time.";
+    partsKey.value++;
+    return;
+  }
+  if (WHOLE_ONLY.has(key) && !Number.isInteger(n)) {
+    partNote.value =
+      "Years and months move the calendar in whole steps, so the fraction was dropped. Use days for part of a month.";
+    parts.value = { ...parts.value, [key]: Math.trunc(n) };
+    partsKey.value++;
+  } else {
+    partNote.value = "";
+    parts.value = { ...parts.value, [key]: n };
+  }
   typed.value = "";
 }
 
 const typedInvalid = computed(() => typed.value.trim() !== "" && parseParts(typed.value) === null);
+const typedNegative = computed(() => typedInvalid.value && /^\s*-/.test(typed.value));
+
+function applyParts(next: Parts): void {
+  const whole = wholeCalendarParts(next);
+  partNote.value =
+    whole.years !== next.years || whole.months !== next.months
+      ? "Years and months move the calendar in whole steps, so the fraction was dropped. Use days for part of a month."
+      : "";
+  parts.value = whole;
+}
 
 watch(typed, (value) => {
   const parsed = parseParts(value);
-  if (parsed) parts.value = parsed;
+  if (parsed) applyParts(parsed);
 });
 
 function clearParts(): void {
   parts.value = { ...ZERO_PARTS };
   typed.value = "";
+  partNote.value = "";
 }
+
+const baseValid = computed(() => parseWall(baseText.value) !== null);
 
 const shifted = computed(() => {
   const base = parseWall(baseText.value);
   if (!base) return null;
-  const startMs = instantOf(baseZone.value, base);
-  const ms = shift(startMs, baseZone.value, parts.value, direction.value === "add" ? 1 : -1);
-  if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return null;
-  return { startMs, ms };
+  // Never let a bad value throw out of a computed: that unmounts the panel.
+  try {
+    const startMs = instantOf(baseZone.value, base);
+    const ms = shift(startMs, baseZone.value, parts.value, direction.value === "add" ? 1 : -1);
+    if (!Number.isFinite(startMs) || !Number.isFinite(ms)) return null;
+    return { startMs, ms };
+  } catch {
+    return null;
+  }
 });
 
 const shiftRows = computed<Record<string, string>>(() => {
@@ -295,7 +342,13 @@ onMounted(() => {
   baseText.value = o.s && parseWall(o.s) ? o.s : formatWall(wallIn(baseZone.value, now));
   if (o.hol) holidayText.value = parseHolidays(o.hol).join("\n");
   if (o.dir === "sub") direction.value = "sub";
-  parts.value = (o.dur && parseParts(o.dur)) || { ...ZERO_PARTS, days: 30 };
+  parts.value = wholeCalendarParts((o.dur && parseParts(o.dur)) || { ...ZERO_PARTS, days: 30 });
+  try {
+    hour12.value =
+      new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12 === true;
+  } catch {
+    hour12.value = false;
+  }
 
   if (o.mode === "between" || o.mode === "shift" || o.mode === "sum") {
     mode.value = o.mode;
@@ -310,7 +363,11 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-5 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] sm:p-6">
+  <!-- The min height is the panel's mounted size, held from the first paint
+       so the page below does not jump when the results arrive. -->
+  <div
+    class="flex min-h-[640px] flex-col gap-5 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] sm:min-h-[600px] sm:p-6"
+  >
     <Segmented
       :model-value="mode"
       :options="MODES"
@@ -393,6 +450,11 @@ onMounted(() => {
           Years, months, days and business days are read on the {{ startZone }} clock; the totals
           are exact elapsed time.
         </p>
+        <p v-if="span.result.clockShiftMinutes !== 0" class="text-xs text-muted-foreground">
+          Clocks in {{ startZone }} change by {{ Math.abs(span.result.clockShiftMinutes) }} minutes
+          inside this range, so the calendar breakdown above and the exact totals below differ by
+          that much.
+        </p>
         <KeyValueGrid :record="spanRows" surface="card" />
       </div>
       <EmptyState
@@ -441,7 +503,11 @@ onMounted(() => {
       </div>
 
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-        <div v-for="field in PART_FIELDS" :key="field.key" class="flex flex-col gap-1.5">
+        <div
+          v-for="field in PART_FIELDS"
+          :key="`${field.key}-${partsKey}`"
+          class="flex flex-col gap-1.5"
+        >
           <Label :for="`duration-part-${field.key}`" class="text-xs text-muted-foreground">{{
             field.label
           }}</Label>
@@ -449,14 +515,16 @@ onMounted(() => {
             :id="`duration-part-${field.key}`"
             type="number"
             min="0"
-            step="any"
-            inputmode="decimal"
+            :step="WHOLE_ONLY.has(field.key) ? 1 : 'any'"
+            :inputmode="WHOLE_ONLY.has(field.key) ? 'numeric' : 'decimal'"
             class="h-8 tabular-nums"
             :model-value="parts[field.key]"
             @update:model-value="onPart(field.key, $event)"
           />
         </div>
       </div>
+
+      <p v-if="partNote" class="text-xs text-muted-foreground" role="status">{{ partNote }}</p>
 
       <div class="flex flex-col gap-1.5">
         <Label for="duration-typed" class="text-xs text-muted-foreground"
@@ -473,7 +541,11 @@ onMounted(() => {
           :aria-invalid="typedInvalid ? 'true' : undefined"
         />
         <p v-if="typedInvalid" class="text-xs text-destructive" role="alert">
-          That is not a duration this box can read. Try 90m, 2 weeks 3 days, or P1DT2H.
+          {{
+            typedNegative
+              ? "Type the duration without the minus sign and switch to Subtract."
+              : "That is not a duration this box can read. Try 90m, 2 weeks 3 days, or P1DT2H."
+          }}
         </p>
       </div>
 
@@ -486,10 +558,16 @@ onMounted(() => {
           role="status"
           aria-live="polite"
         >
-          {{ describeIn(baseZone, shifted.ms) }}
+          {{ describeIn(baseZone, shifted.ms, hour12) }}
         </p>
         <KeyValueGrid :record="shiftRows" surface="card" />
       </div>
+      <ErrorBanner
+        v-else-if="ready && baseValid"
+        variant="warning"
+        message="That lands outside the range of dates a calendar can represent."
+        hint="Use a smaller duration: anything within about 270,000 years of today works."
+      />
       <EmptyState
         v-else-if="ready"
         title="Pick a start date"

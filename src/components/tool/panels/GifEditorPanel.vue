@@ -200,7 +200,12 @@ function onComplete() {
   }
   const parts = [`${info.width} x ${info.height} px`];
   if (info.fps !== null) parts.push(`${info.fps} fps`);
-  if (info.frames !== null) parts.push(`${info.frames} frames written`);
+  if (info.frames !== null) {
+    parts.push(`${info.frames} ${info.frames === 1 ? "frame" : "frames"} written`);
+    // One frame means the source was a still image (or a one frame GIF), which
+    // is worth saying: the result is a GIF that does not move.
+    if (info.frames === 1) parts.push("the input was a still image, so the result has one frame");
+  }
   sourceInfo.value = parts.join(", ");
 }
 

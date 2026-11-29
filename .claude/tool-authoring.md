@@ -448,7 +448,16 @@ Recipe (meta.ts only, plus copy):
    - `options`: suggested values offered as a completion list; free typing
      still works.
    - `bare: true` (at most one field): the value is written first with no key,
-     for shorthands like "NaCl, C=0.5 M".
+     for shorthands like "NaCl, C=0.5 M". Typing it with its key
+     ("formula=NaCl") lands in the same box.
+   - `visibleWhen`: the same shape as an option's `visibleWhen`, judged against
+     the tool's OPTIONS, e.g. `{ option: "mode", equals: "astable" }`. Use it so
+     a mode-switching tool shows only the boxes for the current mode (see
+     `ohms-law-calculator`, `555-timer-calculator`). A box that holds a value is
+     always shown whatever the condition says, so nothing typed is ever hidden;
+     drop "(X mode only)" hints once a box is conditional.
+   - `placeholder` is shown as "e.g. <placeholder>" in a lighter italic face so
+     it cannot be mistaken for a filled-in value; write just the sample ("12").
 3. Check every `examples[].input` parses fully into fields: any token no field
    claims (a positional value, an unlisted key) is kept, but it forces the raw
    box open with a note. Rewrite such examples into keyed form if the parser

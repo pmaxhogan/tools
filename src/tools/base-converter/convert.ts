@@ -218,6 +218,17 @@ export function bitLength(value: bigint): number {
   return abs === 0n ? 1 : abs.toString(2).length;
 }
 
+/**
+ * Bits a value needs to be stored: the plain bit length for a non-negative
+ * number, and the two's complement size, sign bit included, for a negative one
+ * (so -128 needs 8 and -129 needs 9).
+ */
+export function bitsNeeded(value: bigint): number {
+  if (value >= 0n) return bitLength(value);
+  const inverted = -value - 1n;
+  return inverted === 0n ? 1 : inverted.toString(2).length + 1;
+}
+
 /** Whether a value is representable at a width, as unsigned or as two's complement. */
 export function fitsWidth(value: bigint, bits: number): boolean {
   const b = BigInt(bits);

@@ -45,17 +45,38 @@ const pickerValue = computed(() =>
   ready.value ? toLocalInput(ms.value, localOffset(ms.value)) : "",
 );
 
+/**
+ * Set by every control, so the link is only written once the visitor has
+ * chosen a time: a fresh page stays on "now" when it is reloaded or bookmarked.
+ */
+let userChanged = false;
+
+function choose(next: number): void {
+  if (!Number.isFinite(next) || Math.abs(next) > 8.64e15) return;
+  userChanged = true;
+  ms.value = next;
+}
+
 function onPicker(value: string | number): void {
-  const parsed = new Date(String(value)).getTime();
-  if (Number.isFinite(parsed)) ms.value = parsed;
+  choose(new Date(String(value)).getTime());
 }
 
 function setNow(): void {
-  ms.value = Math.floor(Date.now() / 1000) * 1000;
+  choose(Math.floor(Date.now() / 1000) * 1000);
 }
 
+/**
+ * Hour steps are exact. Day and week steps keep the local clock time, so
+ * "same time tomorrow" stays at the same hour across a daylight saving change.
+ */
 function nudge(minutes: number): void {
-  ms.value += minutes * 60_000;
+  if (Math.abs(minutes) % 1440 !== 0) {
+    choose(ms.value + minutes * 60_000);
+    return;
+  }
+  const local = new Date(ms.value);
+  local.setDate(local.getDate() + minutes / 1440);
+  choose(local.getTime());
 }
 
 const NUDGES = [
@@ -80,8 +101,10 @@ const zoneLabel = computed(() => {
 const rows = computed(() =>
   STYLES.map((style) => ({
     ...style,
-    tag: tagFor(ms.value, style.code),
-    preview: previewStyle(style.code, ms.value, now.value),
+    // Before mount there is no clock or locale to read, so the rows are drawn
+    // with placeholders of the right size and only their text changes.
+    tag: ready.value ? tagFor(ms.value, style.code) : `<t:0000000000:${style.code}>`,
+    preview: ready.value ? previewStyle(style.code, ms.value, now.value) : "...",
   })),
 );
 
@@ -104,7 +127,7 @@ const decodedRows = computed(() => {
 });
 
 function useDecoded(): void {
-  if (decoded.value) ms.value = decoded.value.ms;
+  if (decoded.value) choose(decoded.value.ms);
 }
 
 /* ------------------------------------------------------------------ */
@@ -112,7 +135,7 @@ function useDecoded(): void {
 /* ------------------------------------------------------------------ */
 
 watch(ms, () => {
-  if (!ready.value) return;
+  if (!ready.value || !userChanged) return;
   // Unix seconds, the same form the older single box understood.
   writeFragment({ input: String(seconds.value), opts: {} });
 });
@@ -146,7 +169,7 @@ onUnmounted(() => {
     <!-- the moment -->
     <div class="flex flex-col gap-2">
       <div class="flex flex-wrap items-end gap-3">
-        <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+        <div class="flex min-w-0 flex-1 basis-full flex-col gap-1.5 sm:basis-auto">
           <Label for="discord-when" class="text-xs text-muted-foreground">Date and time</Label>
           <Input
             id="discord-when"
@@ -171,17 +194,14 @@ onUnmounted(() => {
           {{ step.label }}
         </Button>
       </div>
-      <p v-if="ready" class="text-xs text-muted-foreground">
+      <p class="min-h-4 text-xs text-muted-foreground" :class="ready ? undefined : 'invisible'">
         Your time zone: {{ zoneLabel }}. Unix seconds:
         <span class="font-mono tabular-nums">{{ seconds }}</span>
       </p>
     </div>
 
     <!-- every style -->
-    <div
-      v-if="ready"
-      class="flex flex-col rounded-[10px] bg-secondary p-2 shadow-[var(--sh-inset)]"
-    >
+    <div class="flex flex-col rounded-[10px] bg-secondary p-2 shadow-[var(--sh-inset)]">
       <div class="flex items-center justify-between px-2 pt-1 pb-2">
         <span class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase"
           >Tags</span
@@ -204,6 +224,7 @@ onUnmounted(() => {
           </div>
           <CopyButton
             :text="row.tag"
+            :disabled="!ready"
             label="Copy"
             variant="outline"
             :toast-title="`Copied the ${row.name.toLowerCase()} tag`"

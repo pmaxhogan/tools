@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import MediaShell from "../MediaShell.vue";
+import ErrorBanner from "../ErrorBanner.vue";
 import {
   FRAME_WARNING_THRESHOLD,
   buildGifArgs,
@@ -49,6 +50,8 @@ const TIME_FIX = 'Use seconds ("12.5"), mm:ss ("1:20"), or hh:mm:ss ("0:01:20.50
 const previewUrl = ref<string | null>(null);
 const videoEl = ref<HTMLVideoElement>();
 const duration = ref<number | null>(null);
+const previewFailed = ref(false);
+const previewName = ref("");
 
 function revokePreview() {
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
@@ -59,8 +62,15 @@ function revokePreview() {
 /** MediaShell reports selection changes here; an empty list means removed. */
 function onFilesChanged(files: { name: string; size: number; file: File }[]) {
   revokePreview();
+  previewFailed.value = false;
   const file = files[0]?.file;
+  previewName.value = file?.name ?? "";
   if (file) previewUrl.value = URL.createObjectURL(file);
+}
+
+/** The browser could not open the file as video; say so before a run fails. */
+function onPreviewError() {
+  if (previewUrl.value) previewFailed.value = true;
 }
 
 function onPreviewLoadedMetadata() {
@@ -237,9 +247,16 @@ const ditherSpec: SelectOptionSpec = {
   >
     <template #options>
       <div class="flex flex-col gap-4">
+        <ErrorBanner
+          v-if="previewFailed"
+          variant="warning"
+          :message="`This browser could not open ${previewName || 'that file'} as a video.`"
+          hint="If it is not a video file, pick another one. Some real videos (MKV, some HEVC files) cannot preview here but still convert, so you can try the run anyway."
+        />
+
         <!-- Preview -->
         <div
-          v-if="previewUrl"
+          v-if="previewUrl && !previewFailed"
           class="flex flex-col gap-2 rounded-[10px] bg-secondary p-3 shadow-[var(--sh-inset)]"
         >
           <span class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase">
@@ -252,6 +269,7 @@ const ditherSpec: SelectOptionSpec = {
             playsinline
             class="max-h-[240px] w-full rounded-[8px] bg-background"
             @loadedmetadata="onPreviewLoadedMetadata"
+            @error="onPreviewError"
           />
         </div>
 

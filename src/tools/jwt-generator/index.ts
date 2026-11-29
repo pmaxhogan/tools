@@ -595,3 +595,94 @@ export async function run(input: string, opts: JwtGeneratorOpts): Promise<JwtGen
 }
 
 export default { run } satisfies ToolLogic<string, JwtGeneratorResult, JwtGeneratorOpts>;
+
+/* ------------------------------------------------------------------ */
+/* Signing with a custom header (the bespoke panel)                    */
+/* ------------------------------------------------------------------ */
+
+export const JWT_ALGORITHMS: readonly JwtAlgorithm[] = ALGORITHMS;
+
+export interface SignedToken {
+  token: string;
+  /** The three dot separated segments, for a color split display. */
+  parts: [string, string, string];
+  header: Record<string, unknown>;
+  payload: Record<string, unknown>;
+}
+
+/**
+ * Reads the header editor. An empty box means the default header; anything
+ * else has to be a JSON object. `alg` is always overwritten with the chosen
+ * algorithm (a header that disagreed with the signature would be a broken
+ * token), and `typ` defaults to JWT when the visitor did not set one.
+ */
+export function buildHeader(headerText: string, alg: JwtAlgorithm): Record<string, unknown> {
+  const trimmed = headerText.trim();
+  let parsed: unknown = {};
+  if (trimmed !== "") {
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (err) {
+      throw new ToolError(
+        "bad-header-json",
+        `The header is not valid JSON: ${err instanceof Error ? err.message : String(err)}.`,
+        'Check for a trailing comma or a missing quote, or clear the box to use the default {"alg":"...","typ":"JWT"}.',
+      );
+    }
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new ToolError(
+      "bad-header-json",
+      "A JWT header has to be a JSON object.",
+      'Wrap it in braces, for example {"typ":"JWT","kid":"key-1"}.',
+    );
+  }
+  const given = parsed as Record<string, unknown>;
+  // alg first, then typ, then the rest in the order written, which is the
+  // conventional layout and keeps the default header byte identical to the
+  // one run() has always produced.
+  const { alg: _ignoredAlg, typ, ...rest } = given;
+  void _ignoredAlg;
+  return { alg, typ: typ === undefined ? "JWT" : typ, ...rest };
+}
+
+/**
+ * Signs `payloadText` under a header the visitor can edit. Same key handling
+ * as run(): a shared secret for HS algorithms, a PKCS#8 PEM private key for
+ * RS256 and ES256. There is no demo key here; the panel generates one with
+ * generateDemoKeyPair and passes its PEM like any other key.
+ */
+export async function signWithHeader(
+  headerText: string,
+  payloadText: string,
+  keyText: string,
+  algRaw: string,
+): Promise<SignedToken> {
+  const alg = pickAlgorithm(algRaw);
+  const header = buildHeader(headerText, alg);
+  const payload = parsePayload(payloadText);
+  const signingInput = `${toBase64Url(utf8(JSON.stringify(header)))}.${toBase64Url(utf8(JSON.stringify(payload)))}`;
+
+  let key: CryptoKey;
+  if (alg.startsWith("HS")) {
+    if (keyText === "")
+      throw new ToolError("missing-key", `${alg} needs a shared secret.`, KEY_FIX);
+    key = await importHmacKey(alg, keyText.trim(), ["sign"]);
+  } else {
+    if (keyText.trim() === "") {
+      throw new ToolError(
+        "missing-key",
+        `${alg} needs a PEM private key.`,
+        "Paste a PKCS#8 PEM private key, or generate a throwaway demo key pair.",
+      );
+    }
+    key = await importPrivateKey(alg, keyText);
+  }
+
+  const signature = new Uint8Array(
+    await crypto.subtle.sign(signParams(alg), key, utf8(signingInput) as BufferSource),
+  );
+  const [h, p] = signingInput.split(".") as [string, string];
+  const s = toBase64Url(signature);
+  return { token: `${h}.${p}.${s}`, parts: [h, p, s], header, payload };
+}

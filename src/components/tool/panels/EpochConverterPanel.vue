@@ -131,7 +131,11 @@ const outcome = computed<Outcome>(() => {
   if (!mounted.value) return { parsed: null, ms: null, error: null };
   if (!text.value.trim()) return { parsed: null, ms: nowMs.value, error: null };
   try {
-    const parsed = parseInstant(text.value, { unit: unit.value, now: nowMs.value });
+    const parsed = parseInstant(text.value, {
+      unit: unit.value,
+      now: nowMs.value,
+      tz: resolvedZone.value,
+    });
     return { parsed, ms: parsed.ms, error: null };
   } catch (e) {
     return {
@@ -164,11 +168,21 @@ const readAs = computed(() => {
   if (parsed.kind === "unix" && parsed.unit) {
     return `Read as Unix ${UNIT_LABELS[parsed.unit]}${parsed.unitDetected ? " (detected from the length)" : ""}`;
   }
-  if (parsed.kind === "iso") return "Read as an ISO 8601 date";
-  if (parsed.kind === "rfc2822") return "Read as an RFC 2822 date";
   if (parsed.kind === "relative") return "Read as a time relative to now";
-  return "Read as a date";
+  const what =
+    parsed.kind === "iso"
+      ? "an ISO 8601 date"
+      : parsed.kind === "rfc2822"
+        ? "an RFC 2822 date"
+        : "a date";
+  // No offset in the text means the selected zone decided the instant: say so.
+  return parsed.zoneAssumed
+    ? `Read as ${what} in ${zoneLabel.value === "Local time" ? "local time" : zoneLabel.value}, because it names no offset`
+    : `Read as ${what}`;
 });
+
+/** Bumped to remount the native pickers when they drift from the box. */
+const pickerKey = ref(0);
 
 const numericInput = computed(() => /^\s*[-+]?[\d_,]+(\.\d+)?\s*$/.test(text.value));
 
@@ -199,9 +213,13 @@ function onPickerChange(field: "date" | "time", value: string) {
   const date = field === "date" ? value : picker.value.date;
   const time = field === "time" ? value : picker.value.time;
   const ms = fromPickerValues(date, time, resolvedZone.value);
-  // A half typed date is not an instant yet; leave the box alone until it is.
-  if (ms === null || Number.isNaN(ms)) return;
-  text.value = isoInZone(ms, resolvedZone.value);
+  // A cleared or half typed picker is not an instant. Redraw both pickers
+  // from the box so they never sit blank beside a value that is still there.
+  if (ms === null || Number.isNaN(ms)) {
+    pickerKey.value += 1;
+    return;
+  }
+  setInstant(ms);
 }
 
 function adjust(how: Adjustment) {
@@ -232,7 +250,11 @@ function clearInput() {
 const batchNow = ref(0);
 const batch = computed(() => {
   if (!mounted.value || !batchText.value.trim()) return { rows: [], truncated: false };
-  return extractTimestamps(batchText.value, { unit: unit.value, now: batchNow.value });
+  return extractTimestamps(batchText.value, {
+    unit: unit.value,
+    now: batchNow.value,
+    tz: resolvedZone.value,
+  });
 });
 const batchShown = computed(() =>
   batch.value.rows.slice(0, BATCH_RENDER_LIMIT).map((row) => ({
@@ -265,7 +287,10 @@ function tick() {
 
 function syncFragment() {
   if (!mounted.value) return;
-  const opts: Record<string, string> = { tz: tz.value };
+  // Defaults stay out of the link, so a page nobody has touched keeps a clean
+  // address and a copied link reopens exactly like a fresh visit.
+  const opts: Record<string, string> = {};
+  if (tz.value !== "UTC") opts.tz = tz.value;
   if (unit.value !== "auto") opts.u = unit.value;
   if (mode.value === "batch") {
     opts.m = "batch";
@@ -391,16 +416,17 @@ const nowMillis = computed(() => (nowMs.value ? String(nowMs.value) : ""));
     <!-- ------------------------------------------------------------ -->
     <template v-if="mode === 'single'">
       <div class="flex flex-col gap-2">
-        <div class="flex flex-wrap items-center justify-between gap-2">
+        <!-- Fixed height, no wrap: the chip arrives after hydration and must not move the page. -->
+        <div class="flex min-h-8 items-center justify-between gap-2">
           <label
             for="epoch-input"
-            class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase"
+            class="min-w-0 truncate text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase"
           >
             Timestamp or date
           </label>
           <span
             v-if="exampleActive"
-            class="inline-flex items-center gap-1.5 rounded-[8px] border bg-card py-1 pr-1 pl-2 text-xs shadow-[var(--sh-sm)]"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-[8px] border bg-card py-1 pr-1 pl-2 text-xs shadow-[var(--sh-sm)]"
           >
             <Sparkles class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span class="font-medium">Example input</span>
@@ -450,6 +476,7 @@ const nowMillis = computed(() => (nowMs.value ? String(nowMs.value) : ""));
           <label for="epoch-date" class="text-xs font-medium text-muted-foreground">Date</label>
           <Input
             id="epoch-date"
+            :key="`date-${pickerKey}`"
             type="date"
             class="font-mono"
             :model-value="picker.date"
@@ -460,6 +487,7 @@ const nowMillis = computed(() => (nowMs.value ? String(nowMs.value) : ""));
           <label for="epoch-time" class="text-xs font-medium text-muted-foreground">Time</label>
           <Input
             id="epoch-time"
+            :key="`time-${pickerKey}`"
             type="time"
             step="1"
             class="font-mono"

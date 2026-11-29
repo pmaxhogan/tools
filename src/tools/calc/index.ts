@@ -99,6 +99,39 @@ export function normalizeTemperature(input: string): string {
   );
 }
 
+const NUM = String.raw`(\d+(?:\.\d+)?|\.\d+)`;
+const FEET_INCHES_RE = new RegExp(
+  String.raw`${NUM}\s*(?:feet|foot|ft|')\s*(?:and\s+)?${NUM}\s*(?:inches|inch|in\b|")`,
+  "gi",
+);
+const POUNDS_OUNCES_RE = new RegExp(
+  String.raw`${NUM}\s*(?:pounds?|lbs?)\s*(?:and\s+)?${NUM}\s*(?:ounces?|oz)\b`,
+  "gi",
+);
+const PERCENT_OF_RE = new RegExp(String.raw`${NUM}\s*%\s*of\s+`, "gi");
+/** 1,000 or 12,345,678.9: groups of exactly three digits after the first. */
+const THOUSANDS_RE = /\b\d{1,3}(?:,\d{3})+(?!\d)/g;
+
+/**
+ * Rewrite a few everyday phrasings into what the engine parses:
+ *
+ *  - "1,000 * 2": thousands separators are dropped. Skipped when the
+ *    expression has parentheses, where a comma separates function arguments.
+ *  - "20% of 150" becomes (20 / 100) * 150.
+ *  - "5 feet 10 inches" and "2 lb 3 oz" become a sum. Without this the two
+ *    adjacent quantities are multiplied, giving an area.
+ *  - "mph" and "kph" become mi/h and km/h.
+ */
+export function normalizeEveryday(input: string): string {
+  let out = input;
+  if (!/[()]/.test(out)) out = out.replace(THOUSANDS_RE, (m) => m.replace(/,/g, ""));
+  out = out.replace(PERCENT_OF_RE, "($1 / 100) * ");
+  out = out.replace(FEET_INCHES_RE, "($1 ft + $2 in)");
+  out = out.replace(POUNDS_OUNCES_RE, "($1 lb + $2 oz)");
+  out = out.replace(/\bmph\b/gi, "(mi/h)").replace(/\b(?:kph|kmh|kmph)\b/gi, "(km/h)");
+  return out;
+}
+
 function resolvePrecision(raw: unknown): number {
   const n = typeof raw === "string" ? Number(raw) : raw;
   if (typeof n !== "number" || !Number.isFinite(n)) return 6;
@@ -119,7 +152,7 @@ export function run(input: string, opts: CalcOpts = {}): CalcResult {
 
   let value: unknown;
   try {
-    value = math.evaluate(normalizeTemperature(expr));
+    value = math.evaluate(normalizeEveryday(normalizeTemperature(expr)));
   } catch (e) {
     const message = (e instanceof Error ? e.message : String(e)).trim();
     if (/^Undefined symbol [fc]$/i.test(message)) {

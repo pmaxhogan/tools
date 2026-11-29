@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  anchorInstant,
+  modernZone,
+  nearestDuration,
   bandOf,
   bestOverlaps,
   buildZoneSpec,
@@ -206,5 +209,71 @@ describe("buildZoneSpec", () => {
     const chicago = americas?.options?.find((o) => o.value === "America/Chicago");
     expect(chicago?.synonyms).toContain("st louis");
     expect(chicago?.label).toBe("Chicago (America/Chicago)");
+  });
+});
+
+describe("regressions from browser QA", () => {
+  it("keeps the instant when another place moves to the top", () => {
+    // Tokyo Wed Jun 10 02:00 is Chicago Tue Jun 9 12:00.
+    const tokyoStart = startOfDay(TOKYO, { year: 2026, month: 6, day: 10 });
+    const instant = tokyoStart + 120 * 60_000;
+    const anchored = anchorInstant(CHICAGO, instant);
+    expect(anchored).toEqual({ date: "2026-06-09", startMin: 720 });
+    const back = startOfDay(CHICAGO, { year: 2026, month: 6, day: 9 }) + 720 * 60_000;
+    expect(back).toBe(instant);
+  });
+
+  it("makes city nicknames, abbreviations and countries searchable", () => {
+    const spec = buildZoneSpec(["America/New_York", "America/Chicago", "Asia/Kolkata"], "UTC");
+    const find = (value: string) =>
+      (spec.groups ?? []).flatMap((g) => g.options ?? []).find((o) => o.value === value);
+    expect(find("America/New_York")?.synonyms).toEqual(expect.arrayContaining(["nyc", "est"]));
+    expect(find("America/Chicago")?.synonyms).toEqual(expect.arrayContaining(["stl", "cst"]));
+    expect(find("America/Los_Angeles")?.synonyms).toEqual(expect.arrayContaining(["pst", "sf"]));
+    expect(find("Asia/Kolkata")?.synonyms).toEqual(
+      expect.arrayContaining(["india", "ist", "calcutta"]),
+    );
+  });
+
+  it("folds legacy zone spellings onto one modern row", () => {
+    expect(modernZone("Asia/Calcutta")).toBe("Asia/Kolkata");
+    expect(modernZone("Europe/Berlin")).toBe("Europe/Berlin");
+    expect(zoneId(z("Asia/Calcutta"))).toBe("Asia/Kolkata");
+    expect(cityOf("Asia/Calcutta")).toBe("Kolkata");
+    const spec = buildZoneSpec(["Asia/Calcutta", "Europe/Kiev"], "Asia/Calcutta");
+    const all = (spec.groups ?? []).flatMap((g) => g.options ?? []);
+    expect(all.some((o) => o.value === "Asia/Calcutta")).toBe(false);
+    expect(all.filter((o) => o.value === "Asia/Kolkata").length).toBe(2); // pinned + Asia
+    expect(spec.groups?.[0].options?.[0].label).toBe("Kolkata (your time zone)");
+    expect(all.find((o) => o.value === "Europe/Kyiv")?.synonyms).toContain("kiev");
+    expect(planFromFragment(undefined, { z: "Asia/Calcutta,Asia/Kolkata" }).zones).toEqual([
+      "Asia/Kolkata",
+    ]);
+  });
+
+  it("offers fixed offsets and reads them from a hand written link", () => {
+    const spec = buildZoneSpec([], "UTC");
+    const offsets = spec.groups?.find((g) => g.label === "Fixed UTC offsets")?.options ?? [];
+    const india = offsets.find((o) => o.value === "UTC+05:30");
+    expect(india?.synonyms).toEqual(expect.arrayContaining(["utc+5:30", "+5:30", "+0530"]));
+    expect(zoneFromId("UTC+05:30")?.fixed).toBe(330);
+    // "+" in a fragment decodes to a space.
+    expect(planFromFragment(undefined, { z: "UTC 5:30,Asia/Kathmandu" }).zones).toEqual([
+      "UTC+05:30",
+      "Asia/Kathmandu",
+    ]);
+    expect(planFromFragment(undefined, { z: "UTC+5:30" }).zones).toEqual(["UTC+05:30"]);
+    expect(planFromFragment(undefined, { z: "UTC-3" }).zones).toEqual(["UTC-03:00"]);
+  });
+
+  it("round trips an empty plan", () => {
+    expect(planFromFragment(undefined, { z: "" }).zones).toEqual([]);
+    expect(planFromFragment(undefined, {}).zones).toBeUndefined();
+  });
+
+  it("snaps a link's meeting length to one the panel offers", () => {
+    expect(nearestDuration(15)).toBe(30);
+    expect(nearestDuration(100)).toBe(90);
+    expect(planFromFragment(undefined, { dur: "7" }).durationMin).toBe(30);
   });
 });

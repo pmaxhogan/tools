@@ -98,7 +98,9 @@ export function splitUrl(input: string): SplitResult | null {
 
   const authority = m[2];
   const parts: UrlParts = {
-    scheme: (m[1] ?? "").toLowerCase(),
+    // Kept as typed: a scheme is case insensitive, and rewriting it would break
+    // the promise that an untouched part comes back byte for byte.
+    scheme: m[1] ?? "",
     hasAuthority: authority !== undefined,
     username: "",
     password: "",
@@ -226,9 +228,9 @@ export function encodeParam(param: UrlParam): string {
 }
 
 /** Builds a raw query string (no leading `?`) from table rows. */
-export function buildQuery(params: UrlParam[]): string {
+export function buildQuery(params: UrlParam[], keepEmpty = false): string {
   return params
-    .filter((p) => p.key !== "" || p.value !== "")
+    .filter((p) => keepEmpty || p.key !== "" || p.value !== "")
     .map(encodeParam)
     .join("&");
 }
@@ -573,6 +575,13 @@ export function findProblems(parts: UrlParts): UrlProblem[] {
   } else if (parts.hasAuthority) {
     out.push({ level: "warning", message: "The host is empty." });
   }
+  if (parts.host.startsWith("[") !== parts.host.endsWith("]")) {
+    out.push({
+      level: "warning",
+      message:
+        "The host has an unbalanced square bracket. An IPv6 address in a URL is written inside a matching pair, like [2001:db8::1].",
+    });
+  }
   return out;
 }
 
@@ -640,6 +649,21 @@ export interface BatchRow {
   clean: string;
 }
 
+function failed(input: string): BatchRow {
+  return {
+    input,
+    ok: false,
+    scheme: "",
+    host: "",
+    port: "",
+    path: "",
+    params: 0,
+    tracking: 0,
+    fragment: "",
+    clean: "",
+  };
+}
+
 /** Parses several URLs, one per line. Blank lines are skipped. */
 export function parseBatch(text: string): BatchRow[] {
   const rows: BatchRow[] = [];
@@ -648,21 +672,16 @@ export function parseBatch(text: string): BatchRow[] {
     if (!input) continue;
     const split = splitUrl(input);
     if (!split) {
-      rows.push({
-        input,
-        ok: false,
-        scheme: "",
-        host: "",
-        port: "",
-        path: "",
-        params: 0,
-        tracking: 0,
-        fragment: "",
-        clean: "",
-      });
+      rows.push(failed(input));
       continue;
     }
     const { parts } = split;
+    // "not a url" splits fine as a host once https is assumed, so the host has
+    // to look like one before the line counts as a URL.
+    if (parts.hasAuthority && !isPlausibleHost(parts.host)) {
+      rows.push(failed(input));
+      continue;
+    }
     const params = parseQuery(parts.query);
     const { kept, removed } = stripTracking(params);
     const query = buildQuery(kept);
@@ -671,7 +690,7 @@ export function parseBatch(text: string): BatchRow[] {
       ok: true,
       scheme: parts.scheme,
       host: parts.host,
-      port: parts.port || defaultPort(parts.scheme),
+      port: parts.port,
       path: parts.path,
       params: params.length,
       tracking: removed.length,
@@ -709,4 +728,53 @@ export function batchToCsv(rows: BatchRow[]): string {
     );
   }
   return lines.join("\n");
+}
+
+/* ---------------------------------------------------------------- */
+/* field input                                                       */
+/* ---------------------------------------------------------------- */
+
+/**
+ * Encodes text typed into the username or password field. Shown decoded and
+ * written encoded, so an "@", ":" or "/" in a password cannot be mistaken for
+ * the end of the userinfo.
+ */
+export function encodeUserinfo(text: string): string {
+  return encodeURIComponent(text);
+}
+
+/** Encodes the two characters that would end the path: "?" and "#". */
+export function sanitizePath(text: string): string {
+  return text.replace(/[?]/g, "%3F").replace(/#/g, "%23");
+}
+
+/** Drops everything a scheme cannot hold. */
+export function sanitizeScheme(text: string): string {
+  return text.replace(/[^A-Za-z0-9+.-]/g, "");
+}
+
+export interface HostInput {
+  host: string;
+  /** Set when the text carried a port, as in a pasted "example.com:8080". */
+  port?: string;
+  /** True when the text ended in a colon: the visitor is about to type a port. */
+  wantsPort: boolean;
+}
+
+/**
+ * Reads text typed or pasted into the host field. Characters that would end
+ * the host ("/", "?", "#", "@", spaces) are dropped, and a colon outside an
+ * IPv6 bracket is read as the start of a port instead of being left in the host.
+ */
+export function readHostInput(text: string): HostInput {
+  const clean = text.replace(/[/?#@ \t]/g, "");
+  if (clean.startsWith("[") && !clean.includes("]")) return { host: clean, wantsPort: false };
+  const close = clean.startsWith("[") ? clean.indexOf("]") : -1;
+  const head = clean.slice(0, close + 1);
+  const rest = clean.slice(close + 1);
+  const colon = rest.indexOf(":");
+  if (colon === -1) return { host: head + rest, wantsPort: false };
+  const digits = rest.slice(colon + 1).replace(/[^0-9]/g, "");
+  const host = head + rest.slice(0, colon);
+  return digits ? { host, port: digits, wantsPort: false } : { host, wantsPort: true };
 }

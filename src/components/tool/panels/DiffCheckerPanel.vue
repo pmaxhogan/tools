@@ -42,6 +42,7 @@ import {
 import { readFragment, writeFragment } from "@/lib/fragment";
 import { downloadText } from "@/lib/download";
 import { readText } from "@/lib/clipboard";
+import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -140,6 +141,14 @@ const MODE_OPTIONS = [
   { value: "json", label: "JSON" },
   { value: "yaml", label: "YAML" },
 ];
+/**
+ * Whether there is room for two columns. Below lg the layout toggle is hidden
+ * and the diff is always unified; two 12 character columns help nobody. True
+ * until mounted so the server render matches a desktop first paint.
+ */
+const wide = ref(true);
+const shownView = computed<View>(() => (wide.value ? view.value : "unified"));
+
 const VIEW_OPTIONS = [
   { value: "split", label: "Side by side" },
   { value: "unified", label: "Unified" },
@@ -181,6 +190,12 @@ function loadExample(example: PanelExample) {
 }
 
 let appliedExample: PanelExample | null = null;
+
+/** Forgets the example without touching the boxes, when a link supplies the texts. */
+function dropExample() {
+  exampleActive.value = false;
+  appliedExample = null;
+}
 
 function clearExample() {
   exampleDismissed = true;
@@ -300,11 +315,11 @@ const foldedItems = computed(() =>
   lineResult.value ? foldRows(lineResult.value.rows, context.value, expanded.value) : [],
 );
 const unifiedList = computed(() =>
-  view.value === "unified" ? unifiedItems(foldedItems.value) : [],
+  shownView.value === "unified" ? unifiedItems(foldedItems.value) : [],
 );
 
 const activeLength = computed(() =>
-  view.value === "unified" ? unifiedList.value.length : foldedItems.value.length,
+  shownView.value === "unified" ? unifiedList.value.length : foldedItems.value.length,
 );
 const splitVisible = computed(() => foldedItems.value.slice(0, renderLimit.value));
 const unifiedVisible = computed(() => unifiedList.value.slice(0, renderLimit.value));
@@ -316,16 +331,44 @@ const gutterStyle = computed(() => {
   return { "--dc-ln": `${String(most).length + 1.5}ch` };
 });
 
+/**
+ * Expanding removes the button that was just pressed, and focus would fall
+ * back to the top of the page. It goes to the row that took the button's
+ * place (made focusable for the occasion), or to the diff scroller.
+ */
+async function focusAfterExpand(row: number | null) {
+  await nextTick();
+  const scroller = diffEl.value;
+  if (!scroller) return;
+  const target = row === null ? null : scroller.querySelector<HTMLElement>(`[data-row="${row}"]`);
+  if (target) {
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+  } else {
+    scroller.focus({ preventScroll: true });
+  }
+}
+
+/** The sentence beside the +N and -N badges, built whole so it reads cleanly aloud. */
+const lineSummary = computed(() => {
+  const st = stats.value;
+  if (!st) return "";
+  const edited = st.changed ? ` (${plural(st.changed, "line")} edited in place)` : "";
+  return `${plural(st.additions, "addition")}, ${plural(st.deletions, "deletion")}${edited} in ${plural(st.blocks, "change")}`;
+});
+
 function expandFold(start: number) {
   const next = new Set(expanded.value);
   next.add(start);
   expanded.value = next;
+  void focusAfterExpand(start);
 }
 
 function expandAll() {
   const next = new Set(expanded.value);
   for (const item of foldedItems.value) if (item.type === "fold") next.add(item.start);
   expanded.value = next;
+  void focusAfterExpand(null);
 }
 
 const hasFolds = computed(() => foldedItems.value.some((item) => item.type === "fold"));
@@ -360,7 +403,7 @@ async function goToChange(step: 1 | -1) {
 
   // The target may sit past the rows drawn so far.
   const position =
-    view.value === "unified"
+    shownView.value === "unified"
       ? unifiedList.value.findIndex((item) => item.type === "line" && item.index === rowIndex)
       : foldedItems.value.findIndex((item) => item.type === "row" && item.index === rowIndex);
   if (position >= renderLimit.value) renderLimit.value = position + RENDER_STEP;
@@ -475,6 +518,15 @@ async function onFiles(side: Side, files: File[]) {
   const file = files[0];
   if (!file) return;
   const text = await file.text();
+  if (text.includes("\u0000")) {
+    toast({
+      title: "This file does not look like text",
+      description:
+        "It was loaded anyway, but a binary file will not compare meaningfully. Pick a text file instead.",
+      variant: "error",
+      durationMs: 6000,
+    });
+  }
   if (side === "left") {
     left.value = text;
     leftName.value = file.name;
@@ -504,6 +556,8 @@ function clearSide(side: Side) {
     right.value = "";
     rightName.value = "";
   }
+  // The Clear button disables itself once the box is empty, which drops focus.
+  document.getElementById(side === "left" ? "diff-original" : "diff-changed")?.focus();
 }
 
 function swap() {
@@ -521,13 +575,33 @@ function setContext(raw: string | number) {
   context.value = Math.min(MAX_CONTEXT, Math.max(0, n));
 }
 
+/**
+ * What the Context lines box shows. It follows the keyboard while typing and
+ * snaps to the value actually in use (clamped to 0..10) on blur, so the box
+ * never keeps showing a number the diff is not using.
+ */
+const contextDraft = ref<string | number>(DEFAULT_CONTEXT);
+
+function onContextInput(raw: string | number) {
+  contextDraft.value = raw;
+  if (String(raw).trim() !== "") setContext(raw);
+}
+
+function onContextBlur() {
+  contextDraft.value = context.value;
+}
+
+watch(context, (value) => {
+  if (Number(contextDraft.value) !== value) contextDraft.value = value;
+});
+
 function chooseView(value: string) {
   viewChosen = true;
   view.value = value === "unified" ? "unified" : "split";
 }
 
 function onMediaChange(e: MediaQueryListEvent) {
-  if (!viewChosen) view.value = e.matches ? "split" : "unified";
+  wide.value = e.matches;
 }
 
 /* ---------------------------------------------------------------- */
@@ -539,19 +613,31 @@ const MODES: DiffMode[] = ["lines", "words", "chars", "json", "yaml"];
 onMounted(() => {
   // Side by side needs room for two columns; below lg the unified view reads better.
   mediaQuery = window.matchMedia("(min-width: 1024px)");
-  view.value = mediaQuery.matches ? "split" : "unified";
+  wide.value = mediaQuery.matches;
   mediaQuery.addEventListener("change", onMediaChange);
 
   const frag = readFragment();
   const o = frag.opts;
   let hadInput = false;
+  let fromLink: [string, string] | null = null;
   if (o.a !== undefined || o.b !== undefined) {
-    left.value = o.a ?? "";
-    right.value = o.b ?? "";
-    hadInput = left.value !== "" || right.value !== "";
+    fromLink = [o.a ?? "", o.b ?? ""];
+  } else if (frag.inputs && frag.inputs.some(Boolean)) {
+    // The generic shell's two pane form, #i.0=...&i.1=..., in case a link in
+    // that shape is ever made for this tool.
+    fromLink = [frag.inputs[0] ?? "", frag.inputs[1] ?? ""];
+  }
+  if (fromLink) {
+    hadInput = fromLink[0] !== "" || fromLink[1] !== "";
+    if (hadInput) {
+      dropExample();
+      [left.value, right.value] = fromLink;
+    }
   } else if (frag.input) {
     // A link shared before the page had two boxes: both texts in one string.
     hadInput = true;
+    dropExample();
+    right.value = "";
     if (hasSeparator(frag.input)) [left.value, right.value] = splitDocuments(frag.input);
     else left.value = frag.input;
   }
@@ -569,7 +655,7 @@ onMounted(() => {
   // A shared link always wins over the example.
   if (!hadInput && !exampleDismissed && examples.length > 0) {
     const wanted = examples.find((example) => example.mode === mode.value) ?? examples[0];
-    loadExample(wanted);
+    if (wanted.label !== appliedExample?.label) loadExample(wanted);
   }
 
   mounted.value = true;
@@ -582,6 +668,17 @@ onBeforeUnmount(() => {
   mediaQuery?.removeEventListener("change", onMediaChange);
   document.removeEventListener("keydown", onKeydown);
 });
+
+/*
+ * The first state is computed during setup, not in onMounted, so the server
+ * render already holds the worked example and its diff. Mounting used to turn
+ * an empty panel into a full one, which pushed the page copy down after first
+ * paint. A shared link still replaces this in onMounted.
+ */
+if (!exampleDismissed && examples.length > 0) {
+  loadExample(examples[0]);
+  compare();
+}
 
 /* ---------------------------------------------------------------- */
 /* cell text                                                         */
@@ -609,11 +706,14 @@ CellText.props = ["text", "segs"];
       <FileDrop
         bare
         :interactive="false"
-        class="rounded-[10px] focus-within:ring-3 focus-within:ring-ring/50"
+        class="rounded-[10px] has-[textarea:focus-visible]:ring-3 has-[textarea:focus-visible]:ring-ring/50"
         @files="(files) => onFiles('left', files)"
       >
         <template #default="{ open }">
-          <div class="flex flex-wrap items-center justify-between gap-2 px-3 pt-2" @click.stop>
+          <div
+            class="flex min-h-10 flex-wrap items-center justify-between gap-2 px-3 pt-2"
+            @click.stop
+          >
             <div class="flex min-w-0 items-baseline gap-2">
               <label
                 for="diff-original"
@@ -671,11 +771,14 @@ CellText.props = ["text", "segs"];
       <FileDrop
         bare
         :interactive="false"
-        class="rounded-[10px] focus-within:ring-3 focus-within:ring-ring/50"
+        class="rounded-[10px] has-[textarea:focus-visible]:ring-3 has-[textarea:focus-visible]:ring-ring/50"
         @files="(files) => onFiles('right', files)"
       >
         <template #default="{ open }">
-          <div class="flex flex-wrap items-center justify-between gap-2 px-3 pt-2" @click.stop>
+          <div
+            class="flex min-h-10 flex-wrap items-center justify-between gap-2 px-3 pt-2"
+            @click.stop
+          >
             <div class="flex min-w-0 items-baseline gap-2">
               <label
                 for="diff-changed"
@@ -767,27 +870,40 @@ CellText.props = ["text", "segs"];
             :max="MAX_CONTEXT"
             step="1"
             class="h-8"
-            :model-value="context"
-            @update:model-value="setContext"
+            :model-value="contextDraft"
+            @update:model-value="onContextInput"
+            @blur="onContextBlur"
           />
         </div>
       </template>
 
       <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
         <div v-if="mode === 'lines'" class="flex items-center gap-2">
-          <Switch id="diff-ignore-ws" v-model="ignoreWhitespace" />
+          <Switch
+            id="diff-ignore-ws"
+            v-model="ignoreWhitespace"
+            class="relative after:absolute after:-inset-x-1 after:-inset-y-2 after:content-['']"
+          />
           <Label for="diff-ignore-ws" class="cursor-pointer py-1.5 text-sm font-normal"
             >Ignore whitespace</Label
           >
         </div>
         <div v-if="mode !== 'json' && mode !== 'yaml'" class="flex items-center gap-2">
-          <Switch id="diff-ignore-case" v-model="ignoreCase" />
+          <Switch
+            id="diff-ignore-case"
+            v-model="ignoreCase"
+            class="relative after:absolute after:-inset-x-1 after:-inset-y-2 after:content-['']"
+          />
           <Label for="diff-ignore-case" class="cursor-pointer py-1.5 text-sm font-normal"
             >Ignore case</Label
           >
         </div>
         <div v-if="mode === 'lines'" class="flex items-center gap-2">
-          <Switch id="diff-ignore-blank" v-model="ignoreBlankLines" />
+          <Switch
+            id="diff-ignore-blank"
+            v-model="ignoreBlankLines"
+            class="relative after:absolute after:-inset-x-1 after:-inset-y-2 after:content-['']"
+          />
           <Label for="diff-ignore-blank" class="cursor-pointer py-1.5 text-sm font-normal"
             >Ignore blank lines</Label
           >
@@ -840,19 +956,15 @@ CellText.props = ["text", "segs"];
             <span class="text-muted-foreground">{{ plural(stats.leftLines, "line") }}</span>
           </template>
           <template v-else>
-            <span class="font-mono font-medium text-[color:var(--positive)] tabular-nums"
+            <span
+              aria-hidden="true"
+              class="font-mono font-medium text-[color:var(--positive)] tabular-nums"
               >+{{ stats.additions.toLocaleString("en-US") }}</span
             >
-            <span class="font-mono font-medium text-destructive tabular-nums"
+            <span aria-hidden="true" class="font-mono font-medium text-destructive tabular-nums"
               >-{{ stats.deletions.toLocaleString("en-US") }}</span
             >
-            <span class="text-muted-foreground">
-              {{ plural(stats.additions, "addition") }}, {{ plural(stats.deletions, "deletion") }}
-              <template v-if="stats.changed">
-                ({{ plural(stats.changed, "line") }} edited in place)</template
-              >
-              in {{ plural(stats.blocks, "change") }}
-            </span>
+            <span class="text-muted-foreground">{{ lineSummary }}</span>
           </template>
         </p>
 
@@ -885,6 +997,7 @@ CellText.props = ["text", "segs"];
             </Button>
           </template>
           <Segmented
+            v-if="wide"
             :model-value="view"
             :options="VIEW_OPTIONS"
             label="Layout"
@@ -917,9 +1030,9 @@ CellText.props = ["text", "segs"];
         :style="gutterStyle"
         tabindex="0"
         role="group"
-        :aria-label="view === 'split' ? 'Side by side differences' : 'Unified differences'"
+        :aria-label="shownView === 'split' ? 'Side by side differences' : 'Unified differences'"
       >
-        <template v-if="view === 'split'">
+        <template v-if="shownView === 'split'">
           <template
             v-for="item in splitVisible"
             :key="item.type === 'fold' ? `f${item.start}` : item.index"
@@ -1036,10 +1149,12 @@ CellText.props = ["text", "segs"];
             >The two texts are identical</span
           >
           <template v-else>
-            <span class="font-mono font-medium text-[color:var(--positive)] tabular-nums"
+            <span
+              aria-hidden="true"
+              class="font-mono font-medium text-[color:var(--positive)] tabular-nums"
               >+{{ inlineResult.additions.toLocaleString("en-US") }}</span
             >
-            <span class="font-mono font-medium text-destructive tabular-nums"
+            <span aria-hidden="true" class="font-mono font-medium text-destructive tabular-nums"
               >-{{ inlineResult.deletions.toLocaleString("en-US") }}</span
             >
             <span class="text-muted-foreground">
@@ -1104,7 +1219,7 @@ CellText.props = ["text", "segs"];
         v-if="!identical"
         class="max-h-[70vh] overflow-auto rounded-[10px] bg-secondary shadow-[var(--sh-inset)]"
       >
-        <table class="w-full border-collapse text-left font-mono text-[13px]">
+        <table class="w-full min-w-[36rem] border-collapse text-left font-mono text-[13px]">
           <thead class="sticky top-0 bg-secondary text-xs text-muted-foreground">
             <tr>
               <th scope="col" class="px-3 py-2 font-medium">Change</th>
@@ -1127,13 +1242,13 @@ CellText.props = ["text", "segs"];
                   >{{ entry.kind }}</span
                 >
               </td>
-              <td class="px-3 py-1.5 align-top break-all">{{ entry.path }}</td>
-              <td class="px-3 py-1.5 align-top break-all">
+              <td class="px-3 py-1.5 align-top break-words">{{ entry.path }}</td>
+              <td class="px-3 py-1.5 align-top break-words">
                 <span v-if="entry.kind !== 'added'" class="dc-del-soft">{{
                   formatValue(entry.before)
                 }}</span>
               </td>
-              <td class="px-3 py-1.5 align-top break-all">
+              <td class="px-3 py-1.5 align-top break-words">
                 <span v-if="entry.kind !== 'removed'" class="dc-ins-soft">{{
                   formatValue(entry.after)
                 }}</span>

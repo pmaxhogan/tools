@@ -1,5 +1,6 @@
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { p256 } from "@noble/curves/nist.js";
+import { md5 } from "@noble/hashes/legacy.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { ToolError, type ToolLogic } from "../types";
 
@@ -395,3 +396,84 @@ export function run(_input: undefined, opts: SshKeyOpts): SshKeyResult {
 }
 
 export default { run } satisfies ToolLogic<undefined, SshKeyResult, SshKeyOpts>;
+
+/* ------------------------------------------------------------------ */
+/* helpers for the bespoke panel                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The legacy `MD5:aa:bb:...` fingerprint that `ssh-keygen -l -E md5` prints.
+ * Old appliances and some hosting panels still show this form, so it is
+ * offered for matching against them. It is a label, not a security boundary.
+ */
+export function fingerprintMd5(key: RawKeypair): string {
+  const hex = [...md5(publicKeyBlob(key))].map((b) => b.toString(16).padStart(2, "0"));
+  return `MD5:${hex.join(":")}`;
+}
+
+/** The conventional file name ssh looks for, without a directory. */
+export function keyFileName(algorithm: SshAlgorithm): string {
+  return algorithm === "ed25519" ? "id_ed25519" : "id_ecdsa";
+}
+
+/** Everything the panel shows for one generated key pair. */
+export interface SshKeyBundle {
+  algorithm: SshAlgorithm;
+  label: string;
+  fileName: string;
+  publicLine: string;
+  privateOpenSsh: string;
+  privatePkcs8: string;
+  publicPem: string;
+  fingerprintSha256: string;
+  fingerprintMd5: string;
+  /** Shell commands that install and use the key, in the order to run them. */
+  commands: { label: string; command: string }[];
+}
+
+/**
+ * Generates one key pair and every form of it. `run()` keeps returning the
+ * flat record for the generic surfaces; the panel wants the pieces apart so
+ * each can have its own well, copy button and download.
+ */
+export function generateBundle(opts: SshKeyOpts): SshKeyBundle {
+  const algorithm = pickAlgorithm(opts.algorithm);
+  const comment = pickComment(opts.comment);
+  const seed = typeof opts.seed === "string" && opts.seed.trim() !== "" ? opts.seed : undefined;
+  const key = generateKeypair(algorithm, seed);
+  const fileName = keyFileName(algorithm);
+  const path = `~/.ssh/${fileName}`;
+  return {
+    algorithm,
+    label: ALGORITHM_LABEL[algorithm],
+    fileName,
+    publicLine: openSshPublicKey(key, comment),
+    privateOpenSsh: openSshPrivateKey(key, comment, seed),
+    privatePkcs8: pkcs8PrivateKey(key),
+    publicPem: spkiPublicKey(key),
+    fingerprintSha256: fingerprint(key),
+    fingerprintMd5: fingerprintMd5(key),
+    commands: [
+      {
+        label: "Lock down the private key after saving it",
+        command: `chmod 600 ${path}`,
+      },
+      {
+        label: "Set a passphrase on it",
+        command: `ssh-keygen -p -f ${path}`,
+      },
+      {
+        label: "Install the public key on a server",
+        command: `ssh-copy-id -i ${path}.pub user@host`,
+      },
+      {
+        label: "Connect with this key",
+        command: `ssh -i ${path} user@host`,
+      },
+      {
+        label: "Check the fingerprint of the saved key",
+        command: `ssh-keygen -lf ${path}.pub`,
+      },
+    ],
+  };
+}

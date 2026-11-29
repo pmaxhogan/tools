@@ -74,7 +74,8 @@ describe("RandomPickerPanel", () => {
     const wrapper = mount(RandomPickerPanel, { props: { meta: pickerMeta } });
     await flushPromises();
     expect(wrapper.text()).toContain("7 items");
-    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+    expect(wrapper.get('[role="status"]').text()).toBe("");
+    expect(wrapper.text()).toContain("Nothing is picked until you ask");
     await button(wrapper, "Pick").trigger("click");
     const status = wrapper.get('[role="status"]').text();
     expect(status).toContain("Picked 1 of 7");
@@ -141,11 +142,10 @@ describe("PlaceholderImagePanel", () => {
     wrapper.unmount();
   });
 
-  it("shows the error for a bad color instead of an image", async () => {
+  it("shows the error for a bad color from a link", async () => {
     history.replaceState(null, "", "#background=nope");
     const wrapper = mount(PlaceholderImagePanel, { props: { meta: placeholderMeta } });
     await flushPromises();
-    expect(wrapper.find('[data-testid="placeholder-preview"]').exists()).toBe(false);
     expect(wrapper.get('[role="alert"]').text()).toContain("not a valid hex color");
     wrapper.unmount();
   });
@@ -176,5 +176,122 @@ describe("LoremIpsumPanel", () => {
     expect(outputs[0]).toBe(outputs[1]);
     expect(outputs[0]!.length).toBeGreaterThanOrEqual(159);
     expect(outputs[0]!.length).toBeLessThanOrEqual(160);
+  });
+});
+
+describe("round 2 regressions", () => {
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it("no panel rewrites the address bar on an untouched visit", async () => {
+    const panels = [
+      [FakeDataGeneratorPanel, fakeMeta],
+      [RandomPickerPanel, pickerMeta],
+      [PlaceholderImagePanel, placeholderMeta],
+      [LoremIpsumPanel, loremMeta],
+    ] as const;
+    for (const [panel, meta] of panels) {
+      history.replaceState(null, "", window.location.pathname);
+      const wrapper = mount(panel, { props: { meta } });
+      await flushPromises();
+      await wait(350);
+      expect(window.location.hash).toBe("");
+      wrapper.unmount();
+    }
+  });
+
+  it("random picker: Ctrl+Enter in the dice box rolls once", async () => {
+    history.replaceState(null, "", "#mode=dice&seed=k");
+    const wrapper = mount(RandomPickerPanel, { props: { meta: pickerMeta } });
+    await flushPromises();
+    await wrapper.get("#picker-dice").trigger("keydown", { key: "Enter", ctrlKey: true });
+    expect(wrapper.get('[role="status"]').text()).toContain('Seed "k", draw 1');
+    expect(wrapper.text()).not.toContain("Earlier draws");
+    wrapper.unmount();
+  });
+
+  it("random picker: a preset click restarts the seeded sequence", async () => {
+    history.replaceState(null, "", "#mode=dice&seed=abc");
+    const wrapper = mount(RandomPickerPanel, { props: { meta: pickerMeta } });
+    await flushPromises();
+    await button(wrapper, "Roll").trigger("click");
+    await button(wrapper, "Roll").trigger("click");
+    expect(wrapper.get('[role="status"]').text()).toContain("draw 2");
+    const d6 = wrapper.findAll("button").find((b) => b.text() === "d6")!;
+    await d6.trigger("click");
+    const status = wrapper.get('[role="status"]').text();
+    expect(status).toContain("Rolled d6");
+    expect(status).toContain('Seed "abc", draw 1');
+    wrapper.unmount();
+  });
+
+  it("random picker: repeated names in a team render without key clashes", async () => {
+    history.replaceState(null, "", "#i=Ada%0AAda%0ABob&mode=teams&count=1");
+    const wrapper = mount(RandomPickerPanel, { props: { meta: pickerMeta } });
+    await flushPromises();
+    await button(wrapper, "Make teams").trigger("click");
+    const status = wrapper.get('[role="status"]');
+    expect(status.text()).toContain("3 names in 1 team");
+    expect(status.findAll("li")).toHaveLength(3);
+    wrapper.unmount();
+  });
+
+  it("random picker: each mode keeps its own count and Teams starts at 2", async () => {
+    const wrapper = mount(RandomPickerPanel, { props: { meta: pickerMeta } });
+    await flushPromises();
+    const countBox = () => wrapper.get("#picker-count").element as HTMLInputElement;
+    expect(countBox().value).toBe("1");
+    const teams = wrapper.findAll('button[role="radio"]').find((b) => b.text() === "Teams")!;
+    await teams.trigger("click");
+    expect(countBox().value).toBe("2");
+    wrapper.unmount();
+  });
+
+  it("placeholder image: a fontSize link keeps its size", async () => {
+    history.replaceState(null, "", "#fontSize=120");
+    const wrapper = mount(PlaceholderImagePanel, { props: { meta: placeholderMeta } });
+    await flushPromises();
+    await wait(350);
+    const src = decodeURIComponent(
+      wrapper.get('[data-testid="placeholder-preview"]').attributes("src")!,
+    );
+    expect(src).toContain('font-size="120"');
+    expect(window.location.hash).toContain("fontSize=120");
+    wrapper.unmount();
+  });
+
+  it("placeholder image: a half typed color keeps the last good preview", async () => {
+    const wrapper = mount(PlaceholderImagePanel, { props: { meta: placeholderMeta } });
+    await flushPromises();
+    await wrapper.get("#ph-bg").setValue("#e2");
+    expect(wrapper.find('[data-testid="placeholder-preview"]').exists()).toBe(true);
+    expect(wrapper.get('[role="alert"]').text()).toContain("not a valid hex color");
+    wrapper.unmount();
+  });
+
+  it("fake data: a format change re-serializes the same rows", async () => {
+    history.replaceState(null, "", "#s=n:sequence;w:word&n=3&seed=keep");
+    const wrapper = mount(FakeDataGeneratorPanel, { props: { meta: fakeMeta } });
+    await flushPromises();
+    const json = JSON.parse(wrapper.get("pre").text()) as { n: number; w: string }[];
+    const csv = wrapper.findAll('button[role="radio"]').find((b) => b.text() === "CSV")!;
+    await csv.trigger("click");
+    await wait(350);
+    await flushPromises();
+    const lines = wrapper.get("pre").text().split("\n");
+    expect(lines[0]).toBe("n,w");
+    expect(lines.slice(1)).toEqual(json.map((row) => `${row.n},${row.w}`));
+    wrapper.unmount();
+  });
+
+  it("fake data: a blank field name keeps the last preview on screen", async () => {
+    const wrapper = mount(FakeDataGeneratorPanel, { props: { meta: fakeMeta } });
+    await flushPromises();
+    const nameBox = wrapper.get('input[id^="fake-name-"]');
+    await nameBox.setValue("");
+    await wait(350);
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain("no name");
+    expect(wrapper.findAll("tbody tr")).toHaveLength(8);
+    wrapper.unmount();
   });
 });

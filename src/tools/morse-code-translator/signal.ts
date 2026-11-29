@@ -66,6 +66,9 @@ export function buildTimeline(morse: string, t: Timing): Timeline {
       slash = false;
     } else if (ch === "/") {
       slash = true;
+    } else if (ch.charCodeAt(0) === 0x0a || ch.charCodeAt(0) === 0x0d) {
+      // A line break ends the word, the same way the decoder reads it.
+      slash = true;
     } else if (ch.charCodeAt(0) <= 0x20) {
       spaces++;
     }

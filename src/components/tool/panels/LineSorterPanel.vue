@@ -8,13 +8,15 @@ let exampleDismissed = false;
 </script>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { ArrowLeftToLine, Download, Shuffle, Sparkles, X } from "lucide-vue-next";
-import { ToolError, type ToolMeta } from "@/tools/types";
+import type { ToolMeta } from "@/tools/types";
 import {
   DEFAULT_PIPELINE,
+  checkFilterRegex,
   fromLegacyOperation,
   processLines,
+  usesRegexFilter,
   type DedupeMode,
   type FilterMode,
   type PipelineOpts,
@@ -84,11 +86,18 @@ const FILTER_OPTIONS = [
 const SORT_VALUES = new Set(SORT_OPTIONS.map((o) => o.value));
 const DEDUPE_VALUES = new Set(DEDUPE_OPTIONS.map((o) => o.value));
 
-const input = ref("");
+/*
+ * The refs start out holding the worked example rather than empty, so the
+ * server rendered HTML already has the example chip and a full result. An
+ * empty first render made the header row grow and the page jump once the
+ * example landed in onMounted. onMounted then swaps in a shared link's state,
+ * or empties the box if the example was dismissed earlier in this session.
+ */
+const input = ref(EXAMPLE);
 /** Trails `input` by a short debounce so a 100k line paste is not re-sorted per keystroke. */
-const settledInput = ref("");
-const opts = reactive<PipelineOpts>({ ...BASE });
-const exampleActive = ref(false);
+const settledInput = ref(EXAMPLE);
+const opts = reactive<PipelineOpts>({ ...BASE, ...EXAMPLE_OPTS });
+const exampleActive = ref(true);
 const mounted = ref(false);
 /** Bumped by "Shuffle again" so an unseeded shuffle can be re-rolled on demand. */
 const shuffleNonce = ref(0);
@@ -96,18 +105,172 @@ const inputEl = ref<HTMLTextAreaElement | null>(null);
 let debounce: ReturnType<typeof setTimeout> | undefined;
 let applyingExample = false;
 
-const outcome = computed<{ result: PipelineResult | null; error: ToolError | null }>(() => {
-  // Read so the computed re-runs when the visitor asks for another shuffle.
-  void shuffleNonce.value;
-  try {
-    return { result: processLines(settledInput.value, { ...opts }), error: null };
-  } catch (e) {
-    if (e instanceof ToolError) return { result: null, error: e };
-    throw e;
-  }
-});
-const result = computed(() => outcome.value.result);
+/* ------------------------------------------------------------------ */
+/* running the pipeline                                                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * How long a regex filter may run before its worker is stopped. A 200,000
+ * line list with dedupe and natural sort finishes in about three seconds, so
+ * this leaves honest work room and still ends a runaway pattern quickly.
+ */
+const FILTER_BUDGET_MS = 6000;
+
+interface Problem {
+  message: string;
+  hint?: string;
+  variant: "error" | "warning";
+}
+
+const result = shallowRef<PipelineResult | null>(null);
+/** Why the filter step was skipped: a bad pattern, a runaway one, or no worker. */
+const problem = ref<Problem | null>(null);
+/** Set by Open file when the file is not text. */
+const fileProblem = ref<string | null>(null);
+/** True while a regex filter is running in the worker. */
+const filtering = ref(false);
 const resultText = computed(() => result.value?.text ?? "");
+
+/*
+ * A regex the visitor typed (or one restored from a shared link) never runs on
+ * this thread. The JavaScript regex engine cannot be interrupted, so a pattern
+ * that backtracks catastrophically, `(a+)+$` against a long run of a's, would
+ * freeze the tab for minutes, and because the pattern is in the URL a reload
+ * would freeze it again. It runs in a worker that is terminated when the
+ * budget runs out; the panel then shows the list with the filter step skipped.
+ */
+let worker: Worker | null = null;
+let workerBroken = false;
+let pendingId = 0;
+let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+let busy = false;
+
+function stopWorker(): void {
+  clearTimeout(pendingTimer);
+  worker?.terminate();
+  worker = null;
+  busy = false;
+}
+
+/** Runs everything except a regex filter, which is safe on this thread. */
+function runWithoutFilter(snapshot: PipelineOpts): void {
+  result.value = processLines(settledInput.value, { ...snapshot, filter: "" });
+}
+
+interface WorkerReply {
+  id: number;
+  result?: PipelineResult;
+  error?: { message: string; fix?: string };
+}
+
+function ensureWorker(): Worker | null {
+  if (workerBroken) return null;
+  if (worker) return worker;
+  try {
+    const created = new Worker(new URL("../../../lib/line-filter-worker.ts", import.meta.url), {
+      type: "module",
+    });
+    created.onmessage = (event: MessageEvent<WorkerReply>) => {
+      if (event.data.id !== pendingId) return;
+      clearTimeout(pendingTimer);
+      busy = false;
+      filtering.value = false;
+      if (event.data.result) {
+        result.value = event.data.result;
+        problem.value = null;
+      } else {
+        runWithoutFilter({ ...opts });
+        problem.value = {
+          message: event.data.error?.message ?? "The filter could not run.",
+          hint: event.data.error?.fix,
+          variant: "error",
+        };
+      }
+    };
+    created.onerror = () => {
+      // The worker script failed to load. The pattern is never run inline as a
+      // fallback: skipping the filter is safe, hanging the tab is not.
+      workerBroken = true;
+      stopWorker();
+      filtering.value = false;
+      runWithoutFilter({ ...opts });
+      problem.value = WORKER_PROBLEM;
+    };
+    worker = created;
+    return created;
+  } catch {
+    workerBroken = true;
+    return null;
+  }
+}
+
+const WORKER_PROBLEM: Problem = {
+  message: "The regex filter could not start in this browser, so the filter step is skipped.",
+  hint: "Turn Regex off to filter by plain text instead.",
+  variant: "warning",
+};
+
+function recompute(): void {
+  const snapshot: PipelineOpts = { ...opts };
+
+  if (!usesRegexFilter(snapshot)) {
+    stopWorker();
+    filtering.value = false;
+    problem.value = null;
+    result.value = processLines(settledInput.value, snapshot);
+    return;
+  }
+
+  // Compiling a pattern cannot hang; only matching can. A half typed pattern
+  // keeps the rest of the pipeline's output on screen instead of blanking it.
+  const bad = checkFilterRegex(snapshot);
+  if (bad) {
+    stopWorker();
+    filtering.value = false;
+    runWithoutFilter(snapshot);
+    problem.value = {
+      message: `${bad.message} The filter step is skipped until the pattern is fixed.`,
+      hint: bad.fix,
+      variant: "error",
+    };
+    return;
+  }
+
+  if (typeof Worker === "undefined") {
+    // No workers at all means server rendering or a unit test, never a
+    // browser. The server only ever renders the built in example, which has
+    // no filter, so no visitor supplied pattern reaches this line in a tab.
+    problem.value = null;
+    result.value = processLines(settledInput.value, snapshot);
+    return;
+  }
+
+  // A worker still chewing on the previous request is replaced, not queued.
+  if (busy) stopWorker();
+  const target = ensureWorker();
+  if (!target) {
+    filtering.value = false;
+    runWithoutFilter(snapshot);
+    problem.value = WORKER_PROBLEM;
+    return;
+  }
+  const id = ++pendingId;
+  busy = true;
+  filtering.value = true;
+  pendingTimer = setTimeout(() => {
+    if (id !== pendingId) return;
+    stopWorker();
+    filtering.value = false;
+    runWithoutFilter(snapshot);
+    problem.value = {
+      message:
+        "The filter pattern took too long and was stopped, so the filter step is skipped below.",
+      hint: "Patterns with nested repeats such as (a+)+ can take almost forever on some lines. Simplify the pattern, or turn Regex off.",
+      variant: "warning",
+    };
+  }, FILTER_BUDGET_MS);
+  target.postMessage({ id, input: settledInput.value, opts: snapshot });
+}
 
 function plural(n: number, one: string, many: string): string {
   return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
@@ -241,10 +404,16 @@ watch(
     // Changing a step makes the state the visitor's own, the same rule the
     // generic shell applies to an example.
     if (exampleActive.value && !applyingExample) exampleActive.value = false;
+    recompute();
     syncFragment();
   },
   { deep: true },
 );
+// `settledInput` trails typing by the debounce; "Again" bumps the nonce to
+// re-roll an unseeded shuffle.
+watch([settledInput, shuffleNonce], recompute);
+// The first run happens during setup so the server HTML carries the result.
+recompute();
 
 function setInputNow(value: string): void {
   input.value = value;
@@ -270,7 +439,8 @@ function clearInput(): void {
   inputEl.value?.focus();
 }
 
-function resetSteps(): void {
+/** Turns every step off, so the result equals the input. */
+function clearSteps(): void {
   Object.assign(opts, DEFAULT_PIPELINE);
 }
 
@@ -281,7 +451,15 @@ async function paste(): Promise<void> {
 
 async function onFiles(files: File[]): Promise<void> {
   const file = files[0];
-  if (file) setInputNow(await file.text());
+  if (!file) return;
+  const text = await file.text();
+  // A NUL character means a binary file read as text: mojibake, not a list.
+  if (text.includes(String.fromCharCode(0))) {
+    fileProblem.value = `${file.name} does not look like a text file, so it was not loaded.`;
+    return;
+  }
+  fileProblem.value = null;
+  setInputNow(text);
 }
 
 function useResult(): void {
@@ -296,14 +474,13 @@ function download(): void {
 onMounted(() => {
   const frag = readFragment();
   const shared = frag.input !== undefined || Object.keys(frag.opts).length > 0;
-  if (shared) {
-    readOpts(frag.opts);
-    setInputNow(frag.input ?? "");
-  } else if (!exampleDismissed) {
+  if (shared || exampleDismissed) {
+    // Setup started from the example; replace it with the visitor's own state.
     applyingExample = true;
-    exampleActive.value = true;
-    Object.assign(opts, BASE, EXAMPLE_OPTS);
-    setInputNow(EXAMPLE);
+    exampleActive.value = false;
+    Object.assign(opts, BASE);
+    if (shared) readOpts(frag.opts);
+    setInputNow(shared ? (frag.input ?? "") : "");
     // The deep watcher on opts runs after this tick; release the guard then.
     queueMicrotask(() => {
       applyingExample = false;
@@ -312,7 +489,10 @@ onMounted(() => {
   mounted.value = true;
 });
 
-onBeforeUnmount(() => clearTimeout(debounce));
+onBeforeUnmount(() => {
+  clearTimeout(debounce);
+  stopWorker();
+});
 </script>
 
 <template>
@@ -422,15 +602,29 @@ onBeforeUnmount(() => clearTimeout(debounce));
           aria-labelledby="lines-result-label"
           spellcheck="false"
           placeholder="The processed lines appear here"
-          class="block h-64 w-full flex-1 resize-y bg-transparent px-3 py-2 font-mono text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+          class="block min-h-64 w-full grow resize-y bg-transparent px-3 py-2 font-mono text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
         />
         <p class="px-3 pb-2 text-xs text-muted-foreground tabular-nums" aria-live="polite">
-          {{ summary || "Nothing to process yet" }}
+          {{ filtering ? "Filtering" : summary || "Nothing to process yet" }}
         </p>
       </div>
     </div>
 
-    <ErrorBanner v-if="outcome.error" :message="outcome.error.message" :hint="outcome.error.fix" />
+    <ErrorBanner
+      v-if="problem"
+      id="lines-filter-problem"
+      :variant="problem.variant"
+      :message="problem.message"
+      :hint="problem.hint"
+    />
+    <ErrorBanner
+      v-if="fileProblem"
+      variant="warning"
+      dismissible
+      :message="fileProblem"
+      hint="Open a plain text file such as .txt, .csv or .log, or paste the lines in."
+      @dismiss="fileProblem = null"
+    />
 
     <!-- Steps, in the order the pipeline applies them. -->
     <div class="flex flex-col gap-3">
@@ -449,7 +643,7 @@ onBeforeUnmount(() => clearTimeout(debounce));
               >Ignore case</Label
             >
           </div>
-          <Button variant="outline" size="sm" @click="resetSteps">Reset steps</Button>
+          <Button variant="outline" size="sm" @click="clearSteps">Turn all steps off</Button>
         </div>
       </div>
 
@@ -508,6 +702,8 @@ onBeforeUnmount(() => clearTimeout(debounce));
           <div class="step-body">
             <Input
               id="lines-filter"
+              :aria-invalid="problem ? 'true' : undefined"
+              :aria-describedby="problem ? 'lines-filter-problem' : undefined"
               :model-value="opts.filter"
               class="h-8 w-48 font-mono"
               :placeholder="opts.filterRegex ? 'regular expression' : 'text to match'"

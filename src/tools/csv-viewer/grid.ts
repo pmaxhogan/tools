@@ -255,14 +255,97 @@ export function detectDialect(sample: string, overrides: DialectOverrides = {}):
   return { delimiter, quote, header };
 }
 
+export type EncodingId = "utf-8" | "windows-1252" | "utf-16le" | "utf-16be";
+
+export const ENCODING_LABELS: Record<EncodingId, string> = {
+  "utf-8": "UTF-8",
+  "windows-1252": "Windows-1252",
+  "utf-16le": "UTF-16 LE",
+  "utf-16be": "UTF-16 BE",
+};
+
 /** Byte order mark sniffing, for the encoding the file reader should use. */
-export function detectEncoding(head: Uint8Array): { encoding: string; bom: boolean } {
+export function detectEncoding(head: Uint8Array): { encoding: EncodingId; bom: boolean } {
   if (head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf) {
     return { encoding: "utf-8", bom: true };
   }
   if (head[0] === 0xff && head[1] === 0xfe) return { encoding: "utf-16le", bom: true };
   if (head[0] === 0xfe && head[1] === 0xff) return { encoding: "utf-16be", bom: true };
   return { encoding: "utf-8", bom: false };
+}
+
+/**
+ * True when the bytes are well-formed UTF-8. A slice cut from the middle of a
+ * file may start or end partway through a multi-byte character, so with
+ * `partial` set up to three leading continuation bytes are skipped and a
+ * truncated final character is tolerated.
+ */
+export function isValidUtf8(bytes: Uint8Array, partial = false): boolean {
+  let start = 0;
+  if (partial) {
+    while (start < 3 && start < bytes.length && ((bytes[start] as number) & 0xc0) === 0x80) {
+      start++;
+    }
+  }
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(start), { stream: partial });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Picks the encoding for a file from samples of its bytes. A byte order mark
+ * wins. Otherwise the text is UTF-8 when every sample is valid UTF-8, and
+ * Windows-1252 when one is not: that is what a spreadsheet app on Windows
+ * writes for a plain CSV export, and decoding it as UTF-8 would silently turn
+ * every accented letter into a replacement character.
+ *
+ * `samples[0]` must be the start of the file; later samples may be cut from
+ * anywhere in it.
+ */
+export function detectTextEncoding(samples: readonly Uint8Array[]): {
+  encoding: EncodingId;
+  bom: boolean;
+} {
+  const head = samples[0] ?? new Uint8Array(0);
+  const sniffed = detectEncoding(head);
+  if (sniffed.bom) return sniffed;
+  for (let i = 0; i < samples.length; i++) {
+    // The head starts on a character boundary; only its end may be cut.
+    if (!isValidUtf8(samples[i] as Uint8Array, true)) {
+      return { encoding: "windows-1252", bom: false };
+    }
+  }
+  return { encoding: "utf-8", bom: false };
+}
+
+/** True when a byte sample holds NUL bytes, which plain 8-bit text never does. */
+export function looksBinary(bytes: Uint8Array): boolean {
+  const limit = Math.min(bytes.length, 8192);
+  for (let i = 0; i < limit; i++) if (bytes[i] === 0) return true;
+  return false;
+}
+
+function notTextError(): ToolError {
+  return new ToolError(
+    "not-text",
+    "This does not look like a text file.",
+    "CSV and TSV are plain text. If this is a spreadsheet (.xlsx) or an archive, open it with the matching viewer, or export it as CSV first.",
+  );
+}
+
+/** Decodes a whole small file, detecting its encoding unless one is forced. */
+export function decodeBytes(
+  bytes: Uint8Array,
+  forced?: EncodingId,
+): { text: string; encoding: EncodingId; bom: boolean } {
+  const sniffed = detectTextEncoding([bytes]);
+  const encoding = forced ?? sniffed.encoding;
+  if (!encoding.startsWith("utf-16") && looksBinary(bytes)) throw notTextError();
+  const text = stripBom(new TextDecoder(encoding).decode(bytes));
+  return { text, encoding, bom: sniffed.bom && sniffed.encoding === encoding };
 }
 
 /* ---------------------------------------------------------------- */
@@ -375,6 +458,7 @@ export function papaConfig(dialect: Dialect): {
 /** Parses a whole string at once. Fine for pasted text and for tests. */
 export function parseCsv(text: string, overrides: DialectOverrides = {}): ParsedTable {
   const source = stripBom(text ?? "");
+  if (source.slice(0, 8192).includes(String.fromCharCode(0))) throw notTextError();
   if (source.trim() === "") {
     throw new ToolError(
       "empty-input",
@@ -401,13 +485,15 @@ export interface ParseProgress {
 export interface BlobParseOptions {
   overrides?: DialectOverrides;
   onProgress?: (progress: ParseProgress) => void;
+  /** Forces the text encoding instead of detecting it. */
+  encoding?: EncodingId;
   /** Checked between chunks; return true to abandon the parse. */
   isCanceled?: () => boolean;
 }
 
 export interface BlobParseResult {
   table: ParsedTable;
-  encoding: string;
+  encoding: EncodingId;
   bom: boolean;
 }
 
@@ -428,9 +514,19 @@ export async function parseBlob(
       "Pick a .csv or .tsv file that has at least one row.",
     );
   }
-  const head = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
-  const { encoding, bom } = detectEncoding(head);
-  const sampleBytes = await blob.slice(0, SAMPLE_CHARS).arrayBuffer();
+  const sampleBytes = new Uint8Array(await blob.slice(0, SAMPLE_CHARS).arrayBuffer());
+  // The head decides the dialect; a middle and a tail slice are checked too,
+  // so a file whose first accented letter sits far down is still caught.
+  const samples = [sampleBytes];
+  if (blob.size > SAMPLE_CHARS * 2) {
+    const mid = Math.floor(blob.size / 2);
+    samples.push(new Uint8Array(await blob.slice(mid, mid + SAMPLE_CHARS).arrayBuffer()));
+    samples.push(new Uint8Array(await blob.slice(blob.size - SAMPLE_CHARS).arrayBuffer()));
+  }
+  const sniffed = detectTextEncoding(samples);
+  const encoding = options.encoding ?? sniffed.encoding;
+  const bom = sniffed.bom && sniffed.encoding === encoding;
+  if (!encoding.startsWith("utf-16") && looksBinary(sampleBytes)) throw notTextError();
   const sample = new TextDecoder(encoding).decode(sampleBytes);
   if (sample.trim() === "") {
     throw new ToolError(
@@ -845,6 +941,13 @@ export interface ExportView {
   visible: readonly number[];
   /** Whether to write the column names as a first row. */
   header: boolean;
+  /**
+   * Inferred type per column index. When given, the JSON export writes a
+   * number column as JSON numbers (empty cells as null), but only when every
+   * cell reads back as exactly the same text, so a column holding 02134 or
+   * 1.50 stays strings.
+   */
+  types?: readonly ColumnType[];
 }
 
 function viewRows(view: ExportView): string[][] {
@@ -888,14 +991,40 @@ export function toJson(view: ExportView): string {
     used.set(name, seen + 1);
     names.push(seen === 0 ? name : `${name}_${seen + 1}`);
   }
-  const objects = viewRows(view).map((row) => {
-    const obj: Record<string, string> = {};
+  const data = viewRows(view);
+  // A column is written as numbers only when every filled cell in it survives
+  // the trip, so one column never mixes numbers and strings.
+  const numeric = view.visible.map((c, i) => {
+    if (view.types?.[c] !== "number") return false;
+    for (const row of data) {
+      const cell = row[i] ?? "";
+      if (cell.trim() !== "" && typeof jsonValue(cell) !== "number") return false;
+    }
+    return true;
+  });
+  const objects = data.map((row) => {
+    const obj: Record<string, string | number | null> = {};
     names.forEach((name, i) => {
-      obj[name] = row[i] ?? "";
+      const cell = row[i] ?? "";
+      if (!numeric[i]) obj[name] = cell;
+      else obj[name] = cell.trim() === "" ? null : jsonValue(cell);
     });
     return obj;
   });
   return JSON.stringify(objects, null, 2);
+}
+
+/**
+ * A cell of a number column as a JSON value: a number when its canonical form
+ * is exactly what was written, otherwise the original string. A ZIP code with
+ * a leading zero, a price written 1.50, and 1,234 all stay strings, because
+ * turning them into numbers would change what the file says.
+ */
+export function jsonValue(cell: string): string | number {
+  const s = cell.trim();
+  if (s === "" || !PLAIN_NUMBER.test(s)) return cell;
+  const n = Number(s);
+  return Number.isFinite(n) && String(n) === s ? n : cell;
 }
 
 function markdownCell(raw: string): string {
@@ -936,25 +1065,107 @@ export const MIN_COLUMN_WIDTH = 56;
 export const MAX_AUTO_COLUMN_WIDTH = 360;
 
 /**
- * A starting pixel width per column from the header and the first rows, so a
- * column of IDs is narrow and a column of sentences is not a sliver.
+ * Pixels a heading needs besides its name: the type badge, the sort icon, the
+ * gaps and padding around them, and the resize handle.
+ */
+export const HEADING_CHROME_PX = 92;
+/** A heading name longer than this many characters may be truncated. */
+export const HEADING_FULL_CHARS = 28;
+
+/**
+ * A starting pixel width per column, so a column of IDs is narrow and a column
+ * of sentences is not a sliver. The width is the larger of what the data
+ * needs and what the heading needs: the heading is the only thing that tells
+ * two columns apart, so a short column never squeezes its own name out.
  */
 export function autoColumnWidths(
   table: Pick<ParsedTable, "columns" | "rows">,
   charPx = 7.4,
   padPx = 34,
+  headingCharPx = 7,
 ): number[] {
   const sample = Math.min(table.rows.length, 200);
   return table.columns.map((name, c) => {
-    let chars = name.length + 2;
+    let chars = 0;
     for (let r = 0; r < sample; r++) {
       const len = table.rows[r]?.[c]?.length ?? 0;
       if (len > chars) chars = len;
     }
-    return Math.round(
-      Math.min(MAX_AUTO_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, chars * charPx + padPx)),
-    );
+    const data = chars * charPx + padPx;
+    const heading = Math.min(name.length, HEADING_FULL_CHARS) * headingCharPx + HEADING_CHROME_PX;
+    return Math.round(Math.min(MAX_AUTO_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, data, heading)));
   });
+}
+
+/**
+ * Shares leftover horizontal room among the visible columns in proportion to
+ * their widths, so a narrow table fills its panel instead of hugging the left
+ * edge. Returns a copy of the input when the columns already fill the space.
+ * No column grows past `maxGrow` times its own width.
+ */
+export function distributeSpareWidth(
+  widths: readonly number[],
+  visible: readonly number[],
+  available: number,
+  maxGrow = 2.5,
+): number[] {
+  let used = 0;
+  for (const c of visible) used += widths[c] ?? MIN_COLUMN_WIDTH;
+  const spare = Math.floor(available - used);
+  const out = [...widths];
+  if (spare <= 0 || used <= 0) return out;
+  for (const c of visible) {
+    const w = widths[c] ?? MIN_COLUMN_WIDTH;
+    out[c] = Math.floor(Math.min(w * maxGrow, w + (spare * w) / used));
+  }
+  return out;
+}
+
+/**
+ * Left edge of each visible column, plus one final entry for the total width:
+ * `offsets[i]` is where `visible[i]` starts and `offsets[visible.length]` is
+ * where the last one ends.
+ */
+export function columnOffsets(widths: readonly number[], visible: readonly number[]): number[] {
+  const offsets = new Array<number>(visible.length + 1);
+  let x = 0;
+  for (let i = 0; i < visible.length; i++) {
+    offsets[i] = x;
+    x += widths[visible[i] as number] ?? MIN_COLUMN_WIDTH;
+  }
+  offsets[visible.length] = x;
+  return offsets;
+}
+
+/**
+ * The window of visible-column positions a horizontal virtual scroller should
+ * render: every column that overlaps the viewport, plus `overscan` either
+ * side. `offsets` comes from columnOffsets.
+ */
+export function visibleColumnWindow(
+  offsets: readonly number[],
+  scrollLeft: number,
+  viewportWidth: number,
+  overscan = 3,
+): { start: number; end: number } {
+  const count = offsets.length - 1;
+  if (count <= 0) return { start: 0, end: 0 };
+  // First column whose right edge is past the left of the viewport.
+  let lo = 0;
+  let hi = count;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((offsets[mid + 1] as number) <= scrollLeft) lo = mid + 1;
+    else hi = mid;
+  }
+  const first = Math.min(lo, count - 1);
+  const right = scrollLeft + viewportWidth;
+  let last = first;
+  while (last < count && (offsets[last] as number) < right) last++;
+  return {
+    start: Math.max(0, first - overscan),
+    end: Math.min(count, Math.max(last, first + 1) + overscan),
+  };
 }
 
 /** The window of rows a virtual scroller should render. */

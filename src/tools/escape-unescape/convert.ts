@@ -215,7 +215,27 @@ export function decodeText(format: string, text: string): string {
       );
     }
   }
+  if (format === "json") {
+    return run(stripJsonQuotes(text).text, { format, direction: "unescape" });
+  }
   return run(text, { format, direction: "unescape" });
+}
+
+/**
+ * People paste a whole JSON string literal, surrounding quotes included. One
+ * matching pair is dropped so the content decodes; `offset` is how far the
+ * remaining text sits from the start of what was pasted.
+ */
+export function stripJsonQuotes(text: string): { text: string; offset: number } {
+  const lead = text.length - text.trimStart().length;
+  const trimmed = text.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    const inner = trimmed.slice(1, -1);
+    // `a\"` ends in an escaped quote, not a closing one: leave that alone.
+    const trailing = /\\*$/.exec(inner)?.[0].length ?? 0;
+    if (trailing % 2 === 0) return { text: inner, offset: lead + 1 };
+  }
+  return { text, offset: 0 };
 }
 
 /* ------------------------------------------------------------------ */
@@ -384,7 +404,12 @@ export function locateDecodeError(format: string, text: string): DecodeErrorLoca
   if (BASE64_FAMILY.has(format)) return locateBase64(text);
   if (format === "hex") return locateHex(text);
   if (URL_FAMILY.has(format)) return locateUrl(text, format);
-  if (format === "json") return locateJson(text);
+  if (format === "json") {
+    const stripped = stripJsonQuotes(text);
+    const inner = locateJson(stripped.text);
+    if (!inner || stripped.offset === 0) return inner;
+    return locate(text, inner.index + stripped.offset, inner.length, inner.reason);
+  }
   return null;
 }
 

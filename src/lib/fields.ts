@@ -19,6 +19,7 @@
  * writes those back out after the known pairs.
  */
 import type { ToolFieldSpec, ToolFieldsFormat } from "../tools/types";
+import { visibilityHolds } from "./option-visibility";
 
 export interface ParsedFields {
   /** Value per field key. Fields with no value are absent. */
@@ -50,7 +51,8 @@ function tokenize(text: string, separator: Separator): string[] {
 function keyIndex(fields: ToolFieldSpec[]): Map<string, ToolFieldSpec> {
   const index = new Map<string, ToolFieldSpec>();
   for (const field of fields) {
-    if (field.bare) continue;
+    // A bare field is indexed too: someone who types "formula=NaCl" means the
+    // formula box, and composing writes it back in its bare form.
     index.set(field.key.toLowerCase(), field);
     for (const alias of field.aliases ?? []) {
       if (!index.has(alias.toLowerCase())) index.set(alias.toLowerCase(), field);
@@ -116,6 +118,24 @@ export function parseFields(
  * Empty fields are simply left out, which is what lets a "solve for the
  * missing one" tool work from a form.
  */
+/**
+ * The fields a form shows right now: those whose `visibleWhen` holds against
+ * the tool's current options, plus any that already hold a value (a filled
+ * box is never hidden, so no typed value is out of sight).
+ */
+export function visibleFields(
+  fields: ToolFieldSpec[],
+  opts: Record<string, unknown> | undefined,
+  values: Record<string, string>,
+): ToolFieldSpec[] {
+  return fields.filter(
+    (field) =>
+      field.visibleWhen === undefined ||
+      (values[field.key] ?? "") !== "" ||
+      visibilityHolds(field.visibleWhen, opts ?? {}),
+  );
+}
+
 export function composeFields(
   values: Record<string, string>,
   fields: ToolFieldSpec[],

@@ -31,6 +31,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import CopyButton from "../CopyButton.vue";
+import ErrorBanner from "../ErrorBanner.vue";
 import FileDrop from "../FileDrop.vue";
 import ProgressBar from "../ProgressBar.vue";
 
@@ -74,7 +75,19 @@ const ready = ref(false);
 /* ---------------------------------------------------------------- */
 
 const areaWrap = ref<HTMLElement | null>(null);
+const rootEl = ref<HTMLElement | null>(null);
 const selection = ref("");
+
+/**
+ * The selection stays in force while focus is anywhere in the panel, so
+ * "Copy all counts" or the token encoding switch still act on it. It ends
+ * when focus leaves the panel altogether.
+ */
+function onFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget as Node | null;
+  if (next && rootEl.value?.contains(next)) return;
+  selection.value = "";
+}
 
 function readSelection(): void {
   const el = areaWrap.value?.querySelector("textarea");
@@ -88,6 +101,13 @@ function readSelection(): void {
 function onSelectionChange(): void {
   if (document.activeElement === areaWrap.value?.querySelector("textarea")) readSelection();
 }
+
+/** Text past this length is left out of the share link by the fragment helper. */
+const LINK_LIMIT = 2000;
+const tooLongForLink = computed(() => !exampleActive.value && text.value.length > LINK_LIMIT);
+
+/** Why the last opened file was not loaded, if it was not. */
+const fileNote = ref("");
 
 /** What the tiles count: the selection when there is one, otherwise everything. */
 const target = computed(() => selection.value || analyzed.value);
@@ -241,8 +261,8 @@ const smsPercent = computed(() => {
 const smsDetail = computed(() => {
   const info = sms.value;
   if (info.segments === 0) return "160 left";
-  const parts = info.segments === 1 ? "1 message" : `${info.segments} messages`;
-  return `${parts}, ${n(info.remaining)} left in the last`;
+  const parts = info.segments === 1 ? "1 message" : `${n(info.segments)} messages`;
+  return `${parts}, ${n(info.remaining)} left`;
 });
 
 const overflow = computed(() => {
@@ -300,7 +320,16 @@ function clearAll(): void {
 async function onFiles(files: File[]): Promise<void> {
   const file = files[0];
   if (!file) return;
+  // A NUL byte in the first stretch means this is not text; counting the
+  // replacement characters a binary file decodes to would be meaningless.
+  const head = new Uint8Array(await file.slice(0, 8192).arrayBuffer());
+  if (head.includes(0)) {
+    fileNote.value = `${file.name} does not look like a text file, so it was not loaded. Open a plain text file such as .txt, .md or .csv.`;
+    return;
+  }
+  fileNote.value = "";
   exampleActive.value = false;
+  selection.value = "";
   text.value = await file.text();
 }
 
@@ -338,7 +367,11 @@ const frequencyCsv = computed(() =>
 </script>
 
 <template>
-  <div class="flex flex-col gap-5 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] sm:p-6">
+  <div
+    ref="rootEl"
+    class="flex flex-col gap-5 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] sm:p-6"
+    @focusout="onFocusOut"
+  >
     <!-- editor -->
     <FileDrop
       bare
@@ -394,11 +427,22 @@ const frequencyCsv = computed(() =>
             @select="readSelection"
             @keyup="readSelection"
             @mouseup="readSelection"
-            @blur="selection = ''"
           />
         </div>
       </template>
     </FileDrop>
+
+    <ErrorBanner
+      v-if="fileNote"
+      variant="warning"
+      :message="fileNote"
+      dismissible
+      @dismiss="fileNote = ''"
+    />
+    <p v-if="tooLongForLink" class="-mt-2 text-xs text-muted-foreground" data-testid="link-note">
+      This text is over {{ n(LINK_LIMIT) }} characters, so a shared link carries your settings but
+      not the text.
+    </p>
 
     <!-- headline tiles -->
     <div class="grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="tiles">
@@ -452,6 +496,7 @@ const frequencyCsv = computed(() =>
             :value="meter.percent"
             :label="meter.label"
             :detail="meter.detail"
+            :aria-label="`${meter.label}: ${meter.detail}`"
             :tone="TONE[meter.tone]"
             size="sm"
           />
@@ -469,12 +514,17 @@ const frequencyCsv = computed(() =>
         <div class="flex flex-col gap-1">
           <ProgressBar
             :value="smsPercent"
-            :label="`SMS (${sms.encoding}, ${sms.perSegment} per message)`"
+            :label="`SMS, ${sms.encoding}`"
             :detail="smsDetail"
+            :aria-label="`SMS, ${sms.encoding}, ${sms.perSegment} per message: ${smsDetail}`"
             :tone="TONE[smsTone]"
             size="sm"
           />
-          <p v-if="sms.encoding === 'UCS-2'" class="text-xs text-muted-foreground">
+          <p v-if="sms.encoding === 'GSM-7'" class="text-xs text-muted-foreground">
+            {{ sms.perSegment }} characters per message.
+          </p>
+          <p v-else class="text-xs text-muted-foreground">
+            {{ sms.perSegment }} per message.
             <span class="font-mono text-foreground">{{ sms.forcing.join(" ") }}</span>
             is outside the GSM alphabet, so the whole message is sent as UCS-2 and each part holds
             fewer characters.
@@ -560,7 +610,12 @@ const frequencyCsv = computed(() =>
             >
             <CopyButton :text="frequencyCsv" label="Copy CSV" toast-title="Word counts copied" />
           </div>
-          <div class="max-h-72 overflow-y-auto px-1 pb-2" tabindex="0" aria-label="Word counts">
+          <div
+            class="max-h-72 overflow-y-auto px-1 pb-2"
+            role="region"
+            tabindex="0"
+            aria-label="Word counts"
+          >
             <table class="w-full text-sm">
               <thead class="sr-only">
                 <tr>

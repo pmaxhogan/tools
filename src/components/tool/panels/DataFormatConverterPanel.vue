@@ -47,10 +47,12 @@ const error = ref<{ message: string; hint?: string } | null>(null);
 const position = ref<ErrorPosition | null>(null);
 const sourcePane = ref<InstanceType<typeof CodePane> | null>(null);
 
-const { input, opts, exampleActive, clearExample, flush } = useTransformState(props.meta, convert);
+const { input, opts, exampleActive, clearExample, flush, paused, convertNow } = useTransformState(
+  props.meta,
+  convert,
+);
 
-function convert(): void {
-  const text = input.value;
+function convert(text: string, raw: Record<string, unknown>): void {
   if (!text.trim()) {
     output.value = "";
     detected.value = null;
@@ -59,7 +61,7 @@ function convert(): void {
     position.value = null;
     return;
   }
-  const options = opts.value as ConvertOpts;
+  const options = raw as ConvertOpts;
   try {
     const result = convertDocument(text, options);
     output.value = result.output;
@@ -147,6 +149,15 @@ function swap(): void {
         {{ detectedLabel }}
       </span>
     </div>
+
+    <ErrorBanner
+      v-if="paused"
+      variant="info"
+      title="Large input"
+      message="Live conversion is paused for an input this large so typing stays responsive. Converting it can take a while, and the page may not respond until it finishes."
+    >
+      <Button size="sm" @click="convertNow">Convert now</Button>
+    </ErrorBanner>
 
     <div class="grid gap-4 lg:grid-cols-2">
       <CodePane

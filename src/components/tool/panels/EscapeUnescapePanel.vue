@@ -113,7 +113,14 @@ interface LoadedFile {
 }
 
 const format = ref(FRESH_FORMAT);
-const plain = ref("");
+/*
+ * The refs start out holding the worked example rather than empty, so the
+ * server rendered HTML already has the example chip and its results. An empty
+ * first render made the page jump once the example landed in onMounted.
+ * onMounted then swaps in a shared link's state, or empties the box if the
+ * example was dismissed earlier in this session.
+ */
+const plain = ref(EXAMPLE);
 const encoded = ref("");
 /** The side the visitor typed in last; the other side is derived from it. */
 const source = ref<Side>("plain");
@@ -127,7 +134,7 @@ const errorLocation = ref<DecodeErrorLocation | null>(null);
 /** Bytes the encoded side decodes to when they are a file rather than text. */
 const decodedFile = shallowRef<{ bytes: Uint8Array; kind: SniffedBytes } | null>(null);
 const previewUrl = ref<string | null>(null);
-const exampleActive = ref(false);
+const exampleActive = ref(true);
 const mounted = ref(false);
 const plainEl = ref<HTMLTextAreaElement | null>(null);
 const encodedEl = ref<HTMLTextAreaElement | null>(null);
@@ -393,6 +400,10 @@ const encodedReadout = computed(() => {
 onMounted(() => {
   const frag = readFragment();
   const shared = frag.input !== undefined || Object.keys(frag.opts).length > 0;
+  if (shared || exampleDismissed) {
+    exampleActive.value = false;
+    plain.value = "";
+  }
   if (shared) {
     const wanted = frag.opts.format ?? LEGACY_DEFAULT_FORMAT;
     format.value = knownFormats.value.has(wanted) ? wanted : LEGACY_DEFAULT_FORMAT;
@@ -405,13 +416,13 @@ onMounted(() => {
     } else {
       plain.value = frag.input ?? "";
     }
-  } else if (!exampleDismissed) {
-    exampleActive.value = true;
-    plain.value = EXAMPLE;
   }
   convert();
   mounted.value = true;
 });
+
+// Run once during setup as well, so the server HTML carries the encoded example.
+convert();
 
 onBeforeUnmount(() => {
   clearTimeout(debounce);
@@ -439,12 +450,14 @@ onBeforeUnmount(() => {
         >
           {{ quick.label }}
         </button>
-        <div class="flex min-w-0 flex-1 items-center gap-2 sm:justify-end">
+        <div
+          class="flex min-w-0 basis-full items-center gap-2 sm:flex-1 sm:basis-auto sm:justify-end"
+        >
           <span id="escape-format-label" class="shrink-0 text-xs text-muted-foreground"
             >All {{ knownFormats.size }} encodings</span
           >
           <SearchableSelect
-            class="w-full min-w-0 sm:w-72"
+            class="min-w-0 flex-1 sm:w-72 sm:flex-none"
             :spec="formatSpec"
             :model-value="format"
             aria-labelledby="escape-format-label"
@@ -690,7 +703,7 @@ onBeforeUnmount(() => {
             class="max-h-32 max-w-40 rounded-[8px] border bg-secondary object-contain"
           />
           <div class="min-w-0 flex-1">
-            <p class="text-sm font-medium">Decodes to a {{ decodedFile.kind.label }}</p>
+            <p class="text-sm font-medium">Decoded file: {{ decodedFile.kind.label }}</p>
             <p class="text-xs text-muted-foreground tabular-nums">
               {{ formatBytes(decodedFile.bytes.length) }}, {{ decodedFile.kind.mime }}
             </p>

@@ -5,7 +5,7 @@ export const meta: ToolMeta = {
   icon: "KeySquare",
   name: "SSH Key Generator",
   description:
-    "Generate an Ed25519 or ECDSA SSH key pair in your browser, with fingerprint and PEM export.",
+    "Generate an Ed25519 or ECDSA SSH key pair in your browser, with downloads, fingerprints, and PEM export.",
   category: "Security",
   keywords: [
     "ssh key generator",
@@ -71,7 +71,7 @@ export const meta: ToolMeta = {
   // No examples: the input is "none" and every run produces a real key pair.
   copy: {
     what: "Generates a fresh SSH key pair on your device and shows every form you might need for it: the OpenSSH public key line for authorized_keys, the OpenSSH private key in the openssh-key-v1 container that ssh reads directly, the SHA256 fingerprint that ssh-keygen -lf prints, and PKCS#8 and SubjectPublicKeyInfo PEM blocks for libraries and tools that want the generic formats. Ed25519 is the default; ECDSA on NIST P-256 is there for the environments that require a NIST curve.",
-    how: "Pick a key type, optionally add a comment such as you@laptop so the key is identifiable in a list, and generate. Copy the private key into ~/.ssh/id_ed25519 and run chmod 600 on it, then append the public key line to ~/.ssh/authorized_keys on the server you want to reach. Compare the SHA256 fingerprint against what the server reports to confirm the right key is in place.",
+    how: "Pick a key type, optionally add a comment such as you@laptop so the key is identifiable in a list, and press Generate key pair. Download the private key as id_ed25519 into ~/.ssh and run chmod 600 on it, then append the public key line to ~/.ssh/authorized_keys on the server you want to reach. The page lists the exact commands, and shows the SHA256 and legacy MD5 fingerprints so you can compare against what the server or Git host reports. Changing a setting never replaces a pair you already made; only the button does.",
     why: "The other online SSH key generators run ssh-keygen on their own server and send you the result, which means a machine you do not control created your private key and had a copy of it. Here the key is drawn from your browser's cryptographic random source and formatted locally: your files and inputs never leave your device, and the page has no server endpoint at all. It also gives you the fingerprint and both PEM forms in the same view, which usually means three separate commands.",
     faq: [
       {

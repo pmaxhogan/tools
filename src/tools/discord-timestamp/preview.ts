@@ -64,13 +64,28 @@ export function relativeText(ms: number, now: number): string {
   else if (minutes < 90) body = "an hour";
   else if (hours < 22) body = `${hours} hours`;
   else if (hours < 36) body = "a day";
-  else if (days < 26) body = `${days} days`;
+  // Hours round up to 36 half an hour before days round up to 2, so the
+  // count is floored at 2 here: "1 days" is never right.
+  else if (days < 26) body = `${Math.max(2, days)} days`;
   else if (days < 46) body = "a month";
   else if (days < 320) body = `${Math.max(2, months)} months`;
   else if (days < 548) body = "a year";
   else body = `${Math.max(2, years)} years`;
 
   return diff > 0 ? `in ${body}` : `${body} ago`;
+}
+
+const hourStyleCache = new Map<string, boolean>();
+
+/** True for a locale whose clock runs 00 to 23. */
+function usesTwoDigitHour(locale?: string): boolean {
+  const key = locale ?? "";
+  let known = hourStyleCache.get(key);
+  if (known === undefined) {
+    known = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions().hour12 === false;
+    hourStyleCache.set(key, known);
+  }
+  return known;
 }
 
 /**
@@ -87,8 +102,14 @@ export function previewStyle(
   timeZone?: string,
 ): string {
   const date = new Date(ms);
+  // Locales on a 24 hour clock write 04:30, not 4:30, and so does Discord.
+  const hour = usesTwoDigitHour(locale) ? "2-digit" : "numeric";
   const fmt = (options: Intl.DateTimeFormatOptions): string =>
-    new Intl.DateTimeFormat(locale, { ...options, timeZone }).format(date);
+    new Intl.DateTimeFormat(locale, {
+      ...options,
+      ...(options.hour ? { hour } : {}),
+      timeZone,
+    }).format(date);
   switch (code) {
     case "t":
       return fmt({ hour: "numeric", minute: "2-digit" });

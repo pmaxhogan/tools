@@ -29,10 +29,12 @@ const error = ref<{ message: string; hint?: string } | null>(null);
 const position = ref<SqlErrorPosition | null>(null);
 const sourcePane = ref<InstanceType<typeof CodePane> | null>(null);
 
-const { input, opts, exampleActive, clearExample } = useTransformState(props.meta, format);
+const { input, opts, exampleActive, clearExample, paused, convertNow } = useTransformState(
+  props.meta,
+  format,
+);
 
-function format(): void {
-  const text = input.value;
+function format(text: string, raw: Record<string, unknown>): void {
   if (!text.trim()) {
     output.value = "";
     error.value = null;
@@ -40,7 +42,7 @@ function format(): void {
     return;
   }
   try {
-    output.value = run(text, opts.value as SqlFormatOpts);
+    output.value = run(text, raw as SqlFormatOpts);
     error.value = null;
     position.value = null;
   } catch (e) {
@@ -53,23 +55,19 @@ function format(): void {
 
 const minifying = computed(() => String(opts.value.mode) === "minify");
 
-/** Minify ignores every formatting knob, so those controls step aside. */
-const FORMAT_ONLY = new Set([
-  "dialect",
-  "keywordCase",
-  "tabWidth",
-  "linesBetweenQueries",
-  "expressionWidth",
-]);
-function relevant(spec: OptionSpec): boolean {
-  return !(minifying.value && FORMAT_ONLY.has(spec.id));
+/**
+ * Minify ignores the formatting knobs. They stay in place, disabled, so the
+ * row does not reflow when the mode flips; the dialect stays live because it
+ * decides whether "#" starts a comment.
+ */
+const FORMAT_ONLY = new Set(["keywordCase", "tabWidth", "linesBetweenQueries", "expressionWidth"]);
+function idle(spec: OptionSpec): boolean {
+  return minifying.value && FORMAT_ONLY.has(spec.id);
 }
-/** Mode first: it decides which of the other controls exist. */
+/** Mode first: it decides which of the other controls apply. */
 const visibleOptions = computed(() => {
   const all = props.meta.options ?? [];
-  return [...all.filter((s) => s.id === "mode"), ...all.filter((s) => s.id !== "mode")].filter(
-    relevant,
-  );
+  return [...all.filter((s) => s.id === "mode"), ...all.filter((s) => s.id !== "mode")];
 });
 
 function goToError(): void {
@@ -81,14 +79,32 @@ function goToError(): void {
 <template>
   <div class="flex flex-col gap-4 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] sm:p-6">
     <div class="flex flex-wrap items-end gap-3">
-      <div
+      <fieldset
         v-for="spec in visibleOptions"
         :key="spec.id"
-        :class="spec.kind === 'number' ? 'w-36' : spec.id === 'dialect' ? 'min-w-52' : ''"
+        :disabled="idle(spec)"
+        class="min-w-0 transition-opacity duration-[120ms]"
+        :class="[
+          spec.kind === 'number' ? 'w-36' : spec.id === 'dialect' ? 'min-w-52' : '',
+          idle(spec) ? 'opacity-50' : '',
+        ]"
       >
         <OptionControl v-model="opts[spec.id]" :spec="spec" />
-      </div>
+      </fieldset>
     </div>
+    <p v-if="minifying" class="-mt-2 text-xs text-muted-foreground">
+      Minify removes every comment and collapses whitespace. Text inside quotes is left exactly as
+      written.
+    </p>
+
+    <ErrorBanner
+      v-if="paused"
+      variant="info"
+      title="Large input"
+      message="Live conversion is paused for an input this large so typing stays responsive. Converting it can take a while, and the page may not respond until it finishes."
+    >
+      <Button size="sm" @click="convertNow">Convert now</Button>
+    </ErrorBanner>
 
     <div class="grid gap-4 lg:grid-cols-2">
       <CodePane

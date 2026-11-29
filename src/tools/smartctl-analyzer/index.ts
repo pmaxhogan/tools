@@ -57,7 +57,7 @@ export interface SmartReport {
   errorCount?: number;
 }
 
-interface Finding {
+export interface Finding {
   severity: "fail" | "watch";
   /** Short clause used to build the headline. */
   reason: string;
@@ -134,7 +134,7 @@ const SMARTCTL_MARKERS = [
   /SMART overall-health self-assessment/i,
 ];
 
-function looksLikeSmartctl(text: string): boolean {
+export function looksLikeSmartctl(text: string): boolean {
   return SMARTCTL_MARKERS.some((re) => re.test(text));
 }
 
@@ -529,7 +529,7 @@ export function analyze(report: SmartReport): { verdict: Verdict; findings: Find
   return { verdict, findings };
 }
 
-function headline(verdict: Verdict, findings: Finding[], report: SmartReport): string {
+export function headline(verdict: Verdict, findings: Finding[], report: SmartReport): string {
   if (verdict === "FAILING") {
     const reasons = findings
       .filter((f) => f.severity === "fail")

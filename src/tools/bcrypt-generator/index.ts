@@ -486,3 +486,120 @@ export async function run(input: string, opts: BcryptOpts): Promise<BcryptResult
 }
 
 export default { run } satisfies ToolLogic<string, BcryptResult, BcryptOpts>;
+
+/* ------------------------------------------------------------------ */
+/* helpers for the bespoke panel                                       */
+/* ------------------------------------------------------------------ */
+
+/** One labeled piece of an encoded hash string, in the order it appears. */
+export interface HashPart {
+  label: string;
+  value: string;
+  note: string;
+}
+
+/** Which family an encoded hash belongs to, or null when the prefix is unknown. */
+export function detectAlgorithm(hash: string): "bcrypt" | "argon2" | "scrypt" | null {
+  const text = hash.trim();
+  if (BCRYPT_PREFIX_RE.test(text)) return "bcrypt";
+  if (ARGON2_PREFIX_RE.test(text)) return "argon2";
+  if (SCRYPT_PREFIX_RE.test(text)) return "scrypt";
+  return null;
+}
+
+/**
+ * Split an encoded hash into its labeled parts. Returns an empty list when the
+ * string is not a complete hash in one of the three formats this tool writes,
+ * so the panel can simply render nothing.
+ */
+export function describeHash(hash: string): HashPart[] {
+  const text = hash.trim();
+  const b = BCRYPT_RE.exec(text);
+  if (b) {
+    const cost = Number(b[2]);
+    return [
+      { label: "Version", value: `$${b[1]}$`, note: "bcrypt revision prefix" },
+      {
+        label: "Cost",
+        value: b[2]!,
+        note: `2^${cost} = ${(2 ** cost).toLocaleString("en-US")} key setup rounds`,
+      },
+      { label: "Salt", value: b[3]!.slice(0, 22), note: "16 bytes in bcrypt base64" },
+      { label: "Digest", value: b[3]!.slice(22), note: "23 bytes in bcrypt base64" },
+    ];
+  }
+  const a = ARGON2_RE.exec(text);
+  if (a) {
+    const salt = fromB64(a[6]!);
+    const digest = fromB64(a[7]!);
+    return [
+      { label: "Variant", value: `argon2${a[1]}`, note: "argon2 flavor" },
+      { label: "Version", value: `v=${a[2]}`, note: "19 is version 1.3, the current one" },
+      { label: "Memory", value: `m=${a[3]}`, note: `${mib(Number(a[3]))} per hash` },
+      { label: "Iterations", value: `t=${a[4]}`, note: "passes over the memory" },
+      { label: "Parallelism", value: `p=${a[5]}`, note: "lanes" },
+      { label: "Salt", value: a[6]!, note: `${salt ? salt.length : "?"} bytes in base64` },
+      { label: "Digest", value: a[7]!, note: `${digest ? digest.length : "?"} bytes in base64` },
+    ];
+  }
+  const s = SCRYPT_RE.exec(text);
+  if (s) {
+    const salt = fromB64(s[4]!);
+    const digest = fromB64(s[5]!);
+    const logN = Number(s[1]);
+    return [
+      { label: "Scheme", value: "$scrypt$", note: "this tool's own layout" },
+      {
+        label: "Cost",
+        value: `ln=${s[1]}`,
+        note: logN <= 30 ? `N = ${(2 ** logN).toLocaleString("en-US")}` : "N = 2^ln",
+      },
+      { label: "Block size", value: `r=${s[2]}`, note: "memory per block" },
+      { label: "Parallelism", value: `p=${s[3]}`, note: "independent mixes" },
+      { label: "Salt", value: s[4]!, note: `${salt ? salt.length : "?"} bytes in base64` },
+      { label: "Digest", value: s[5]!, note: `${digest ? digest.length : "?"} bytes in base64` },
+    ];
+  }
+  return [];
+}
+
+/** Seconds as the largest sensible unit, one decimal at most. */
+export function humanDuration(seconds: number): string {
+  const units: [number, string][] = [
+    [31_557_600, "year"],
+    [86_400, "day"],
+    [3600, "hour"],
+    [60, "minute"],
+    [1, "second"],
+  ];
+  if (!(seconds >= 1)) return "under a second";
+  for (const [size, name] of units) {
+    if (seconds >= size) {
+      const n = seconds / size;
+      const shown = n >= 10 ? Math.round(n).toLocaleString("en-US") : n.toFixed(1);
+      return `${shown} ${name}${shown === "1.0" ? "" : "s"}`;
+    }
+  }
+  return "under a second";
+}
+
+/**
+ * What a measured hash duration means for an attacker running the same code
+ * on the same machine: guesses per second, and how long a list of `guesses`
+ * candidates would take. A real attacker has faster hardware, so the time is
+ * an upper bound, and the panel says so.
+ */
+export function attackEstimate(
+  durationMs: number,
+  guesses = 1_000_000,
+): { perSecond: string; forList: string } {
+  const ms = Math.max(durationMs, 0.01);
+  const rate = 1000 / ms;
+  const perSecond =
+    rate >= 100
+      ? Math.round(rate).toLocaleString("en-US")
+      : rate >= 10
+        ? rate.toFixed(1)
+        : rate.toFixed(2);
+  return { perSecond, forList: humanDuration((ms * guesses) / 1000) };
+}

@@ -9,7 +9,16 @@ const dismissedExamples = new Set<string>();
 </script>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  provide,
+  ref,
+  shallowRef,
+  watch,
+} from "vue";
 import type { OptionSpec, SelectOptionSpec, ToolExample, ToolMeta } from "@/tools/types";
 import { ToolError, type ToolLogic } from "@/tools/types";
 import { loaders } from "@/tools/loaders";
@@ -365,6 +374,18 @@ function onInputKeydown(event: KeyboardEvent): void {
  * it. Text only: a cleared file is one click to load again.
  */
 const cleared = ref<{ input: string; panes: string[] } | null>(null);
+
+/**
+ * True from first paint until the tool's logic module has loaded and the
+ * worked example has (or has not) been applied. The example chip only exists
+ * after that, and on a phone it wraps under the "Input" label, so its late
+ * arrival pushed the text box and everything under it down by 40 to 60px.
+ * While this is set the header rows hold an invisible stand-in of the chip's
+ * size, so the row is already its final height when the chip lands.
+ */
+const examplePending = ref(
+  textExamples.length > 0 && !quickEntry && !dismissedExamples.has(props.meta.slug),
+);
 /** True while undoClear is writing the text back, so the watchers keep quiet. */
 let restoring = false;
 
@@ -372,18 +393,62 @@ const hasTypedInput = computed(() =>
   multi ? panes.value.some(Boolean) : input.value !== "" && !fileBytes.value,
 );
 
+/**
+ * Puts focus back in the input after a control that was under it went away.
+ * Clear and Undo both remove the button that was just pressed, and a removed
+ * button drops focus on <body>: for a keyboard user that is the top of a page
+ * with two hundred sidebar links between them and the tool.
+ */
+function focusInput(paneIndex = 0): void {
+  void nextTick(() => {
+    const root = rootEl.value;
+    if (!root) return;
+    const panesEls = root.querySelectorAll<HTMLElement>("[data-pane] textarea");
+    const target =
+      panesEls[paneIndex] ??
+      panesEls[0] ??
+      root.querySelector<HTMLElement>('[data-testid="fields"] input') ??
+      root.querySelector<HTMLElement>("#tool-input-well textarea, #tool-input-well input");
+    // A collapsed quick-entry box or a hidden raw box cannot take focus.
+    if (target && target.offsetParent !== null) target.focus();
+    else root.focus();
+  });
+}
+
 /** Empties every text input and offers to put it back. */
 function clearInput(): void {
   if (!hasTypedInput.value) return;
   if (exampleActive.value) {
     // An example is the shell's own text: clearing it has nothing to undo.
     clearExample();
+    focusInput();
     return;
   }
   const snapshot = { input: input.value, panes: [...panes.value] };
   input.value = "";
   if (multi) panes.value = paneSpecs.map(() => "");
   cleared.value = snapshot;
+  focusInput();
+}
+
+/**
+ * One pane's own Clear button. The other panes are left alone, and the same
+ * Undo row comes up as for clearing everything. An untouched example is the
+ * exception, as it is everywhere: the remaining pane simply stops being one.
+ */
+function clearPane(index: number): void {
+  if (!panes.value[index]) return;
+  const snapshot = { input: input.value, panes: [...panes.value] };
+  const wasExample = exampleActive.value;
+  // The other pane still holds text, which the panes watcher would read as
+  // "typing again" and use to withdraw the Undo offer it is about to make.
+  restoring = true;
+  panes.value = panes.value.map((pane, i) => (i === index ? "" : pane));
+  cleared.value = wasExample ? null : snapshot;
+  void Promise.resolve().then(() => {
+    restoring = false;
+  });
+  focusInput(index);
 }
 
 function undoClear(): void {
@@ -397,6 +462,7 @@ function undoClear(): void {
   void Promise.resolve().then(() => {
     restoring = false;
   });
+  focusInput();
 }
 
 let logic: ToolLogic | null = null;
@@ -726,6 +792,10 @@ onMounted(async () => {
     isDialogOpen: () => document.querySelector("[data-dismissable-layer]") !== null,
   });
 
+  // A shared link never gets an example, so there is no chip to hold room for.
+  const early = readFragment();
+  if (early.input || early.inputs?.some(Boolean)) examplePending.value = false;
+
   const mod = (await loaders[props.meta.slug]()) as ToolLogic;
   if (disposed) return;
   logic = mod;
@@ -775,6 +845,7 @@ onMounted(async () => {
     // noticed the chip and cleared it. The box offers "Load example" instead.
     if (example && !quickEntry) applyExample(textExamples.indexOf(example));
   }
+  examplePending.value = false;
 
   run();
 });
@@ -874,7 +945,7 @@ function onFiles(files: File[]) {
     -->
     <div v-if="multi" class="flex flex-col gap-2" data-testid="input-panes">
       <div
-        v-if="exampleActive || canSwap"
+        v-if="exampleActive || examplePending || canSwap"
         class="flex flex-wrap items-center justify-between gap-2"
       >
         <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -884,6 +955,13 @@ function onFiles(files: File[]) {
             :index="exampleIndex"
             @select="selectExample"
             @clear="clearExample"
+          />
+          <span
+            v-else-if="examplePending"
+            aria-hidden="true"
+            data-testid="example-placeholder"
+            class="invisible max-w-full"
+            :class="textExamples.length < 2 ? 'h-[30px] w-36' : 'h-8 w-60'"
           />
         </div>
         <Button v-if="canSwap" variant="ghost" size="sm" @click="swapPanes">
@@ -900,6 +978,7 @@ function onFiles(files: File[]) {
           :key="spec.id"
           v-model="panes[index]"
           :spec="spec"
+          @clear="clearPane(index)"
         />
       </div>
     </div>
@@ -963,6 +1042,13 @@ function onFiles(files: File[]) {
                 :index="exampleIndex"
                 @select="selectExample"
                 @clear="clearExample"
+              />
+              <span
+                v-else-if="examplePending"
+                aria-hidden="true"
+                data-testid="example-placeholder"
+                class="invisible max-w-full"
+                :class="textExamples.length < 2 ? 'h-[30px] w-36' : 'h-8 w-60'"
               />
             </div>
 
@@ -1087,6 +1173,7 @@ function onFiles(files: File[]) {
               v-model="input"
               :fields="fieldSpecs"
               :format="meta.fieldsFormat"
+              :opts="opts"
               :id-prefix="meta.slug"
             />
             <p v-if="hasFieldExtras" class="mt-3 text-xs text-muted-foreground">

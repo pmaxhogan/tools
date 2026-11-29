@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from "vue";
-import { ArrowDown, ArrowUp, Eye, EyeOff, X } from "lucide-vue-next";
+import { ArrowDown, ArrowUp, Eye, EyeOff, Sparkles, X } from "lucide-vue-next";
 import { ToolError, type SelectOptionSpec, type ToolMeta } from "@/tools/types";
 import { formatBytes } from "@/lib/format";
 import { downloadBlob } from "@/lib/download";
@@ -193,6 +193,13 @@ async function readFile(file: File) {
 function onFiles(files: File[]) {
   const file = files[0];
   if (file) void readFile(file);
+}
+
+/** A small made up capture, so the waterfall can be tried without a HAR at hand. */
+async function loadSample() {
+  const { sampleHar } = await import("@/tools/har-viewer/sample");
+  const text = sampleHar();
+  await parseText(text, "sample.har", new Blob([text]).size);
 }
 
 let pasteTimer: ReturnType<typeof setTimeout> | undefined;
@@ -434,10 +441,17 @@ function downloadSanitized() {
             rows="4"
             spellcheck="false"
             placeholder="Paste the contents of a .har file here…"
+            aria-label="Paste the contents of a .har file"
             class="resize-y bg-card font-mono text-xs"
             @update:model-value="onPaste"
           />
         </div>
+        <template #actions>
+          <Button variant="ghost" size="sm" @click.stop="loadSample">
+            <Sparkles class="size-3.5" aria-hidden="true" />
+            Load sample
+          </Button>
+        </template>
       </FileDrop>
     </div>
 

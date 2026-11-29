@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
-import { Copy, Download, X } from "lucide-vue-next";
+import { Copy, Download, Sparkles, X } from "lucide-vue-next";
+import { fetchSampleFile } from "@/lib/sample-file";
 import type { ToolMeta } from "@/tools/types";
 import {
   BACKGROUNDS,
@@ -452,6 +453,12 @@ async function readFile(file: File): Promise<void> {
   }
 }
 
+/** Loads the bundled sample image so the tool can be tried without a screenshot. */
+async function loadSample(): Promise<void> {
+  const file = await fetchSampleFile("sample.png", "image/png");
+  if (file) onFiles([file]);
+}
+
 function onFiles(files: File[]): void {
   const file = files[0];
   if (file) void readFile(file);
@@ -683,6 +690,12 @@ onUnmounted(() => {
             (Cmd+V on a Mac).
           </p>
         </template>
+      </template>
+      <template v-if="!hasImage" #actions>
+        <Button variant="ghost" size="sm" @click.stop="loadSample">
+          <Sparkles class="size-3.5" aria-hidden="true" />
+          Load sample
+        </Button>
       </template>
     </FileDrop>
 

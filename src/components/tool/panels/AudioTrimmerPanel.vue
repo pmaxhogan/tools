@@ -13,6 +13,7 @@ import type { SelectOptionSpec, ToolMeta } from "@/tools/types";
 import type { MediaBuildArgs } from "@/lib/ffmpeg";
 import { buildTrimArgs, parseTimeSpec, type AudioFormat } from "@/tools/audio-trimmer/index";
 import MediaShell from "../MediaShell.vue";
+import ErrorBanner from "../ErrorBanner.vue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -56,6 +57,7 @@ const formatSpec: SelectOptionSpec = {
 
 const previewUrl = ref<string | null>(null);
 const previewName = ref("");
+const previewFailed = ref(false);
 const duration = ref<number | null>(null);
 const audioEl = ref<HTMLAudioElement>();
 
@@ -66,8 +68,14 @@ function revokePreview() {
   duration.value = null;
 }
 
+/** The browser could not open the file as audio; say so before a run fails. */
+function onPreviewError() {
+  if (previewUrl.value) previewFailed.value = true;
+}
+
 function loadPreview(file: File) {
   revokePreview();
+  previewFailed.value = false;
   previewUrl.value = URL.createObjectURL(file);
   previewName.value = file.name;
 }
@@ -76,7 +84,10 @@ function loadPreview(file: File) {
 function onFilesChanged(files: { name: string; size: number; file: File }[]) {
   const file = files[0]?.file;
   if (file) loadPreview(file);
-  else revokePreview();
+  else {
+    revokePreview();
+    previewFailed.value = false;
+  }
 }
 
 function onPreviewLoadedMetadata() {
@@ -175,9 +186,16 @@ onUnmounted(revokePreview);
   >
     <template #options>
       <div class="flex flex-col gap-4">
+        <ErrorBanner
+          v-if="previewFailed"
+          variant="warning"
+          :message="`This browser could not read ${previewName || 'that file'} as audio.`"
+          hint="If it is not an audio file, pick another one. A few real formats cannot preview here but still trim, so you can try the run anyway."
+        />
+
         <!-- Preview -->
         <div
-          v-if="previewUrl"
+          v-if="previewUrl && !previewFailed"
           class="flex flex-col gap-2 rounded-[10px] bg-secondary p-3 shadow-[var(--sh-inset)]"
         >
           <span class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase">
@@ -189,6 +207,7 @@ onUnmounted(revokePreview);
             controls
             class="w-full"
             @loadedmetadata="onPreviewLoadedMetadata"
+            @error="onPreviewError"
           />
           <p class="text-xs text-muted-foreground tabular-nums">
             {{ previewName

@@ -27,7 +27,9 @@ import {
   relativeFrom,
   splitExpression,
   upcomingRuns,
+  validateField,
   validateFields,
+  zoneSynonyms,
   type DayBucket,
   type Dialect,
 } from "@/tools/cron-parser/fields";
@@ -104,12 +106,7 @@ const zoneSpec = computed<SelectOptionSpec>(() => {
       options: (byRegion.get(region) ?? []).map((zone) => ({
         value: zone,
         label: zone,
-        synonyms: [
-          zone
-            .slice(zone.indexOf("/") + 1)
-            .replace(/[_/]/g, " ")
-            .toLowerCase(),
-        ],
+        synonyms: zoneSynonyms(zone),
       })),
     });
   }
@@ -135,16 +132,36 @@ const check = computed(() =>
     : validateFields(fields.value, dialect.value),
 );
 
+/**
+ * The box being typed in, and exactly what it holds. The line above cannot
+ * carry an empty field (it would lose a column), so a blank box reads as a
+ * star there; without this draft the box would refill with that star the
+ * moment it was emptied, and nothing could be retyped from scratch.
+ */
+const draft = ref<{ index: number; text: string } | null>(null);
+
 const fieldViews = computed(() =>
   info.value.fields.map((def, index) => {
-    const value = fields.value[index] ?? "";
-    const error = check.value.fieldErrors[index];
+    const editing = draft.value?.index === index ? draft.value.text : null;
+    const value = editing ?? fields.value[index] ?? "";
+    // A draft with a space in it never reached the line, so judge it here.
+    const error =
+      editing !== null && /\s/.test(editing)
+        ? validateField(def, editing, dialect.value)
+        : editing === ""
+          ? null
+          : check.value.fieldErrors[index];
     return {
       def,
       index,
       value,
       error,
-      meaning: error || isEmpty.value ? "" : explainField(def, value),
+      meaning:
+        error || isEmpty.value
+          ? ""
+          : editing === ""
+            ? "Empty means any, written as a star."
+            : explainField(def, value),
       id: `cron-field-${def.key}`,
     };
   }),
@@ -207,7 +224,7 @@ const problem = computed<{ message: string; hint?: string } | null>(() => {
   if (evaluation.value?.error)
     return {
       message: `This expression could not be evaluated: ${evaluation.value.error}`,
-      hint: `Compare it with a known good one, such as ${info.value.example}.`,
+      hint: `Check each field against a working expression such as ${info.value.example}.`,
     };
   return null;
 });
@@ -267,6 +284,7 @@ const copyValue = computed(() => {
 /* ---------------------------------------------------------------- */
 
 function onExpressionInput(value: string) {
+  draft.value = null;
   expr.value = value;
   // Follow a pasted expression into the dialect its shape belongs to, rather
   // than rejecting it for having the wrong number of fields.
@@ -278,10 +296,17 @@ function onExpressionInput(value: string) {
 }
 
 function onFieldInput(index: number, value: string) {
+  draft.value = { index, text: value };
+  // "2 3" is a typo, not 23: flag it on the box and leave the line alone.
+  if (/\s/.test(value)) return;
   const next = info.value.fields.map((_, i) => fields.value[i] ?? "");
-  next[index] = value.replace(/\s+/g, "");
+  next[index] = value;
   // Required fields left blank become a star so the line stays well formed.
   expr.value = joinFields(next);
+}
+
+function onFieldBlur(index: number) {
+  if (draft.value?.index === index) draft.value = null;
 }
 
 function setDialect(value: string) {
@@ -322,7 +347,10 @@ function clearExpression() {
 
 function syncFragment() {
   if (!mounted.value) return;
-  const opts: Record<string, string> = { tz: tz.value };
+  // Defaults stay out of the link, so a page nobody has touched keeps a clean
+  // address and a copied link reopens exactly like a fresh visit.
+  const opts: Record<string, string> = {};
+  if (tz.value !== "UTC") opts.tz = tz.value;
   if (dialect.value !== "standard") opts.d = dialect.value;
   writeFragment({
     // An untouched example is a suggestion, not the visitor's state.
@@ -411,16 +439,21 @@ onBeforeUnmount(() => {
 
     <!-- The whole expression on one line. -->
     <div class="flex flex-col gap-2">
-      <div class="flex flex-wrap items-center justify-between gap-2">
+      <!--
+        Fixed height: the chip arrives after hydration and must not move the
+        page. Copy and clear live up here so the box below keeps the full
+        width on a phone, where a seven field line needs all of it.
+      -->
+      <div class="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1">
         <label
           for="cron-expression"
-          class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase"
+          class="mr-auto text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase"
         >
           Cron expression
         </label>
         <span
           v-if="exampleActive"
-          class="inline-flex items-center gap-1.5 rounded-[8px] border bg-card py-1 pr-1 pl-2 text-xs shadow-[var(--sh-sm)]"
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-[8px] border bg-card py-1 pr-1 pl-2 text-xs shadow-[var(--sh-sm)]"
         >
           <Sparkles class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span class="font-medium">Example input</span>
@@ -433,6 +466,21 @@ onBeforeUnmount(() => {
             <X class="size-3.5" aria-hidden="true" />
           </button>
         </span>
+        <CopyButton
+          :text="copyValue"
+          :disabled="!copyValue"
+          label="Copy"
+          toast-title="Expression copied"
+        />
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Clear the expression"
+          :disabled="!expr"
+          @click="clearExpression"
+        >
+          <X class="size-4" aria-hidden="true" />
+        </Button>
       </div>
       <div class="flex items-center gap-2">
         <Input
@@ -448,16 +496,6 @@ onBeforeUnmount(() => {
           class="h-auto min-w-0 flex-1 rounded-[10px] border-0 bg-secondary px-4 py-3 font-mono text-base shadow-[var(--sh-inset)] md:text-lg"
           @update:model-value="(v) => onExpressionInput(String(v))"
         />
-        <CopyButton :text="copyValue" :disabled="!copyValue" label="Copy" />
-        <Button
-          v-if="expr"
-          variant="ghost"
-          size="icon"
-          aria-label="Clear the expression"
-          @click="clearExpression"
-        >
-          <X class="size-4" aria-hidden="true" />
-        </Button>
       </div>
       <p v-if="split.macro" class="text-xs text-muted-foreground">
         {{ split.macro }} is shorthand for {{ joinFields(fields) }}.
@@ -495,6 +533,7 @@ onBeforeUnmount(() => {
           class="font-mono"
           :class="info.fields.length === 7 && field.index === 6 ? 'lg:max-w-40' : ''"
           @update:model-value="(v) => onFieldInput(field.index, String(v))"
+          @blur="onFieldBlur(field.index)"
         />
         <p
           :id="`${field.id}-note`"
@@ -623,7 +662,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="flex shrink-0 items-center gap-1">
               <span class="text-xs text-muted-foreground tabular-nums">{{ row.relative }}</span>
-              <CopyButton :text="row.iso" />
+              <CopyButton :text="row.iso" :aria-label="`Copy the run at ${row.human}`" />
             </div>
           </li>
         </ol>

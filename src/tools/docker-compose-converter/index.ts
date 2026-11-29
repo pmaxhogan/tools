@@ -1121,6 +1121,13 @@ export function composeToRun(input: string): string {
     !isPlainObject(doc.services) ||
     Object.keys(doc.services).length === 0
   ) {
+    if (typeof doc === "string" || typeof doc === "number") {
+      throw new ToolError(
+        "not-recognized",
+        "This is neither a docker run command nor compose YAML.",
+        'Start a command with "docker run", or paste a compose file with a top-level services: mapping.',
+      );
+    }
     throw new ToolError(
       "no-services",
       "No services were found in this compose file.",

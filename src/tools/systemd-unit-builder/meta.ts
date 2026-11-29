@@ -198,8 +198,8 @@ export const meta: ToolMeta = {
     },
   ],
   copy: {
-    what: "Builds a complete systemd .service unit file from a form: description, ExecStart/ExecStop, working directory, user and group, restart policy with a configurable RestartSec, ordering against the network target, environment variables, and a security hardening block (NoNewPrivileges, ProtectSystem=strict, ProtectHome, PrivateTmp, and more) turned on by default. It can also generate a matching .timer unit as a systemd-native alternative to cron.",
-    how: "Enter the command to run and adjust the restart, ordering, and hardening options to match your service. Copy the rendered unit into /etc/systemd/system/yourservice.service, then run systemctl daemon-reload, systemctl enable --now yourservice. Turn on the timer option to also get a .timer skeleton for scheduled jobs instead of a long-running daemon.",
+    what: "Builds a complete systemd .service unit file from a sectioned form: description, ExecStart and ExecStop, working directory, user and group, restart policy with a configurable RestartSec, ordering against the network target, and environment variables. Twelve security hardening directives (NoNewPrivileges, ProtectSystem=strict, ProtectHome, PrivateTmp, and more) are individual switches, each with a line on what it does and what it can break, with a conservative set on by default. It can also generate a matching .timer unit as a systemd-native alternative to cron, shown as its own file.",
+    how: "Start from a preset (simple service, one-shot script, timer job, Docker container, Node or Python app) or fill in the form, and watch the unit update as you type. A problem such as a relative ExecStart path or a malformed Environment line is flagged next to the field that caused it. Copy or download the .service file, and the .timer file when the schedule switch is on, then run the install commands listed underneath, which use your unit name.",
     why: "Most systemd unit examples online are stale gists copy-pasted from a decade-old blog post, with no hardening and no thought given to the restart policy. This generator produces a current, opinionated unit with security hardening on by default, built entirely in your browser: your files and inputs never leave your device.",
     faq: [
       {
@@ -212,7 +212,7 @@ export const meta: ToolMeta = {
       },
       {
         q: "Can it make a timer instead of a long-running service?",
-        a: 'Yes. Turn on "Also generate a .timer" and pick a schedule (daily, hourly, weekly, or a fixed time). The output appends a matching .timer unit with Persistent=true, so a missed run fires as soon as the system is back up, similar to anacron.',
+        a: 'Yes. Turn on "Run on a schedule" and pick a schedule chip (hourly, daily, weekdays at 9, every 15 minutes) or type any OnCalendar expression. You get a separate .timer file with Persistent=true, so a missed run fires as soon as the system is back up, similar to anacron. The service then has no [Install] section, because the timer is what you enable.',
       },
     ],
   },

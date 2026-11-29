@@ -90,19 +90,39 @@ export function readDelimiter(raw: string): string {
   });
 }
 
+/** True when the filter step would run a visitor supplied regular expression. */
+export function usesRegexFilter(opts: Pick<PipelineOpts, "filter" | "filterRegex">): boolean {
+  return opts.filterRegex && opts.filter !== "";
+}
+
+/**
+ * Compiles the filter pattern without running it, so a caller can reject a
+ * malformed pattern up front. Compiling never backtracks; only matching can
+ * hang, which is why the panel runs a regex filter in a worker it can stop.
+ * Returns the ToolError for a bad pattern, or null when it compiles.
+ */
+export function checkFilterRegex(
+  opts: Pick<PipelineOpts, "filter" | "filterRegex" | "caseInsensitive">,
+): ToolError | null {
+  if (!usesRegexFilter(opts)) return null;
+  try {
+    new RegExp(opts.filter, opts.caseInsensitive ? "iu" : "u");
+    return null;
+  } catch (e) {
+    return new ToolError(
+      "bad-regex",
+      `The filter is not a valid regular expression: ${e instanceof Error ? e.message : String(e)}`,
+      "Fix the pattern, or turn Regex off to match the text literally.",
+    );
+  }
+}
+
 function buildFilter(opts: PipelineOpts): ((line: string) => boolean) | null {
   if (opts.filter === "") return null;
   if (opts.filterRegex) {
-    let re: RegExp;
-    try {
-      re = new RegExp(opts.filter, opts.caseInsensitive ? "iu" : "u");
-    } catch (e) {
-      throw new ToolError(
-        "bad-regex",
-        `The filter is not a valid regular expression: ${e instanceof Error ? e.message : String(e)}`,
-        "Fix the pattern, or turn Regex off to match the text literally.",
-      );
-    }
+    const problem = checkFilterRegex(opts);
+    if (problem) throw problem;
+    const re = new RegExp(opts.filter, opts.caseInsensitive ? "iu" : "u");
     return (line) => re.test(line);
   }
   if (opts.caseInsensitive) {

@@ -18,15 +18,7 @@
  * any other third party resource; the URL is text until you choose to click it.
  */
 import { computed, onMounted, onUnmounted, ref, shallowRef } from "vue";
-import {
-  Download,
-  FileArchive,
-  MapPin,
-  ScanSearch,
-  Sparkles,
-  TriangleAlert,
-  X,
-} from "lucide-vue-next";
+import { Download, FileArchive, MapPin, Sparkles, TriangleAlert, X } from "lucide-vue-next";
 import { zipSync } from "fflate";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import {
@@ -543,13 +535,6 @@ onUnmounted(releaseRows);
       title="No photo loaded yet"
       hint="Drop a JPEG, PNG, WebP, or TIFF to see every field it carries. Drop several to strip a whole shoot at once."
       icon="ScanSearch"
-    >
-      <template #actions>
-        <Button variant="ghost" size="sm" @click="loadSample">
-          <ScanSearch class="size-3.5" aria-hidden="true" />
-          Load the sample photo
-        </Button>
-      </template>
-    </EmptyState>
+    />
   </div>
 </template>

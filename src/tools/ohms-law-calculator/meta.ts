@@ -59,6 +59,7 @@ export const meta: ToolMeta = {
   fields: [
     {
       key: "V",
+      visibleWhen: { option: "mode", equals: "ohms-law" },
       label: "Voltage (V)",
       placeholder: "12",
       unit: "V",
@@ -67,6 +68,7 @@ export const meta: ToolMeta = {
     },
     {
       key: "I",
+      visibleWhen: { option: "mode", equals: "ohms-law" },
       label: "Current (I)",
       placeholder: "100m",
       unit: "A",
@@ -75,6 +77,7 @@ export const meta: ToolMeta = {
     },
     {
       key: "R",
+      visibleWhen: { option: "mode", equals: "ohms-law" },
       label: "Resistance (R)",
       placeholder: "4.7k",
       unit: "ohm",
@@ -82,6 +85,7 @@ export const meta: ToolMeta = {
     },
     {
       key: "P",
+      visibleWhen: { option: "mode", equals: "ohms-law" },
       label: "Power (P)",
       placeholder: "2",
       unit: "W",
@@ -89,43 +93,58 @@ export const meta: ToolMeta = {
     },
     {
       key: "vin",
+      visibleWhen: { option: "mode", equals: ["led-resistor", "voltage-divider"] },
       label: "Supply voltage (Vin)",
       placeholder: "12",
       unit: "V",
-      hint: "LED resistor and divider modes.",
       aliases: ["vs", "supply"],
     },
     {
       key: "vf",
+      visibleWhen: { option: "mode", equals: "led-resistor" },
       label: "LED forward voltage (Vf)",
       placeholder: "2.1",
       unit: "V",
-      hint: "LED mode. Per LED.",
+      hint: "Per LED.",
       aliases: ["forward"],
     },
     {
       key: "if",
+      visibleWhen: { option: "mode", equals: "led-resistor" },
       label: "LED current (If)",
       placeholder: "20m",
       unit: "A",
-      hint: "LED mode.",
       aliases: ["iled", "ledcurrent"],
     },
     {
       key: "count",
+      visibleWhen: { option: "mode", equals: "led-resistor" },
       label: "LEDs in series",
       placeholder: "1",
-      hint: "LED mode. Optional.",
+      hint: "Optional.",
     },
     {
       key: "r1",
+      visibleWhen: { option: "mode", equals: "voltage-divider" },
       label: "Top resistor (R1)",
       placeholder: "10k",
       unit: "ohm",
-      hint: "Divider mode. Leave one of R1, R2, Vout blank.",
+      hint: "Leave one of R1, R2, Vout blank to solve for it.",
     },
-    { key: "r2", label: "Bottom resistor (R2)", placeholder: "4.7k", unit: "ohm" },
-    { key: "vout", label: "Output voltage (Vout)", placeholder: "3.3", unit: "V" },
+    {
+      key: "r2",
+      visibleWhen: { option: "mode", equals: "voltage-divider" },
+      label: "Bottom resistor (R2)",
+      placeholder: "4.7k",
+      unit: "ohm",
+    },
+    {
+      key: "vout",
+      visibleWhen: { option: "mode", equals: "voltage-divider" },
+      label: "Output voltage (Vout)",
+      placeholder: "3.3",
+      unit: "V",
+    },
   ],
   examples: [
     {

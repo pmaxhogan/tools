@@ -99,8 +99,25 @@ export function offsetIn(zone: string, ms: number): number {
 /** The instant a wall clock reading happens in `zone`. */
 export function instantOf(zone: string, wall: Wall): number {
   const n = naive(wall);
-  const first = n - offsetIn(zone, n) * MINUTE;
-  return n - offsetIn(zone, first) * MINUTE;
+  if (!inRange(n)) return NaN;
+  // The offsets a day either side bracket any clock change near this reading.
+  const before = offsetIn(zone, n - DAY);
+  const after = offsetIn(zone, n + DAY);
+  const early = n - Math.max(before, after) * MINUTE;
+  const late = n - Math.min(before, after) * MINUTE;
+  // A reading that happens twice (clocks going back) takes the first one.
+  if (naive(wallIn(zone, early)) === n) return early;
+  if (naive(wallIn(zone, late)) === n) return late;
+  // A reading that never happens (clocks going forward) moves forward by the
+  // size of the jump, which is what applying the old offset does.
+  return n - before * MINUTE;
+}
+
+/** The widest instant a Date can hold, with a day of slack for offset probes. */
+const MAX_MS = 8.64e15 - 2 * DAY;
+
+function inRange(ms: number): boolean {
+  return Number.isFinite(ms) && Math.abs(ms) <= MAX_MS;
 }
 
 /** Reads the value of a `datetime-local` input ("2026-08-18T09:30[:15]"). */
@@ -154,11 +171,14 @@ const MONTHS = [
 ];
 
 /** "Tuesday, August 18, 2026 at 09:30" in the zone. */
-export function describeIn(zone: string, ms: number): string {
+export function describeIn(zone: string, ms: number, hour12 = false): string {
   const w = wallIn(zone, ms);
   const weekday = WEEKDAYS[new Date(Date.UTC(w.year, w.month - 1, w.day)).getUTCDay()];
   const seconds = w.second ? `:${pad2(w.second)}` : "";
-  return `${weekday}, ${MONTHS[w.month - 1]} ${w.day}, ${w.year} at ${pad2(w.hour)}:${pad2(w.minute)}${seconds}`;
+  const clock = hour12
+    ? `${w.hour % 12 === 0 ? 12 : w.hour % 12}:${pad2(w.minute)}${seconds} ${w.hour < 12 ? "AM" : "PM"}`
+    : `${pad2(w.hour)}:${pad2(w.minute)}${seconds}`;
+  return `${weekday}, ${MONTHS[w.month - 1]} ${w.day}, ${w.year} at ${clock}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -256,6 +276,8 @@ export function parseParts(raw: string): Parts | null {
     };
   }
 
+  if (/^\d+(?:\.\d+)?$/.test(text)) return { ...ZERO_PARTS, minutes: Number(text) };
+
   const parts: Parts = { ...ZERO_PARTS };
   const re = /(\d+(?:\.\d+)?)\s*([a-zA-Z]+)/y;
   let index = 0;
@@ -336,22 +358,39 @@ function addMonthsNaive(w: Wall, months: number): Wall {
  * and days keep the local clock time across a daylight saving change, and
  * hours, minutes and seconds are exact elapsed time. `sign` is 1 to add and
  * -1 to subtract. Fractional years and months are not calendar quantities, so
- * they are rounded down to whole ones.
+ * they are rounded down to whole ones (see `wholeCalendarParts`). Returns NaN
+ * when the result falls outside the range a date can represent.
  */
 export function shift(startMs: number, zone: string, parts: Parts, sign: 1 | -1): number {
+  if (!inRange(startMs)) return NaN;
   const wall = wallIn(zone, startMs);
   const months = Math.trunc(parts.years) * 12 + Math.trunc(parts.months);
+  // 275,760 years is the edge of the Date range; anything past it is out.
+  if (!Number.isFinite(months) || Math.abs(months) > 12 * 300_000) return NaN;
   let moved = addMonthsNaive(wall, sign * months);
   const dayCount = parts.weeks * 7 + parts.days;
   const wholeDays = Math.trunc(dayCount);
-  moved = fromNaive(naive(moved) + sign * wholeDays * DAY);
+  const movedNaive = naive(moved) + sign * wholeDays * DAY;
+  if (!inRange(movedNaive)) return NaN;
+  moved = fromNaive(movedNaive);
   const calendarMs = instantOf(zone, moved);
+  if (!inRange(calendarMs)) return NaN;
   const exact =
     (dayCount - wholeDays) * DAY +
     parts.hours * HOUR +
     parts.minutes * MINUTE +
     parts.seconds * 1000;
-  return calendarMs + sign * Math.round(exact);
+  const result = calendarMs + sign * Math.round(exact);
+  return inRange(result) ? result : NaN;
+}
+
+/**
+ * Years and months only move a calendar in whole steps, so a typed 0.5 months
+ * is cut down to 0 here, where the visitor can see it, instead of being
+ * echoed back and then ignored by `shift`.
+ */
+export function wholeCalendarParts(p: Parts): Parts {
+  return { ...p, years: Math.trunc(p.years), months: Math.trunc(p.months) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -372,6 +411,12 @@ export interface Span {
   /** Calendar days from the start date to the end date. */
   calendarDays: number;
   iso: string;
+  /**
+   * How far the zone's clocks moved between the two instants, in minutes
+   * (60 when they went forward an hour inside the span). When this is not
+   * zero the calendar breakdown and the exact totals differ by that much.
+   */
+  clockShiftMinutes: number;
 }
 
 /** Day number (days since the unix epoch) of a wall date. */
@@ -458,12 +503,15 @@ export function between(aMs: number, bMs: number, zone: string, holidays: string
     holidaysSkipped,
     calendarDays: to - from,
     iso: isoDuration(parts),
+    clockShiftMinutes: offsetIn(zone, endMs) - offsetIn(zone, startMs),
   };
 }
 
 /** A number with thousands separators and up to `digits` decimals, trimmed. */
 export function formatNumber(n: number, digits = 2): string {
-  const fixed = n.toFixed(digits).replace(/\.?0+$/, "");
+  const raw = n.toFixed(digits);
+  // Only zeros after a decimal point are padding; 604800 keeps all of its own.
+  const fixed = raw.includes(".") ? raw.replace(/\.?0+$/, "") : raw;
   const [whole, fraction] = fixed.split(".");
   const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return fraction ? `${grouped}.${fraction}` : grouped;
@@ -486,6 +534,19 @@ const REGION_LABELS: Record<string, string> = {
   Pacific: "Pacific",
 };
 
+/** Old city spellings some engines still report, and the name people search for. */
+const RENAMED_CITIES: Record<string, string> = {
+  Calcutta: "Kolkata",
+  Saigon: "Ho Chi Minh",
+  Kiev: "Kyiv",
+  Katmandu: "Kathmandu",
+  Rangoon: "Yangon",
+  Dacca: "Dhaka",
+  Thimbu: "Thimphu",
+  Godthab: "Nuuk",
+  Faeroe: "Faroe",
+};
+
 /** A grouped select over the engine's IANA zones, local zone and UTC first. */
 export function buildZoneSpec(
   zones: string[],
@@ -493,8 +554,12 @@ export function buildZoneSpec(
   id: string,
   label: string,
 ): SelectOptionSpec {
-  const city = (zone: string): string =>
+  const rawCity = (zone: string): string =>
     zone.includes("/") ? zone.slice(zone.lastIndexOf("/") + 1).replace(/_/g, " ") : zone;
+  // Chromium still lists some zones under their old city names.
+  const city = (zone: string): string => RENAMED_CITIES[rawCity(zone)] ?? rawCity(zone);
+  const aliases = (zone: string): string[] =>
+    RENAMED_CITIES[rawCity(zone)] ? [rawCity(zone).toLowerCase()] : [];
   const byRegion = new Map<string, SelectOption[]>();
   for (const zone of [...new Set(zones)].sort()) {
     if (!zone.includes("/") || zone === localZone) continue;
@@ -502,7 +567,7 @@ export function buildZoneSpec(
     if (!region) continue;
     let list = byRegion.get(region);
     if (!list) byRegion.set(region, (list = []));
-    list.push({ value: zone, label: `${city(zone)} (${zone})`, synonyms: [] });
+    list.push({ value: zone, label: `${city(zone)} (${zone})`, synonyms: aliases(zone) });
   }
   const pinned: SelectOption[] = [];
   if (localZone && localZone !== "UTC") {

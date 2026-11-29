@@ -7,7 +7,9 @@
  *   npx vitest run src/components/tool/panels/CsvViewerPanel.spec.ts
  */
 import { mount, type VueWrapper } from "@vue/test-utils";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSSRApp, h, nextTick } from "vue";
+import { renderToString } from "vue/server-renderer";
 import CsvViewerPanel from "./CsvViewerPanel.vue";
 import { meta } from "@/tools/csv-viewer/meta";
 
@@ -94,5 +96,79 @@ describe("CsvViewerPanel", () => {
     expect(w.text()).toContain("semicolon delimiter");
     expect(w.text()).not.toContain("Example data");
     expect(firstColumn(w)).toEqual(["nut", "bolt"]);
+  });
+
+  // Regression: the example used to be loaded in onMounted, so the server
+  // render and the first client render had no grid and the page jumped by
+  // about 560px when it arrived. It must be there synchronously.
+  it("renders the example grid in the very first render", () => {
+    const w = mountPanel();
+    expect(w.find('[role="grid"]').exists()).toBe(true);
+    expect(firstColumn(w)).toHaveLength(8);
+    expect(w.text()).toContain("Example data");
+  });
+
+  it("renders the grid on the server and hydrates it without a mismatch", async () => {
+    const make = () => {
+      const app = createSSRApp({ render: () => h(CsvViewerPanel, { meta }) });
+      app.provide("toolSlug", meta.slug);
+      app.provide("toolName", meta.name);
+      return app;
+    };
+    const html = await renderToString(make());
+    expect(html).toContain('role="grid"');
+    expect(html).toContain("Riverbend Roasters");
+    expect(html).toContain("Download .csv");
+
+    const warnings: string[] = [];
+    const warn = vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    });
+    const error = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    });
+    const host = document.createElement("div");
+    host.innerHTML = html;
+    document.body.append(host);
+    const app = make();
+    try {
+      app.mount(host);
+      await nextTick();
+      await nextTick();
+      expect(warnings.filter((w) => /hydrat|mismatch/i.test(w))).toEqual([]);
+      expect(host.querySelectorAll('[role="gridcell"][data-c="0"]')).toHaveLength(8);
+    } finally {
+      app.unmount();
+      host.remove();
+      warn.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  // Regression: q= was written to the fragment but blanked on load, because
+  // the parse that follows mount resets the view.
+  it("restores the search from a shared link", async () => {
+    const params = new URLSearchParams();
+    params.set("i", "id;name;amt\n3;c;30\n1;a;10\n2;b;20\n");
+    params.set("q", "a");
+    history.replaceState(null, "", `#${params.toString()}`);
+
+    const w = mountPanel();
+    await settle(() => firstColumn(w).length === 1, "the restored search");
+
+    expect(firstColumn(w)).toEqual(["1"]);
+    expect((w.find('input[type="search"]').element as HTMLInputElement).value).toBe("a");
+  });
+
+  // Regression: two tab stops per column (sort button, resize handle) meant
+  // 16 presses of Tab to cross the example's heading row.
+  it("keeps one tab stop for the whole heading row", async () => {
+    const w = mountPanel();
+    const buttons = w.findAll("[data-head]");
+    expect(buttons).toHaveLength(8);
+    expect(buttons.filter((b) => b.attributes("tabindex") === "0")).toHaveLength(1);
+    for (const handle of w.findAll('[role="separator"]')) {
+      expect(handle.attributes("tabindex")).toBe("-1");
+    }
   });
 });

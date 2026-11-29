@@ -27,6 +27,7 @@ import {
   defaultPort,
   detectNested,
   encodeParam,
+  encodeUserinfo,
   findProblems,
   isTrackingParam,
   joinUrl,
@@ -35,7 +36,10 @@ import {
   parseBatch,
   parseQuery,
   pathSegments,
+  readHostInput,
   safeDecode,
+  sanitizePath,
+  sanitizeScheme,
   setPathSegment,
   sortParams,
   splitUrl,
@@ -104,7 +108,7 @@ const segments = computed(() => (parts.value ? pathSegments(parts.value.path) : 
 const problems = computed(() => (parts.value ? findProblems(parts.value) : []));
 const trackingCount = computed(() => params.value.filter((p) => isTrackingParam(p.key)).length);
 const rebuilt = computed(() => (parts.value ? joinUrl(parts.value) : ""));
-const canOpen = computed(() => /^https?$/.test(parts.value?.scheme ?? "") && !!parts.value?.host);
+const canOpen = computed(() => /^https?$/i.test(parts.value?.scheme ?? "") && !!parts.value?.host);
 
 /** Each row with what the page shows beside it: the wire form and any nested value. */
 const rows = computed(() =>
@@ -149,15 +153,32 @@ function setPart<K extends keyof UrlParts>(key: K, value: UrlParts[K]): void {
   url.value = joinUrl(next);
 }
 
-function setParams(next: UrlParam[]): void {
+/**
+ * The host field. A colon typed here means a port is coming, so it moves the
+ * caret to the Port box instead of landing in the host, and a pasted
+ * "host:8080" fills both.
+ */
+function setHost(text: string): void {
   if (!parts.value) return;
-  const query = buildQuery(next);
+  const read = readHostInput(text);
+  url.value = joinUrl({ ...parts.value, host: read.host, port: read.port ?? parts.value.port });
+  if (read.wantsPort || read.port !== undefined) document.getElementById("url-port")?.focus();
+}
+
+/**
+ * keepEmpty is for an edit in place: a row emptied on the way to retyping it
+ * stays (as a bare "=") rather than vanishing under the caret.
+ */
+function setParams(next: UrlParam[], keepEmpty = false): void {
+  if (!parts.value) return;
+  const query = buildQuery(next, keepEmpty);
   url.value = joinUrl({ ...parts.value, query, hasQuery: query !== "" });
 }
 
 function editParam(index: number, side: "key" | "value", text: string): void {
   setParams(
     params.value.map((p, i) => (i === index ? { ...p, [side]: text, hasEquals: true } : p)),
+    true,
   );
 }
 
@@ -174,6 +195,8 @@ function addParam(): void {
   setParams([...params.value, newParam(draftKey.value, draftValue.value)]);
   draftKey.value = "";
   draftValue.value = "";
+  // Back to the key box, so several can be added in a row from the keyboard.
+  document.getElementById("url-new-key")?.focus();
 }
 
 function sortRows(): void {
@@ -285,7 +308,7 @@ const ICON_BUTTON =
               <button
                 type="button"
                 aria-label="Clear example"
-                class="grid size-5 place-items-center rounded-full text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+                class="grid size-6 place-items-center rounded-full text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
                 @click="clearExample"
               >
                 <X class="size-3.5" aria-hidden="true" />
@@ -356,7 +379,7 @@ const ICON_BUTTON =
               :model-value="parts.scheme"
               :class="FIELD"
               spellcheck="false"
-              @update:model-value="(v) => setPart('scheme', String(v))"
+              @update:model-value="(v) => setPart('scheme', sanitizeScheme(String(v)))"
             />
           </div>
           <div class="flex flex-col gap-1 sm:col-span-4">
@@ -367,7 +390,7 @@ const ICON_BUTTON =
               :class="FIELD"
               spellcheck="false"
               :disabled="!parts.hasAuthority"
-              @update:model-value="(v) => setPart('host', String(v))"
+              @update:model-value="(v) => setHost(String(v))"
             />
           </div>
           <div class="flex flex-col gap-1 sm:col-span-1">
@@ -395,24 +418,24 @@ const ICON_BUTTON =
             <label for="url-user" :class="LABEL">Username</label>
             <Input
               id="url-user"
-              :model-value="parts.username"
+              :model-value="safeDecode(parts.username)"
               :class="FIELD"
               spellcheck="false"
               autocomplete="off"
               placeholder="none"
-              @update:model-value="(v) => setPart('username', String(v))"
+              @update:model-value="(v) => setPart('username', encodeUserinfo(String(v)))"
             />
           </div>
           <div v-if="parts.hasAuthority" class="flex flex-col gap-1 sm:col-span-3">
             <label for="url-pass" :class="LABEL">Password</label>
             <Input
               id="url-pass"
-              :model-value="parts.password"
+              :model-value="safeDecode(parts.password)"
               :class="FIELD"
               spellcheck="false"
               autocomplete="off"
               placeholder="none"
-              @update:model-value="(v) => setPart('password', String(v))"
+              @update:model-value="(v) => setPart('password', encodeUserinfo(String(v)))"
             />
           </div>
           <div class="flex flex-col gap-1 sm:col-span-6">
@@ -423,7 +446,7 @@ const ICON_BUTTON =
               :class="FIELD"
               spellcheck="false"
               placeholder="/"
-              @update:model-value="(v) => setPart('path', String(v))"
+              @update:model-value="(v) => setPart('path', sanitizePath(String(v)))"
             />
           </div>
           <div v-if="segments.length > 1" class="flex flex-col gap-1 sm:col-span-6">
@@ -484,15 +507,15 @@ const ICON_BUTTON =
             </div>
           </div>
 
-          <div class="overflow-x-auto rounded-[10px] bg-secondary p-2 shadow-[var(--sh-inset)]">
-            <ul class="flex min-w-[420px] flex-col gap-1.5">
+          <div class="rounded-[10px] bg-secondary p-2 shadow-[var(--sh-inset)]">
+            <ul class="flex flex-col gap-2 sm:gap-1.5">
               <li v-for="(row, index) in rows" :key="index" class="flex flex-col gap-1">
-                <div class="flex items-center gap-1.5">
+                <div class="flex flex-wrap items-center gap-1.5">
                   <Input
                     :model-value="row.param.key"
                     :aria-label="`Parameter ${index + 1} key`"
                     :class="FIELD"
-                    class="w-2/5"
+                    class="w-full sm:w-2/5"
                     spellcheck="false"
                     placeholder="key"
                     @update:model-value="(v) => editParam(index, 'key', String(v))"
@@ -501,7 +524,7 @@ const ICON_BUTTON =
                     :model-value="row.param.value"
                     :aria-label="`Parameter ${index + 1} value`"
                     :class="FIELD"
-                    class="flex-1"
+                    class="min-w-0 flex-1"
                     spellcheck="false"
                     placeholder="value"
                     @update:model-value="(v) => editParam(index, 'value', String(v))"
@@ -577,12 +600,13 @@ const ICON_BUTTON =
                     >{{ row.nested.text }}</pre>
                 </div>
               </li>
-              <li class="flex items-center gap-1.5">
+              <li class="flex flex-wrap items-center gap-1.5">
                 <Input
+                  id="url-new-key"
                   v-model="draftKey"
                   aria-label="New parameter key"
                   :class="FIELD"
-                  class="w-2/5"
+                  class="w-full sm:w-2/5"
                   spellcheck="false"
                   placeholder="new key"
                   @keydown.enter="addParam"
@@ -591,7 +615,7 @@ const ICON_BUTTON =
                   v-model="draftValue"
                   aria-label="New parameter value"
                   :class="FIELD"
-                  class="flex-1"
+                  class="min-w-0 flex-1"
                   spellcheck="false"
                   placeholder="new value"
                   @keydown.enter="addParam"
@@ -703,7 +727,12 @@ const ICON_BUTTON =
               <tr v-for="(row, index) in batchRows" :key="index" class="border-t align-top">
                 <template v-if="row.ok">
                   <td class="py-1.5 pr-3 break-all">{{ row.host }}</td>
-                  <td class="py-1.5 pr-3 tabular-nums">{{ row.port }}</td>
+                  <td class="py-1.5 pr-3 tabular-nums">
+                    <template v-if="row.port">{{ row.port }}</template>
+                    <span v-else-if="defaultPort(row.scheme)" class="text-muted-foreground"
+                      >{{ defaultPort(row.scheme) }} (default)</span
+                    >
+                  </td>
                   <td class="py-1.5 pr-3 break-all">{{ row.path }}</td>
                   <td class="py-1.5 pr-3 text-right tabular-nums">{{ row.params }}</td>
                   <td class="py-1.5 pr-3 text-right tabular-nums">{{ row.tracking }}</td>

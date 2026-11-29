@@ -144,3 +144,56 @@ describe("convertAll", () => {
     expect(get(rows, "upper")).toBe(text.toUpperCase());
   });
 });
+
+describe("QA regressions", () => {
+  const get = (rows: CaseRow[], id: string) => rows.find((r) => r.id === id)!.value;
+  const cp = (...points: number[]) => String.fromCodePoint(...points);
+
+  it("transliterates letters with no decomposition in the slug", () => {
+    const strasse = "stra" + cp(0xdf) + "e";
+    expect(get(convertAll(strasse), "slug")).toBe("strasse");
+    expect(run(strasse, {})["URL slug"]).toBe("strasse");
+    const mixed =
+      cp(0xc6) +
+      "ther sm" +
+      cp(0xf8) +
+      "rrebr" +
+      cp(0xf8) +
+      "d " +
+      cp(0x141) +
+      cp(0xf3) +
+      "d" +
+      cp(0x17a);
+    expect(get(convertAll(mixed), "slug")).toBe("aether-smorrebrod-lodz");
+  });
+
+  it("keeps non-Latin words in the slug instead of returning nothing", () => {
+    const japanese = cp(0x65e5, 0x672c, 0x8a9e) + " " + cp(0x30c6, 0x30b9, 0x30c8);
+    expect(get(convertAll(japanese), "slug")).toBe(japanese.replace(" ", "-"));
+    expect(get(convertAll("!!!"), "slug")).toBe("");
+  });
+
+  it("treats an apostrophe inside a word as part of the word", () => {
+    const rows = convertAll("don't stop");
+    expect(get(rows, "camel")).toBe("dontStop");
+    expect(get(rows, "snake")).toBe("dont_stop");
+    expect(get(rows, "slug")).toBe("dont-stop");
+    expect(get(convertAll("don" + cp(0x2019) + "t stop"), "kebab")).toBe("dont-stop");
+    expect(get(rows, "title")).toBe("Don't Stop");
+  });
+
+  it("keeps interior capitals in Title Case", () => {
+    expect(get(convertAll("parseHTTPResponse for the user"), "title")).toBe(
+      "ParseHTTPResponse for the User",
+    );
+    expect(get(convertAll("an iPhone for XMLHttpRequest"), "title")).toBe(
+      "An IPhone for XMLHttpRequest",
+    );
+  });
+
+  it("capitalizes a small word that opens a subtitle", () => {
+    expect(get(convertAll("the lord of the rings: a tale of two cities"), "title")).toBe(
+      "The Lord of the Rings: A Tale of Two Cities",
+    );
+  });
+});

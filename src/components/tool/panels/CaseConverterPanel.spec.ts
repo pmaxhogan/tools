@@ -6,7 +6,8 @@
  */
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
-import { nextTick } from "vue";
+import { createSSRApp, h, nextTick } from "vue";
+import { renderToString } from "vue/server-renderer";
 import CaseConverterPanel from "./CaseConverterPanel.vue";
 import { meta } from "@/tools/case-converter/meta";
 
@@ -63,5 +64,16 @@ describe("CaseConverterPanel", () => {
     await w.find('button[aria-label="Use kebab-case result as the input"]').trigger("click");
     await nextTick();
     expect((w.find("#case-input").element as HTMLTextAreaElement).value).toBe("hello-world");
+  });
+
+  it("renders the worked example on the server, so hydration does not move the page", async () => {
+    // The panel used to render empty on the server and fill the example in
+    // onMounted, which grew the island and shoved the page down (CLS).
+    const app = createSSRApp({ render: () => h(CaseConverterPanel, { meta }) });
+    app.provide("toolSlug", meta.slug);
+    app.provide("toolName", meta.name);
+    const html = await renderToString(app);
+    expect(html).toContain("Example input");
+    expect(html).toContain("parse_http_response_for_the_user_profile_page");
   });
 });

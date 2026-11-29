@@ -118,6 +118,39 @@ describe("SqlFormatterPanel", () => {
   });
 });
 
+describe("large inputs", () => {
+  it("pauses live conversion past the limit until Convert now is pressed", async () => {
+    const w = await open(
+      SqlFormatterPanel,
+      sqlMeta,
+      new URLSearchParams({ i: "select 1" }).toString(),
+    );
+    expect(w.text()).not.toContain("Large input");
+    const big = "select 1;\n".repeat(21000);
+    await w.get("textarea").setValue(big);
+    await settle();
+    await settle();
+    expect(w.text()).toContain("Large input");
+    // The result on screen is still the one for the earlier, small query.
+    expect(areas(w)[1]!.value.length).toBeLessThan(100);
+    // Nothing that large is written to the address bar either.
+    expect(window.location.hash.length).toBeLessThan(200);
+  });
+
+  it("renders the example and its result before mount, so hydration does not shift", () => {
+    vi.useRealTimers();
+    history.replaceState(null, "", window.location.pathname);
+    wrapper = mount(SqlFormatterPanel, {
+      props: { meta: sqlMeta },
+      global: { provide: { toolSlug: sqlMeta.slug, toolName: sqlMeta.name } },
+    });
+    // No awaiting: this is the first synchronous render.
+    expect(areas(wrapper)[0]!.value).toContain("select o.id");
+    expect(areas(wrapper)[1]!.value).toContain("SELECT");
+    expect(wrapper.text()).toContain("Example input");
+  });
+});
+
 describe("JsonToTypescriptPanel", () => {
   it("generates types for the example", async () => {
     const w = await open(JsonToTypescriptPanel, typesMeta);
@@ -162,6 +195,10 @@ describe("HtmlToMarkdownPanel", () => {
     const preview = w.findAll("button").find((b) => b.text() === "Preview")!;
     await preview.trigger("click");
     await settle();
+    const region = w.get('[data-testid="code-pane-body"]');
+    expect(region.attributes("tabindex")).toBe("0");
+    expect(region.attributes("role")).toBe("region");
+    expect(region.attributes("aria-label")).toBe("Markdown preview");
     const body = w.get(".md-preview");
     expect(body.find("h1").text()).toBe("Title");
     expect(body.find("img").exists()).toBe(false);

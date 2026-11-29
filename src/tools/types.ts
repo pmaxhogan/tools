@@ -266,6 +266,13 @@ export interface ToolFieldSpec {
    * "NaCl, C=0.5 M"). At most one field per tool.
    */
   bare?: boolean;
+  /**
+   * Show this box only while the condition on the tool's OPTIONS holds (same
+   * shape as an option's `visibleWhen`), so a form shows the boxes for the
+   * current mode. A box that already holds a value is always shown, whatever
+   * the condition says, so nothing the visitor typed is ever hidden.
+   */
+  visibleWhen?: OptionVisibility;
 }
 
 /**

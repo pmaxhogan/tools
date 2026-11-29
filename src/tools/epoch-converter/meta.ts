@@ -143,7 +143,7 @@ export const meta: ToolMeta = {
       },
       {
         q: "What date formats can I paste?",
-        a: "Unix timestamps in four units (with or without thousands separators or a decimal fraction), ISO 8601 with a T or a space and any UTC offset, RFC 2822 dates as found in email headers, short relative phrases such as now, tomorrow, in 3 hours and 2 days ago, and anything else your browser can parse natively.",
+        a: "Unix timestamps in four units (with or without thousands separators or a decimal fraction), ISO 8601 with a T or a space and any UTC offset, RFC 2822 dates as found in email headers, short relative phrases such as now, tomorrow, in 3 hours and 2 days ago, and anything else your browser can parse natively. A date that names no offset is read as wall-clock time in the selected time zone, and an impossible date such as February 30 is reported instead of rolled over.",
       },
     ],
   },

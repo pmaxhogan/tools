@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef, watch } from "vue";
-import { FileText, X } from "lucide-vue-next";
+import { FileText, Sparkles, X } from "lucide-vue-next";
+import { fetchSampleFile } from "@/lib/sample-file";
 import { ToolError, type SelectOptionSpec, type ToolMeta } from "@/tools/types";
 import { formatBytes } from "@/lib/format";
 import { downloadBlob, downloadText } from "@/lib/download";
@@ -415,6 +416,12 @@ async function loadFile(file: File): Promise<void> {
   }
 }
 
+/** Loads the bundled Markdown sample so the tool can be tried without a file. */
+async function loadSample(): Promise<void> {
+  const file = await fetchSampleFile("sample.md", "text/markdown");
+  if (file) onFiles([file]);
+}
+
 function onFiles(files: File[]): void {
   const picked = files[0];
   if (!picked) {
@@ -758,6 +765,12 @@ onUnmounted(() => {
         <p v-if="hasFile" class="mt-3 border-t border-border/60 pt-2 text-xs text-muted-foreground">
           Clear the file to convert pasted text instead. Dropping another file replaces this one.
         </p>
+      </template>
+      <template v-if="!hasFile" #actions>
+        <Button variant="ghost" size="sm" @click.stop="loadSample">
+          <Sparkles class="size-3.5" aria-hidden="true" />
+          Load sample
+        </Button>
       </template>
     </FileDrop>
 

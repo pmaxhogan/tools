@@ -202,3 +202,95 @@ describe("CronParserPanel", () => {
     expect(wrapper.text()).toContain("Type a cron expression");
   });
 });
+
+describe("round 2 regressions", () => {
+  it("epoch: a plain visit leaves the address untouched", async () => {
+    wrapper = mount(EpochConverterPanel, { props: { meta: epochMeta } });
+    await settle();
+    vi.advanceTimersByTime(1000);
+    expect(window.location.hash).toBe("");
+  });
+
+  it("epoch: reads an offset-less date in the selected zone and says so", async () => {
+    setHash("i=2025-08-06+23%3A00&tz=America%2FChicago");
+    wrapper = mount(EpochConverterPanel, { props: { meta: epochMeta } });
+    await settle();
+    expect(wrapper.text()).toContain("2025-08-07T04:00:00Z");
+    expect(wrapper.text()).toContain("in America/Chicago, because it names no offset");
+  });
+
+  it("epoch: rejects an impossible date", async () => {
+    wrapper = mount(EpochConverterPanel, { props: { meta: epochMeta } });
+    await settle();
+    await wrapper.find("#epoch-input").setValue("2025-02-30");
+    await settle();
+    expect(wrapper.find('[role="alert"]').text()).toContain("not a real date");
+  });
+
+  it("epoch: the date picker keeps a Unix number a Unix number", async () => {
+    wrapper = mount(EpochConverterPanel, { props: { meta: epochMeta } });
+    await settle();
+    const date = wrapper.find<HTMLInputElement>("#epoch-date");
+    date.element.value = "2025-08-07";
+    await date.trigger("change");
+    await settle();
+    expect(wrapper.find<HTMLInputElement>("#epoch-input").element.value).toBe("1754607600");
+  });
+
+  it("cron: a plain visit leaves the address untouched", async () => {
+    wrapper = mount(CronParserPanel, { props: { meta: cronMeta } });
+    await settle();
+    vi.advanceTimersByTime(1000);
+    expect(window.location.hash).toBe("");
+  });
+
+  it("cron: evaluates the Quartz start/step form", async () => {
+    setHash("d=quartz");
+    wrapper = mount(CronParserPanel, { props: { meta: cronMeta } });
+    await settle();
+    await wrapper.find("#cron-expression").setValue("0 0/15 * ? * *");
+    await settle();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("Every 15 minutes");
+    expect(wrapper.text()).toContain("2026-11-28T12:15:00+00:00");
+  });
+
+  it("cron: a field box can be emptied and retyped", async () => {
+    setHash("i=0+12+*+*+*");
+    wrapper = mount(CronParserPanel, { props: { meta: cronMeta } });
+    await settle();
+    const hour = wrapper.find<HTMLInputElement>("#cron-field-hour");
+    await hour.setValue("");
+    await settle();
+    expect(hour.element.value).toBe("");
+    expect(wrapper.find<HTMLInputElement>("#cron-expression").element.value).toBe("0 * * * *");
+    await hour.setValue("5");
+    await settle();
+    expect(hour.element.value).toBe("5");
+    expect(wrapper.find<HTMLInputElement>("#cron-expression").element.value).toBe("0 5 * * *");
+    await hour.setValue("");
+    await hour.trigger("blur");
+    await settle();
+    expect(hour.element.value).toBe("*");
+  });
+
+  it("cron: a space typed in a field is flagged, not merged", async () => {
+    setHash("i=0+12+*+*+*");
+    wrapper = mount(CronParserPanel, { props: { meta: cronMeta } });
+    await settle();
+    await wrapper.find("#cron-field-hour").setValue("2 3");
+    await settle();
+    expect(wrapper.find<HTMLInputElement>("#cron-expression").element.value).toBe("0 12 * * *");
+    expect(wrapper.find("#cron-field-hour-note").text()).toContain("cannot contain spaces");
+    expect(wrapper.find("#cron-field-hour").attributes("aria-invalid")).toBe("true");
+  });
+
+  it("cron: each run's copy button names its run", async () => {
+    wrapper = mount(CronParserPanel, { props: { meta: cronMeta } });
+    await settle();
+    const names = wrapper.findAll("ol button").map((b) => b.attributes("aria-label") ?? "");
+    expect(names).toHaveLength(10);
+    expect(new Set(names).size).toBe(10);
+    expect(names[0]).toContain("Copy the run at Mon, Nov 30, 2026");
+  });
+});

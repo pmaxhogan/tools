@@ -23,7 +23,7 @@ import { nextTick } from "vue";
 import ToolShell from "./ToolShell.vue";
 import { clearCarriedInput, getCarriedInput, setCarriedInput } from "@/lib/carry-input";
 import { meta as hashIdMeta } from "@/tools/hash-identifier/meta";
-import { meta as hmacMeta } from "@/tools/hmac-generator/meta";
+import { meta as hmacFullMeta } from "@/tools/hmac-generator/meta";
 import { meta as icsMeta } from "@/tools/ics-inspector/meta";
 import { meta as oryxMeta } from "@/tools/oryx-layout-diff/meta";
 import { meta as patchMeta } from "@/tools/unified-diff-patch-applier/meta";
@@ -103,9 +103,20 @@ async function mountShell(meta: typeof wasmMeta, emptyInputMessage: string) {
 /** Attached shells, torn down in afterEach so the next case starts clean. */
 const mountedShells: VueWrapper[] = [];
 
-const WASM_EMPTY = "Provide a .wasm module.";
+const WASM_EMPTY = "Add a .wasm module to inspect it.";
 const ICS_EMPTY = "Paste .ics text or drop a calendar file.";
 const HMAC_EMPTY = "Nothing to authenticate.";
+/**
+ * hmac-generator without its worked example. A secret-shaped tool now opens
+ * on its (fake) example like any other, and these cases want the empty box.
+ */
+const hmacMeta: typeof hmacFullMeta = {
+  ...hmacFullMeta,
+  examples: undefined,
+  // Every option on screen at once: these cases are about the fragment and
+  // masking, not about which controls a mode shows.
+  options: (hmacFullMeta.options ?? []).map((spec) => ({ ...spec, visibleWhen: undefined })),
+};
 
 /** The fragment as it stands right now, parsed rather than matched as text. */
 function fragmentParams(): URLSearchParams {
@@ -585,6 +596,21 @@ describe("ToolShell multi pane input", () => {
     expect(diff).toBe("");
   });
 
+  it("offers Undo after one pane's Clear and puts focus back in that pane", async () => {
+    const wrapper = await mountReady(patchMeta, PATCH_READY);
+    await wrapper.get("#tool-input-diff").setValue("--- a\n+++ b\n");
+    await wrapper.get('[aria-label="Clear Unified diff"]').trigger("click");
+    await nextTick();
+    await nextTick();
+    expect(textareaValues(wrapper)[1]).toBe("");
+    expect(wrapper.find('[data-testid="cleared-note"]').exists()).toBe(true);
+    expect(document.activeElement?.id).toBe("tool-input-diff");
+
+    await wrapper.get('[data-testid="cleared-note"] button').trigger("click");
+    await nextTick();
+    expect(textareaValues(wrapper)[1]).toBe("--- a\n+++ b\n");
+  });
+
   it("hands a pasted file to the pane focus is in", async () => {
     const wrapper = await mountReady(patchMeta, PATCH_READY);
     await wrapper.get("#tool-input-original").setValue("alpha\nbeta\ngamma");
@@ -767,7 +793,10 @@ describe("ToolShell audit fixes", () => {
   });
 
   it("never shows a MIME type as the placeholder", async () => {
-    const wrapper = await mountReady({ ...hashIdMeta, input: "application/json" }, "MD5");
+    const wrapper = await mountReady(
+      { ...hashIdMeta, input: "application/json", inputPlaceholder: undefined },
+      "MD5",
+    );
     const placeholder = input(wrapper).attributes("placeholder") ?? "";
     expect(placeholder).toContain("JSON");
     expect(placeholder).not.toContain("application/");

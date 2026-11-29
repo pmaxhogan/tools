@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from "vue";
-import { ChevronLeft, ChevronRight, Download, Play, X } from "lucide-vue-next";
+import { ChevronLeft, ChevronRight, Download, Play, Sparkles, X } from "lucide-vue-next";
 import initSqlJs from "sql.js";
 import wasmUrl from "sql.js/dist/sql-wasm.wasm?url";
 import { ToolError, type ToolMeta } from "@/tools/types";
@@ -209,6 +209,39 @@ async function readFile(file: File) {
 function onFiles(files: File[]) {
   const file = files[0];
   if (file) void readFile(file);
+}
+
+const SAMPLE_SQL = [
+  "CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, city TEXT, joined TEXT);",
+  "CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id), item TEXT NOT NULL, quantity INTEGER NOT NULL, total REAL NOT NULL, placed TEXT);",
+  "CREATE INDEX orders_by_customer ON orders(customer_id);",
+  "CREATE VIEW customer_totals AS SELECT c.name, COUNT(o.id) AS orders, ROUND(SUM(o.total), 2) AS spent FROM customers c LEFT JOIN orders o ON o.customer_id = c.id GROUP BY c.id;",
+  "INSERT INTO customers (name, city, joined) VALUES ('Harbor Coffee', 'Portland', '2025-03-02'), ('Northside Books', 'Chicago', '2025-06-18'), ('Pine Street Bakery', 'Austin', '2025-09-30'), ('Lakeview Cycles', 'Madison', '2026-01-11');",
+  "INSERT INTO orders (customer_id, item, quantity, total, placed) VALUES (1, 'Paper cups', 500, 84.5, '2026-01-04'), (1, 'Lids', 500, 41.0, '2026-01-04'), (2, 'Shelf labels', 200, 18.75, '2026-01-09'), (3, 'Cake boxes', 120, 96.0, '2026-01-15'), (3, 'Twine', 10, 22.4, '2026-02-01'), (2, 'Gift bags', 300, 67.2, '2026-02-12'), (1, 'Sleeves', 1000, 55.0, '2026-02-20');",
+];
+
+/**
+ * Builds a tiny database in this tab (two tables, an index and a view), so the
+ * viewer can be tried without a .db file at hand. Nothing is fetched: the same
+ * engine that opens a real file writes this one.
+ */
+async function loadSample() {
+  busy.value = true;
+  try {
+    const SQL = await loadSql();
+    const scratch = new SQL.Database();
+    let bytes: Uint8Array;
+    try {
+      for (const statement of SAMPLE_SQL) scratch.run(statement);
+      bytes = scratch.export();
+    } finally {
+      scratch.close();
+    }
+    await openBytes(bytes, "sample.db", bytes.byteLength);
+  } catch (e) {
+    error.value = toToolError(e);
+    busy.value = false;
+  }
 }
 
 function clearFile() {
@@ -433,6 +466,12 @@ function exportCsv(pane: Pane) {
             make this tab struggle. For those, a desktop client is the better tool.
           </p>
         </div>
+      </template>
+      <template v-if="!db" #actions>
+        <Button variant="ghost" size="sm" :disabled="busy" @click.stop="loadSample">
+          <Sparkles class="size-3.5" aria-hidden="true" />
+          Load sample
+        </Button>
       </template>
     </FileDrop>
 

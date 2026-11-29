@@ -94,10 +94,10 @@ export const meta: ToolMeta = {
         { option: "algorithm", equals: "bcrypt" },
       ],
       label: "Bcrypt cost",
-      hint: "bcrypt only. 10 takes about 100 ms and each step doubles it. The page hashes as you type, so the live limit is 13; Verify still reads any cost.",
+      hint: "bcrypt only. 10 takes about 100 ms and each step doubles it. The page hashes in a background worker when you press Hash, so a high cost never freezes the tab.",
       default: 10,
       min: 4,
-      max: 13,
+      max: 15,
       step: 1,
     },
     {
@@ -178,8 +178,8 @@ export const meta: ToolMeta = {
   ],
   copy: {
     what: "Hashes a password with bcrypt, argon2id, argon2i, argon2d, or scrypt and returns the complete encoded string you would store in a database, alongside the parameters that string encodes. Verify mode goes the other way: paste a password and an existing hash and it reads the algorithm and cost settings out of the hash itself, including the $2y$ hashes PHP writes. Every hash gets a fresh random 16 byte salt from the browser's cryptographic random source. scrypt has no standard encoded string, so this tool defines one, $scrypt$ln=15,r=8,p=1$salt$hash with both values in unpadded base64, and reads that same format back in Verify mode.",
-    how: "Leave Mode on Hash, pick an algorithm, and type the password into the input. Adjust the knobs that belong to your algorithm: cost for bcrypt, iterations and memory for argon2, log2 N for scrypt. To check an existing hash, switch Mode to Verify and paste the password on one line and the hash on the other; the hash is spotted by its $ prefix, so either order works.",
-    why: "Most bcrypt generators post your password to their server and hash it there, which is exactly what a password tool should never do. This one runs bcrypt, argon2, and scrypt as WebAssembly inside the tab, so your inputs never leave your device, there is no rate limit, and there is deliberately no curl endpoint for hashing. It also tells you what the cost settings actually mean instead of hiding a mystery slider.",
+    how: "Leave the mode on Hash, type the password, pick an algorithm, and press Hash. Only the settings that belong to that algorithm are shown: cost for bcrypt, memory and iterations for argon2, log2 N for scrypt. The result is the encoded string, split into its version, cost, salt and digest, with how long it took in your browser. To check an existing hash, switch to Verify, enter the password and paste the hash; the algorithm and its settings are read from the hash itself. Nothing runs until you press the button, and Cancel stops a slow hash.",
+    why: "Most bcrypt generators post your password to their server and hash it there, which is exactly what a password tool should never do. This one runs bcrypt, argon2, and scrypt as WebAssembly inside the tab, so your inputs never leave your device, there is no rate limit, and there is deliberately no curl endpoint for hashing. It also times each hash and shows what that cost means for someone guessing passwords, instead of hiding a mystery slider.",
     faq: [
       {
         q: "Which algorithm should I use in 2026?",

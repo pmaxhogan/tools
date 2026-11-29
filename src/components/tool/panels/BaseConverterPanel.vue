@@ -10,7 +10,7 @@ import type { ToolMeta } from "@/tools/types";
 import {
   BASES,
   bitFacts,
-  bitLength,
+  bitsNeeded,
   customBase,
   fitsWidth,
   formatInBase,
@@ -183,9 +183,38 @@ function bitOn(bit: number): boolean {
   return pattern.value !== null && ((pattern.value >> BigInt(bit)) & 1n) === 1n;
 }
 
-function flip(bit: number): void {
+/** The one bit that is in the tab order; arrow keys move it (roving tabindex). */
+const focusBit = ref(0);
+const gridEl = ref<HTMLElement | null>(null);
+
+function onGridKey(event: KeyboardEvent): void {
   const w = gridWidth.value;
   if (w === null) return;
+  // Bits are drawn most significant first, so "left" is the higher index.
+  const perRow = 8;
+  let next = focusBit.value;
+  if (event.key === "ArrowLeft") next += 1;
+  else if (event.key === "ArrowRight") next -= 1;
+  else if (event.key === "ArrowUp") next += perRow;
+  else if (event.key === "ArrowDown") next -= perRow;
+  else if (event.key === "Home") next = w - 1;
+  else if (event.key === "End") next = 0;
+  else return;
+  event.preventDefault();
+  focusBit.value = Math.min(w - 1, Math.max(0, next));
+  gridEl.value?.querySelector<HTMLElement>(`[data-bit="${focusBit.value}"]`)?.focus();
+}
+
+watch(gridWidth, (w) => {
+  if (w !== null && focusBit.value > w - 1) focusBit.value = w - 1;
+});
+
+function flip(bit: number): void {
+  const w = gridWidth.value;
+  // While the value does not fit the width the grid shows only its low bits,
+  // and flipping one would quietly throw the rest of the number away.
+  if (w === null || overflowed.value) return;
+  focusBit.value = bit;
   const next = toggleBit(pattern.value ?? 0n, bit);
   exampleActive.value = false;
   editing.value = null;
@@ -220,7 +249,10 @@ const facts = computed(() => {
   ];
 });
 
-const magnitudeBits = computed(() => (value.value === null ? null : bitLength(value.value)));
+const neededBits = computed(() => (value.value === null ? null : bitsNeeded(value.value)));
+
+/** Set when a shared link carried something that is not a number. */
+const linkError = ref("");
 
 /* ---------------------------------------------------------------- */
 /* fragment                                                          */
@@ -275,9 +307,14 @@ onMounted(() => {
   const r = Math.floor(Number(frag.opts.r));
   if (Number.isFinite(r) && r >= 2 && r <= 62) radix.value = r;
 
-  if (frag.input) {
-    value.value = parseLinked(frag.input, frag.opts.inputBase);
-  } else if (!exampleDismissed) {
+  const linked = frag.input ? parseLinked(frag.input, frag.opts.inputBase) : null;
+  if (frag.input && linked === null) {
+    const shown = frag.input.length > 40 ? `${frag.input.slice(0, 40)}...` : frag.input;
+    linkError.value = `This link carried "${shown}", which is not a whole number in its base. Type a number in any row instead.`;
+  }
+  if (linked !== null) {
+    value.value = linked;
+  } else if (!exampleDismissed && !frag.input) {
     const example = props.meta.examples?.[0]?.input;
     const parsed = example ? parseLinked(example, undefined) : null;
     if (parsed !== null) {
@@ -328,6 +365,15 @@ onMounted(() => {
       </div>
     </div>
 
+    <p
+      v-if="linkError && value === null"
+      role="alert"
+      class="rounded-[10px] bg-amber-500/10 px-3 py-2 text-sm"
+      data-testid="link-error"
+    >
+      {{ linkError }}
+    </p>
+
     <!-- one editable row per base -->
     <div class="flex flex-col gap-3" data-testid="rows">
       <div v-for="spec in rows" :key="spec.id" class="flex flex-col gap-1">
@@ -335,11 +381,14 @@ onMounted(() => {
           class="grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1 sm:grid-cols-[9rem_1fr_auto]"
         >
           <div class="col-span-2 flex items-center gap-2 sm:col-span-1">
-            <Label :for="`bc-${spec.id}`" class="text-sm font-medium">{{
-              spec.id === "custom" ? "Base" : spec.label
-            }}</Label>
+            <Label
+              :for="spec.id === 'custom' ? 'bc-radix' : `bc-${spec.id}`"
+              class="text-sm font-medium"
+              >{{ spec.id === "custom" ? "Base" : spec.label }}</Label
+            >
             <Input
               v-if="spec.id === 'custom'"
+              id="bc-radix"
               type="number"
               inputmode="numeric"
               min="2"
@@ -355,6 +404,7 @@ onMounted(() => {
             :id="`bc-${spec.id}`"
             :value="shown(spec)"
             :data-base="spec.id"
+            :aria-label="spec.id === 'custom' ? `Value in base ${spec.radix}` : undefined"
             spellcheck="false"
             autocomplete="off"
             autocapitalize="off"
@@ -397,8 +447,10 @@ onMounted(() => {
     </div>
 
     <p v-if="overflowed" role="status" class="rounded-[10px] bg-amber-500/10 px-3 py-2 text-sm">
-      This value needs {{ magnitudeBits }} bits, so the {{ bits }} bit rows show only its low
-      {{ bits }} bits. Pick a wider size to see all of it.
+      This value needs {{ neededBits }} bits{{
+        value !== null && value < 0n ? " as a signed number" : ""
+      }}, so the {{ bits }} bit rows show only its low {{ bits }} bits and the bit grid is locked.
+      Pick a wider size to see all of it.
     </p>
 
     <!-- bit grid -->
@@ -414,21 +466,33 @@ onMounted(() => {
           Bits
         </h3>
         <span v-if="gridWidth" class="text-xs text-muted-foreground"
-          >{{ gridWidth }} bits, most significant first. Click a bit to flip it.</span
+          >{{ gridWidth }} bits, most significant first. Click a bit to flip it, or move with the
+          arrow keys.</span
         >
       </div>
 
-      <div v-if="gridWidth" class="flex flex-wrap gap-x-4 gap-y-3" data-testid="bit-grid">
+      <div
+        v-if="gridWidth"
+        ref="gridEl"
+        role="group"
+        aria-labelledby="bc-bits"
+        class="grid w-fit max-w-full grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2"
+        data-testid="bit-grid"
+        @keydown="onGridKey"
+      >
         <div v-for="byte in gridBytes" :key="byte.index" class="flex flex-col items-center gap-1">
           <div class="flex gap-0.5">
             <button
               v-for="bit in byte.bits"
               :key="bit"
               type="button"
+              :data-bit="bit"
+              :tabindex="bit === focusBit ? 0 : -1"
+              :disabled="overflowed"
               :aria-pressed="bitOn(bit)"
               :aria-label="`Bit ${bit}`"
               :title="`Bit ${bit}`"
-              class="grid size-7 place-items-center rounded-[6px] font-mono text-sm tabular-nums transition-colors duration-[120ms] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none sm:size-8"
+              class="grid size-7 place-items-center rounded-[6px] font-mono text-sm tabular-nums transition-colors duration-[120ms] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none sm:size-8"
               :class="
                 bitOn(bit)
                   ? 'bg-[image:var(--grad-brand)] font-semibold text-primary-foreground'

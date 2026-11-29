@@ -3,6 +3,7 @@ import {
   LONG_VALUE_CHARS,
   filterRows,
   isLongValue,
+  parseTableValue,
   recordToRows,
   rowsToJson,
   rowsToText,
@@ -138,11 +139,59 @@ describe("valueKind", () => {
 
   it("flags multi line values with padded columns as tables", () => {
     expect(valueKind("Vin   Vout\n3.3   2.2\n5     3.3")).toBe("table");
-    expect(valueKind("a\tb\n1\t2")).toBe("table");
+    expect(valueKind("Vin   Vout  note\n3.3   2.2\n5     3.3   ok")).toBe("table");
+  });
+
+  it("calls a cleanly delimited value a grid", () => {
+    expect(valueKind("a\tb\n1\t2")).toBe("grid");
+    expect(valueKind("0 dBm | 1 mW\n10 dBm | 10 mW")).toBe("grid");
   });
 
   it("leaves multi line prose as text", () => {
     expect(valueKind("first line\nsecond line\nthird line")).toBe("text");
     expect(valueKind("")).toBe("text");
+  });
+});
+
+describe("parseTableValue", () => {
+  it("splits tab separated lines into cells", () => {
+    expect(parseTableValue("a\tb\n1\t2")).toEqual({
+      header: null,
+      rows: [
+        ["a", "b"],
+        ["1", "2"],
+      ],
+    });
+  });
+
+  it("splits spaced pipes and trims the cells", () => {
+    expect(parseTableValue("0 dBm | 1.000 mW | 223.6 mV\n10 dBm | 10.00 mW | 707.1 mV")).toEqual({
+      header: null,
+      rows: [
+        ["0 dBm", "1.000 mW", "223.6 mV"],
+        ["10 dBm", "10.00 mW", "707.1 mV"],
+      ],
+    });
+  });
+
+  it("takes the row above a Markdown rule as the heading", () => {
+    expect(parseTableValue("| Rail | Vout |\n| --- | --- |\n| 5 V | 3.3 V |")).toEqual({
+      header: ["Rail", "Vout"],
+      rows: [["5 V", "3.3 V"]],
+    });
+  });
+
+  it("refuses anything that is not plainly a table", () => {
+    // One line, ragged rows, a regex alternation, prose with a single pipe.
+    expect(parseTableValue("a | b | c")).toBeNull();
+    expect(parseTableValue("a | b\n1 | 2 | 3")).toBeNull();
+    expect(parseTableValue("foo|bar\nbaz|qux")).toBeNull();
+    expect(parseTableValue("cat file | grep x\nsecond line")).toBeNull();
+    expect(parseTableValue("just\ntext")).toBeNull();
+  });
+
+  it("refuses a table too wide to be one", () => {
+    const wide = Array.from({ length: 13 }, (_, i) => String(i)).join(" | ");
+    expect(parseTableValue(`${wide}\n${wide}`)).toBeNull();
   });
 });

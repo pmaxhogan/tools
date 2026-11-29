@@ -6,6 +6,7 @@ import {
   createGenerator,
   decodeSchema,
   encodeSchema,
+  exportInChunks,
   exportRows,
   fieldTypeGroups,
   generateRows,
@@ -216,6 +217,28 @@ describe("exporters", () => {
     expect(exportRows(rows, "json")).toBe(toJson(rows));
     expect(exportRows(rows, "csv")).toBe(toCsv(rows));
     expect(exportRows(rows, "ts", { table: "t" })).toContain("export const t:");
+  });
+});
+
+describe("exportInChunks", () => {
+  it("joins to exactly what exportRows returns, for every format", () => {
+    const fields: SchemaField[] = [
+      { name: "id", type: "sequence" },
+      { name: "first name", type: "firstName", nullPct: 30 },
+      { name: "ok", type: "boolean" },
+    ];
+    const rows = generateRows(fields, 11_000, { seed: "chunks" });
+    for (const format of ["json", "ndjson", "csv", "sql", "ts"] as const) {
+      const options = { table: "people", dialect: "mysql" as const, fields };
+      const pieces = [...exportInChunks(rows, format, options)];
+      expect(pieces.length).toBeGreaterThan(2);
+      expect(pieces.join("") === exportRows(rows, format, options)).toBe(true);
+    }
+  });
+
+  it("is a single piece for a small export", () => {
+    const rows = generateRows(USERS, 10, { seed: "s" });
+    expect([...exportInChunks(rows, "json")]).toEqual([toJson(rows)]);
   });
 });
 

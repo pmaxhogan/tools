@@ -261,7 +261,21 @@ export function splitExpression(raw: string, dialect: Dialect): SplitResult {
   let expr = normalizeExpression(raw);
   if (!expr) return { fields: blank };
 
+  if (/^(rate|at)\(.*\)$/i.test(expr)) {
+    return {
+      fields: blank,
+      error:
+        "This is an EventBridge rate or one-time expression, not a cron expression. It has no fields to read: rate(5 minutes) simply runs every 5 minutes from when the rule is created.",
+    };
+  }
+
   let macro: string | undefined;
+  if (expr.toLowerCase() === "@reboot") {
+    return {
+      fields: blank,
+      error: "@reboot runs once when the cron service starts, so it has no schedule to preview.",
+    };
+  }
   if (expr.startsWith("@")) {
     const expansion = MACROS[expr.toLowerCase()];
     if (!expansion) {
@@ -549,9 +563,35 @@ interface CronerPlan {
   alternativeWeekdays: boolean;
 }
 
+/**
+ * Rewrite the `start/step` form (`0/15`, the usual Quartz and EventBridge
+ * spelling) as the range `start-max/step` it means. croner refuses a numeric
+ * step prefix, so without this the form every Quartz tutorial uses would not
+ * evaluate. Anything that is not a plain `value/step` passes through.
+ */
+export function expandStartStep(def: FieldDef, value: string): string {
+  return value
+    .split(",")
+    .map((part) => {
+      const match = /^([A-Za-z]{3}|\d+)\/(\d+)$/.exec(part);
+      if (!match) return part;
+      const start = resolveValue(def, match[1]);
+      if (start === null) return part;
+      // Classic weekdays run 0 to 6; 7 is a second spelling of Sunday.
+      const max = def.key === "dow" && def.min === 0 && start <= 6 ? 6 : def.max;
+      return `${start}-${Math.max(start, max)}/${match[2]}`;
+    })
+    .join(",");
+}
+
 /** How to hand a dialect's fields to croner. */
 export function toCroner(fields: string[], dialect: Dialect): CronerPlan {
-  const joined = joinFields(fields);
+  const defs = DIALECTS[dialect].fields;
+  const joined = joinFields(
+    fields.map((value, index) =>
+      defs[index] ? expandStartStep(defs[index], value.trim()) : value,
+    ),
+  );
   if (dialect === "standard")
     return { pattern: joined, mode: "5-part", alternativeWeekdays: false };
   if (dialect === "seconds") return { pattern: joined, mode: "6-part", alternativeWeekdays: false };
@@ -613,6 +653,43 @@ export function upcomingRuns(
 /* ------------------------------------------------------------------ */
 /* zone helpers and the day strip                                      */
 /* ------------------------------------------------------------------ */
+
+/**
+ * Zones whose IANA name changed. Browsers list one spelling and people search
+ * for the other, so each name carries its counterpart as a search alias.
+ */
+const RENAMED_ZONES: [string, string][] = [
+  ["Asia/Calcutta", "Asia/Kolkata"],
+  ["Europe/Kiev", "Europe/Kyiv"],
+  ["Asia/Saigon", "Asia/Ho_Chi_Minh"],
+  ["Asia/Katmandu", "Asia/Kathmandu"],
+  ["Asia/Rangoon", "Asia/Yangon"],
+  ["Atlantic/Faeroe", "Atlantic/Faroe"],
+  ["America/Godthab", "America/Nuuk"],
+  ["Pacific/Truk", "Pacific/Chuuk"],
+  ["Pacific/Ponape", "Pacific/Pohnpei"],
+  ["Pacific/Enderbury", "Pacific/Kanton"],
+  ["America/Buenos_Aires", "America/Argentina/Buenos_Aires"],
+  ["America/Indianapolis", "America/Indiana/Indianapolis"],
+  ["America/Louisville", "America/Kentucky/Louisville"],
+];
+
+function cityWords(zone: string): string {
+  return zone
+    .slice(zone.indexOf("/") + 1)
+    .replace(/[_/]/g, " ")
+    .toLowerCase();
+}
+
+/** Hidden search words for a zone: its city, plus the city of any other name it has had. */
+export function zoneSynonyms(zone: string): string[] {
+  const words = [cityWords(zone)];
+  for (const [older, newer] of RENAMED_ZONES) {
+    if (zone === older) words.push(cityWords(newer));
+    if (zone === newer) words.push(cityWords(older));
+  }
+  return words;
+}
 
 /** True when Intl knows the zone. */
 export function isValidZone(tz: string): boolean {

@@ -282,7 +282,13 @@ function zodType(shape: Shape, ctx: Ctx): string {
   if (shape.types.has("string")) {
     parts.push(isDateShape(shape) ? 'z.string().describe("ISO date-time")' : "z.string()");
   }
-  if (shape.types.has("number")) parts.push(shape.nums.allInt ? "z.number().int()" : "z.number()");
+  if (shape.types.has("number")) {
+    // .int() rejects integers outside the safe range, so a sample holding one
+    // would fail the schema generated from it.
+    const safe =
+      shape.nums.min >= Number.MIN_SAFE_INTEGER && shape.nums.max <= Number.MAX_SAFE_INTEGER;
+    parts.push(shape.nums.allInt && safe ? "z.number().int()" : "z.number()");
+  }
   if (shape.types.has("boolean")) parts.push("z.boolean()");
   if (shape.types.has("object") && shape.obj) {
     parts.push(`${ctx.names.get(shape.obj) ?? "Unknown"}Schema`);
@@ -333,6 +339,38 @@ function emitZod(root: Shape, ctx: Ctx): string {
 
 const KOTLIN_IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/** Kotlin hard keywords: never usable as an identifier without backticks. */
+const KOTLIN_KEYWORDS = new Set([
+  "as",
+  "break",
+  "class",
+  "continue",
+  "do",
+  "else",
+  "false",
+  "for",
+  "fun",
+  "if",
+  "in",
+  "interface",
+  "is",
+  "null",
+  "object",
+  "package",
+  "return",
+  "super",
+  "this",
+  "throw",
+  "true",
+  "try",
+  "typealias",
+  "typeof",
+  "val",
+  "var",
+  "when",
+  "while",
+]);
+
 function kotlinNumber(nums: { allInt: boolean; min: number; max: number }): string {
   if (!nums.allInt) return "Double";
   return nums.max > INT32_MAX || nums.min < INT32_MIN ? "Long" : "Int";
@@ -381,8 +419,11 @@ function kotlinDataClass(name: string, obj: ObjShape, ctx: Ctx): string {
       ctx.usesSerialName = true;
       prefix = `@SerialName(${JSON.stringify(key)}) `;
     }
+    // A hard keyword is a legal property name only in backticks. The serial
+    // name is unchanged by them, so no @SerialName is needed.
+    const written = KOTLIN_KEYWORDS.has(propName) ? `\`${propName}\`` : propName;
     lines.push(
-      `    ${prefix}val ${propName}: ${type}${nullable ? "?" : ""}${optional ? " = null" : ""},${comment(notes)}`,
+      `    ${prefix}val ${written}: ${type}${nullable ? "?" : ""}${optional ? " = null" : ""},${comment(notes)}`,
     );
   }
   // Kotlin allows a trailing comma, but drop it for the last parameter anyway.

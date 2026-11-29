@@ -201,6 +201,13 @@ function buildArgs(ctx: MediaBuildContext): MediaBuildResult {
 
 function onFiles(files: { name: string; size: number }[]) {
   selected.value = files;
+  // An audio file cannot become a video, so a video target left over from the
+  // default would only produce an error. Move to an audio format the source is
+  // not already in; the visitor can still pick any other one.
+  const name = files[0]?.name ?? "";
+  if (name && looksLikeAudio(name) && FORMATS[opts.target].kind === "video") {
+    setTarget(/\.mp3$/i.test(name) ? "wav" : "mp3");
+  }
 }
 </script>
 

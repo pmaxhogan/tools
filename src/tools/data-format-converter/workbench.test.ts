@@ -75,9 +75,13 @@ describe("lossNotes", () => {
   });
 
   it("flags integers past 2^53 in JSON", () => {
-    expect(notesFor('{"id": 12345678901234567890}', { from: "json", to: "yaml" })).toContain(
-      "Integers beyond 2^53 lose precision when parsed.",
-    );
+    const big = notesFor('{"id": 12345678901234567890}', { from: "json", to: "yaml" });
+    expect(big.join(" ")).toContain("Integers beyond 2^53 lose precision");
+    // 16 digits, one past the largest safe integer: still flagged, and TOML says more.
+    const edge = notesFor('{"big":9007199254740993}', { from: "json", to: "toml" });
+    expect(edge.join(" ")).toContain("TOML writes them as floats");
+    expect(notesFor('{"ok":9007199254740991}', { from: "json", to: "toml" })).toEqual([]);
+    expect(notesFor('{"ms":1700000000000000}', { from: "json", to: "yaml" })).toEqual([]);
     expect(notesFor('{"id": "12345678901234567890"}', { from: "json", to: "yaml" })).toEqual([]);
   });
 
@@ -156,5 +160,28 @@ describe("jsonErrorPosition", () => {
 
   it("gives up on a message with no location", () => {
     expect(jsonErrorPosition("{", "something else")).toBeNull();
+  });
+});
+
+describe("YAML output round trips through YAML 1.1 parsers", () => {
+  it("quotes strings a 1.1 parser would read as another type", () => {
+    const json =
+      '{"a":"yes","b":"no","c":"on","h":"2024-01-02","j":"12:30:00","q":"1_000","s":"y","p":"plain"}';
+    const out = run(json, opts({ from: "json", to: "yaml" }));
+    expect(out).toContain('a: "yes"');
+    expect(out).toContain('b: "no"');
+    expect(out).toContain('c: "on"');
+    expect(out).toContain('h: "2024-01-02"');
+    expect(out).toContain('j: "12:30:00"');
+    expect(out).toContain('q: "1_000"');
+    expect(out).toContain('s: "y"');
+    expect(out).toContain("p: plain");
+  });
+
+  it("still reads its own output back to the same data", () => {
+    const json = '{"a":"yes","n":5,"t":true,"z":null,"d":"2024-01-02","list":["on",1]}';
+    const yaml = run(json, opts({ from: "json", to: "yaml" }));
+    const back = run(yaml, opts({ from: "yaml", to: "json", indent: 0 }));
+    expect(JSON.parse(back)).toEqual(JSON.parse(json));
   });
 });

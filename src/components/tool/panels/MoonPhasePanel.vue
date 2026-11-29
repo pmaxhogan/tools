@@ -81,6 +81,14 @@ const location = ref<string>("");
 /** The zone `run()` resolved, read back out of its own output. */
 const zone = ref<string>("UTC");
 
+/**
+ * The visitor's own zone, sent to the tool as a "tz" line while no place is
+ * named, so a fresh page opens on the local calendar date rather than the UTC
+ * one (which is already tomorrow every evening in the Americas). Empty means
+ * UTC: an older shared link with no zone line keeps meaning what it meant.
+ */
+const homeZone = ref<string>("");
+
 const geoBusy = ref(false);
 const geoNote = ref<string | null>(null);
 
@@ -254,6 +262,7 @@ const monthStrip = computed<StripDay[]>(() => {
 function toolInput(): string {
   const lines: string[] = [];
   if (location.value.trim()) lines.push(location.value.trim());
+  else if (homeZone.value) lines.push(`tz ${homeZone.value}`);
   lines.push(`${dateValue.value} ${clockValue.value}`);
   return lines.join("\n");
 }
@@ -358,10 +367,17 @@ function useMyLocation(): void {
 
 const SHARED_DATE = /^(?:on\s+)?(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?$/;
 
+const SHARED_ZONE = /^(?:tz|timezone|time\s*zone|zone)\s+(\S+)$/i;
+
 /** Unpack a shared link's input back into the controls. */
 function restoreInput(raw: string): void {
   for (const line of raw.split(/\r?\n/).map((l) => l.trim())) {
     if (!line) continue;
+    const asZone = SHARED_ZONE.exec(line);
+    if (asZone) {
+      homeZone.value = /^(utc|gmt|z|zulu)$/i.test(asZone[1]) ? "" : asZone[1];
+      continue;
+    }
     const asDate = SHARED_DATE.exec(line);
     if (asDate) {
       year.value = Number(asDate[1]);
@@ -387,17 +403,36 @@ onMounted(() => {
   // moves both at once: the tool reports the city's zone and the panel reads
   // it back out of the Moment row.
   const now = new Date();
-  year.value = now.getUTCFullYear();
-  month.value = now.getUTCMonth() + 1;
-  day.value = now.getUTCDate();
-  minuteOfDay.value = now.getUTCHours() * 60 + now.getUTCMinutes();
+  const frag = readFragment();
+  const shared = frag.input !== undefined && frag.input !== "";
+  let local = "";
+  if (!shared) {
+    try {
+      local = new Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
+    } catch {
+      local = "";
+    }
+  }
+  if (local && local !== "UTC") {
+    // A fresh visit reads the clock the way the visitor does.
+    homeZone.value = local;
+    zone.value = local;
+    year.value = now.getFullYear();
+    month.value = now.getMonth() + 1;
+    day.value = now.getDate();
+    minuteOfDay.value = now.getHours() * 60 + now.getMinutes();
+  } else {
+    year.value = now.getUTCFullYear();
+    month.value = now.getUTCMonth() + 1;
+    day.value = now.getUTCDate();
+    minuteOfDay.value = now.getUTCHours() * 60 + now.getUTCMinutes();
+  }
 
   motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   reducedMotion.value = motionQuery.matches;
   motionQuery.addEventListener("change", onMotionChange);
 
-  const frag = readFragment();
-  if (frag.input !== undefined && frag.input !== "") restoreInput(frag.input);
+  if (shared) restoreInput(frag.input ?? "");
   if (frag.opts.hemisphere !== undefined) hemisphere.value = frag.opts.hemisphere;
   if (frag.opts.detail !== undefined) detail.value = frag.opts.detail;
 

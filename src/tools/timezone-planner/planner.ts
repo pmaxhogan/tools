@@ -5,7 +5,7 @@
  * instants as arguments, so nothing here reads the clock.
  */
 import type { SelectGroup, SelectOption, SelectOptionSpec } from "../types";
-import { allPlaces } from "./cities";
+import { aliasesByZone } from "./cities";
 import {
   epochFromLocal,
   fieldsIn,
@@ -52,15 +52,55 @@ export function zoneFromId(id: string): Zone | null {
   }
 }
 
+/**
+ * Zone names that were renamed. Chromium still reports and lists the old
+ * spellings, so a visitor in India would otherwise get a "Calcutta" row and
+ * could add "Kolkata" beside it as if it were a second place.
+ */
+const RENAMED_ZONES: Record<string, string> = {
+  "Asia/Calcutta": "Asia/Kolkata",
+  "Asia/Saigon": "Asia/Ho_Chi_Minh",
+  "Asia/Katmandu": "Asia/Kathmandu",
+  "Asia/Rangoon": "Asia/Yangon",
+  "Asia/Dacca": "Asia/Dhaka",
+  "Asia/Thimbu": "Asia/Thimphu",
+  "Europe/Kiev": "Europe/Kyiv",
+  "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+  "America/Godthab": "America/Nuuk",
+  "Atlantic/Faeroe": "Atlantic/Faroe",
+  "Pacific/Enderbury": "Pacific/Kanton",
+};
+
+const modernCache = new Map<string, string>();
+
+/** The current spelling of a zone name, when this engine accepts it. */
+export function modernZone(id: string): string {
+  const cached = modernCache.get(id);
+  if (cached !== undefined) return cached;
+  let out = id;
+  const renamed = RENAMED_ZONES[id];
+  if (renamed) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: renamed });
+      out = renamed;
+    } catch {
+      out = id;
+    }
+  }
+  modernCache.set(id, out);
+  return out;
+}
+
 /** The id a zone is stored under in the fragment. */
 export function zoneId(zone: Zone): string {
-  return zone.iana ?? zone.label;
+  return zone.iana ? modernZone(zone.iana) : zone.label;
 }
 
 /** "America/Argentina/Buenos_Aires" reads as "Buenos Aires". */
 export function cityOf(id: string): string {
   if (!id.includes("/")) return id;
-  return id.slice(id.lastIndexOf("/") + 1).replace(/_/g, " ");
+  const modern = modernZone(id);
+  return modern.slice(modern.lastIndexOf("/") + 1).replace(/_/g, " ");
 }
 
 /** Working (inside the day), edge (two hours either side), or night. */
@@ -317,6 +357,16 @@ function clampInt(raw: unknown, min: number, max: number, fallback: number): num
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
+/** The meeting lengths the panel offers, in minutes. */
+export const DURATION_CHOICES = [30, 45, 60, 90, 120];
+
+/** Snaps a length from a link to the closest one the panel can show. */
+export function nearestDuration(minutes: number): number {
+  return DURATION_CHOICES.reduce((best, choice) =>
+    Math.abs(choice - minutes) < Math.abs(best - minutes) ? choice : best,
+  );
+}
+
 /** The plan as flat string values for the URL fragment. */
 export function planToFragment(plan: Plan): Record<string, string> {
   const out: Record<string, string> = { z: plan.zones.join(",") };
@@ -347,8 +397,15 @@ export function planFromFragment(
     if (!ids.includes(id)) ids.push(id);
   };
 
-  if (opts.z) {
-    for (const token of opts.z.split(",")) if (token.trim()) push(token.trim());
+  if (opts.z !== undefined) {
+    for (const raw of opts.z.split(",")) {
+      // A hand written "UTC+5:30" arrives as "UTC 5:30": a plus sign in a URL
+      // fragment decodes to a space.
+      const token = raw.trim().replace(/^(utc|gmt)?\s+(\d)/i, "$1+$2");
+      if (token) push(token);
+    }
+    // An explicit, empty list is a plan with no places, not a missing plan.
+    plan.zones = [];
   } else if (input && input.trim()) {
     try {
       const parsed = parseInput(input);
@@ -362,7 +419,7 @@ export function planFromFragment(
 
   if (opts.d && parsePlanDate(opts.d)) plan.date = opts.d;
   if (opts.t !== undefined) plan.startMin = clampInt(opts.t, 0, 48 * 60 - 15, 9 * 60);
-  if (opts.dur !== undefined) plan.durationMin = clampInt(opts.dur, 15, 480, 60);
+  if (opts.dur !== undefined) plan.durationMin = nearestDuration(clampInt(opts.dur, 15, 480, 60));
   if (opts.dayStart !== undefined) plan.dayStart = clampInt(opts.dayStart, 0, 23, 9);
   if (opts.dayEnd !== undefined) plan.dayEnd = clampInt(opts.dayEnd, 1, 24, 17);
   if (plan.dayStart !== undefined && plan.dayEnd !== undefined && plan.dayStart >= plan.dayEnd) {
@@ -391,50 +448,164 @@ const REGION_LABELS: Record<string, string> = {
 };
 
 /**
+ * Abbreviations and country names people type instead of a city. They are
+ * search words only: an abbreviation such as IST or CST names several zones
+ * around the world, so each is attached to the one most people mean.
+ */
+const EXTRA_SYNONYMS: Record<string, string[]> = {
+  "America/New_York": ["est", "edt", "et", "eastern time", "us east"],
+  "America/Chicago": ["cst", "cdt", "ct", "central time", "us central"],
+  "America/Denver": ["mst", "mdt", "mt", "mountain time"],
+  "America/Phoenix": ["arizona", "mst"],
+  "America/Los_Angeles": ["pst", "pdt", "pt", "pacific time", "us west", "california"],
+  "America/Anchorage": ["akst", "akdt", "alaska"],
+  "Pacific/Honolulu": ["hst", "hawaii"],
+  "America/Toronto": ["canada", "est", "ontario"],
+  "America/Vancouver": ["pst", "british columbia"],
+  "America/Mexico_City": ["mexico"],
+  "America/Sao_Paulo": ["brt", "brazil"],
+  "America/Argentina/Buenos_Aires": ["art", "argentina"],
+  "America/Bogota": ["colombia"],
+  "America/Lima": ["peru"],
+  "America/Santiago": ["chile"],
+  "Europe/London": ["gmt", "bst", "uk", "united kingdom", "england", "britain"],
+  "Europe/Dublin": ["ireland", "ist"],
+  "Europe/Paris": ["cet", "cest", "france"],
+  "Europe/Berlin": ["cet", "cest", "germany"],
+  "Europe/Madrid": ["cet", "spain"],
+  "Europe/Rome": ["cet", "italy"],
+  "Europe/Amsterdam": ["cet", "netherlands", "holland"],
+  "Europe/Brussels": ["belgium"],
+  "Europe/Zurich": ["switzerland"],
+  "Europe/Vienna": ["austria"],
+  "Europe/Stockholm": ["sweden"],
+  "Europe/Oslo": ["norway"],
+  "Europe/Copenhagen": ["denmark"],
+  "Europe/Helsinki": ["eet", "finland"],
+  "Europe/Warsaw": ["poland"],
+  "Europe/Lisbon": ["wet", "portugal"],
+  "Europe/Athens": ["eet", "greece"],
+  "Europe/Kyiv": ["eet", "ukraine", "kiev"],
+  "Europe/Istanbul": ["trt", "turkey"],
+  "Europe/Moscow": ["msk", "russia"],
+  "Africa/Cairo": ["egypt"],
+  "Africa/Lagos": ["wat", "nigeria"],
+  "Africa/Nairobi": ["eat", "kenya"],
+  "Africa/Johannesburg": ["sast", "south africa"],
+  "Asia/Jerusalem": ["israel", "tel aviv"],
+  "Asia/Riyadh": ["saudi arabia"],
+  "Asia/Dubai": ["gst", "uae", "emirates"],
+  "Asia/Karachi": ["pkt", "pakistan"],
+  "Asia/Kolkata": ["ist", "india", "calcutta"],
+  "Asia/Dhaka": ["bangladesh"],
+  "Asia/Kathmandu": ["nepal", "katmandu"],
+  "Asia/Yangon": ["myanmar", "rangoon"],
+  "Asia/Bangkok": ["ict", "thailand"],
+  "Asia/Ho_Chi_Minh": ["vietnam", "saigon"],
+  "Asia/Jakarta": ["wib", "indonesia"],
+  "Asia/Singapore": ["sgt"],
+  "Asia/Kuala_Lumpur": ["malaysia"],
+  "Asia/Manila": ["pht", "philippines"],
+  "Asia/Hong_Kong": ["hkt"],
+  "Asia/Shanghai": ["china", "beijing", "cst"],
+  "Asia/Taipei": ["taiwan"],
+  "Asia/Seoul": ["kst", "korea"],
+  "Asia/Tokyo": ["jst", "japan"],
+  "Australia/Sydney": ["aest", "aedt", "australia"],
+  "Australia/Perth": ["awst"],
+  "Australia/Adelaide": ["acst", "acdt"],
+  "Pacific/Auckland": ["nzst", "nzdt", "new zealand"],
+};
+
+/** Every UTC offset in civil use, in minutes east of UTC. */
+const OFFSETS = [
+  -720, -660, -600, -570, -540, -480, -420, -360, -300, -240, -210, -180, -120, -60, 60, 120, 180,
+  210, 240, 270, 300, 330, 345, 360, 390, 420, 480, 525, 540, 570, 600, 630, 660, 720, 765, 780,
+  840,
+];
+
+function offsetOption(minutes: number): SelectOption {
+  const label = offsetLabel(minutes);
+  const sign = minutes < 0 ? "-" : "+";
+  const abs = Math.abs(minutes);
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  const short = m ? `${sign}${h}:${String(m).padStart(2, "0")}` : `${sign}${h}`;
+  return {
+    value: label,
+    label,
+    synonyms: [
+      `utc${short}`,
+      `gmt${short}`,
+      short,
+      `${sign}${String(h).padStart(2, "0")}${String(m).padStart(2, "0")}`,
+      "offset",
+    ],
+  };
+}
+
+/**
  * The searchable select over every IANA zone the engine knows, grouped by
- * region, with the built in city table folded in as search synonyms so
- * "nyc" or "stl" finds its zone. The local zone and UTC are pinned first.
+ * region. The built in city table (with its nicknames such as "nyc" and
+ * "stl"), common abbreviations, country names and old zone spellings are all
+ * folded in as search synonyms. The local zone and UTC are pinned first, and
+ * a last group offers plain UTC offsets.
  */
 export function buildZoneSpec(zones: string[], localZone: string): SelectOptionSpec {
-  const synonyms = new Map<string, Set<string>>();
-  for (const place of allPlaces()) {
-    let set = synonyms.get(place.zone);
-    if (!set) synonyms.set(place.zone, (set = new Set()));
-    set.add(place.name.toLowerCase());
+  const aliases = aliasesByZone();
+  const synonymsFor = (id: string, legacy: string[]): string[] => {
+    const out = new Set<string>(aliases.get(id) ?? []);
+    for (const word of EXTRA_SYNONYMS[id] ?? []) out.add(word);
+    for (const old of legacy) {
+      for (const word of aliases.get(old) ?? []) out.add(word);
+      out.add(
+        old
+          .slice(old.lastIndexOf("/") + 1)
+          .replace(/_/g, " ")
+          .toLowerCase(),
+      );
+    }
+    return [...out];
+  };
+
+  // Fold every spelling the engine or the city table uses onto its modern id.
+  const legacyOf = new Map<string, string[]>();
+  for (const raw of [...zones, ...aliases.keys()]) {
+    const id = modernZone(raw);
+    let list = legacyOf.get(id);
+    if (!list) legacyOf.set(id, (list = []));
+    if (raw !== id && !list.includes(raw)) list.push(raw);
   }
 
-  const option = (id: string, label?: string): SelectOption => ({
+  const option = (id: string): SelectOption => ({
     value: id,
-    label: label ?? `${cityOf(id)} (${id})`,
-    synonyms: [...(synonyms.get(id) ?? [])],
+    label: `${cityOf(id)} (${id})`,
+    synonyms: synonymsFor(id, legacyOf.get(id) ?? []),
   });
 
   const byRegion = new Map<string, SelectOption[]>();
-  const all = new Set(zones);
-  // Zones the city table uses but an older engine list may spell differently.
-  for (const zone of synonyms.keys()) all.add(zone);
-  for (const id of [...all].sort()) {
+  for (const id of [...legacyOf.keys()].sort()) {
     if (!id.includes("/")) continue;
-    const region = id.slice(0, id.indexOf("/"));
-    const label = REGION_LABELS[region];
+    const label = REGION_LABELS[id.slice(0, id.indexOf("/"))];
     if (!label) continue;
     let list = byRegion.get(label);
     if (!list) byRegion.set(label, (list = []));
     list.push(option(id));
   }
 
+  const local = modernZone(localZone);
   const pinned: SelectOption[] = [];
-  if (localZone && localZone !== "UTC") {
+  if (local && local !== "UTC") {
     pinned.push({
-      value: localZone,
-      label: `${cityOf(localZone)} (your time zone)`,
-      synonyms: ["local", "here", "my time", ...(synonyms.get(localZone) ?? [])],
+      value: local,
+      label: `${cityOf(local)} (your time zone)`,
+      synonyms: ["local", "here", "my time", ...synonymsFor(local, legacyOf.get(local) ?? [])],
     });
   }
   pinned.push({
     value: "UTC",
     label: "UTC",
-    synonyms: ["gmt", "zulu", "coordinated universal time", "greenwich"],
+    synonyms: ["gmt", "zulu", "coordinated universal time", "greenwich", "utc+0", "+0"],
   });
 
   const groups: SelectGroup[] = [
@@ -444,7 +615,26 @@ export function buildZoneSpec(zones: string[], localZone: string): SelectOptionS
       synonyms: [label.toLowerCase()],
       options,
     })),
+    {
+      label: "Fixed UTC offsets",
+      synonyms: ["offset", "utc", "gmt"],
+      options: OFFSETS.map(offsetOption),
+    },
   ];
 
   return { kind: "select", id: "add-zone", label: "Add a place", default: "", groups };
+}
+
+/**
+ * The plan date and start that keep `instant` selected when `reference`
+ * becomes the first row: the first row owns the date, so moving another
+ * place to the top has to re-express the same moment on its calendar.
+ */
+export function anchorInstant(
+  reference: Zone,
+  instant: number,
+): { date: string; startMin: number } {
+  const date = todayIn(reference, instant);
+  const startMin = Math.round((instant - startOfDay(reference, date)) / 60_000);
+  return { date: formatPlanDate(date), startMin };
 }

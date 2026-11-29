@@ -8,7 +8,8 @@
  */
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
-import { nextTick } from "vue";
+import { createSSRApp, h, nextTick } from "vue";
+import { renderToString } from "vue/server-renderer";
 import EscapeUnescapePanel from "./EscapeUnescapePanel.vue";
 import { meta } from "@/tools/escape-unescape/meta";
 
@@ -70,7 +71,7 @@ describe("EscapeUnescapePanel", () => {
     const w = await open();
     // The first bytes of a PNG.
     await type(w, "#escape-encoded", "iVBORw0KGgo=");
-    expect(w.text()).toContain("Decodes to a PNG image");
+    expect(w.text()).toContain("Decoded file: PNG image");
     expect(w.text()).toContain("Download .png");
   });
 
@@ -94,5 +95,16 @@ describe("EscapeUnescapePanel", () => {
     await nextTick();
     expect(encoded(w).value).toBe("a%20b");
     expect(chip!.attributes("aria-pressed")).toBe("true");
+  });
+
+  it("renders the worked example on the server, so hydration does not move the page", async () => {
+    // The panel used to render empty on the server and fill the example in
+    // onMounted, which grew the island and shoved the page down (CLS).
+    const app = createSSRApp({ render: () => h(EscapeUnescapePanel, { meta }) });
+    app.provide("toolSlug", meta.slug);
+    app.provide("toolName", meta.name);
+    const html = await renderToString(app);
+    expect(html).toContain("Example input");
+    expect(html).toContain("SGVsbG8sIHdvcmxkISBF");
   });
 });

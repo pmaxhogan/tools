@@ -96,17 +96,18 @@ export const meta: ToolMeta = {
   fields: [
     {
       key: "current",
+      visibleWhen: { option: "mode", equals: "width-for-current" },
       label: "Current",
       placeholder: "3",
       unit: "A",
-      hint: "For Width for a current.",
       aliases: ["i", "amps", "a"],
     },
     {
       key: "width",
+      visibleWhen: { option: "mode", equals: "current-for-width" },
       label: "Trace width",
       placeholder: "20mil",
-      hint: "For Current for a width. Units: mil or mm.",
+      hint: "Units: mil or mm.",
       aliases: ["w"],
     },
     {

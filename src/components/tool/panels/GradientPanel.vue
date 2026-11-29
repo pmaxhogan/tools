@@ -249,6 +249,16 @@ function setHex(index: number, raw: string): void {
   else if (/^[0-9a-f]{6}$/i.test(text)) patchStop(index, { color: `#${text.toLowerCase()}` });
 }
 
+/**
+ * Leaving the hex box with something that is not a six digit hex puts the
+ * stop's real color back, so the field never disagrees with the preview.
+ */
+function revertHex(event: FocusEvent, index: number): void {
+  const field = event.target as HTMLInputElement | null;
+  const actual = stops.value[index]?.color;
+  if (field && actual && field.value !== actual) field.value = actual;
+}
+
 /* ------------------------------------------------------------------ *
  * the stop bar
  * ------------------------------------------------------------------ */
@@ -469,6 +479,7 @@ onUnmounted(() => {
               aria-label="Hex color of the selected stop"
               class="h-8 w-28 font-mono"
               @update:model-value="(v) => setHex(activeStop, String(v))"
+              @blur="revertHex($event, activeStop)"
             />
             <Button
               type="button"

@@ -54,7 +54,34 @@ export function formatCidr(net: Network): string {
 
 /** Parses one IPv4 or IPv6 address. Throws a ToolError when it is neither. */
 export function parseAddress(text: string): { version: IpVersion; value: bigint } {
-  return parseIpAny(text.trim());
+  return parseIpAny(stripZone(text.trim()));
+}
+
+/** Drops an IPv6 zone id (fe80::1%eth0), which names an interface, not an address. */
+function stripZone(text: string): string {
+  return text.replace(/%[^/\s,]*/g, "");
+}
+
+/** The error for a dotted mask that is not a run of ones, with a hint when it is a wildcard. */
+function badMask(mask: string): ToolError {
+  let inverse: string | null = null;
+  try {
+    const flipped = formatV4(parseIPv4(mask) ^ 0xffffffffn);
+    if (netmaskToPrefixV4(flipped) !== null) inverse = flipped;
+  } catch {
+    // not even four octets; the generic message below covers it
+  }
+  return inverse
+    ? new ToolError(
+        "bad-prefix",
+        `"${mask}" is a wildcard mask, not a subnet mask.`,
+        `A wildcard mask is the subnet mask inverted. Use ${inverse} instead.`,
+      )
+    : new ToolError(
+        "bad-prefix",
+        `"${mask}" is not a valid contiguous IPv4 subnet mask.`,
+        "Use a mask like 255.255.255.0.",
+      );
 }
 
 /**
@@ -62,7 +89,8 @@ export function parseAddress(text: string): { version: IpVersion; value: bigint 
  * dotted netmask (IPv4), or a bare address (taken as a single host).
  */
 export function parseNetwork(text: string): Network {
-  const raw = text.trim();
+  // "10.0.0.1 / 24" is a CIDR someone typed with air around the slash.
+  const raw = stripZone(text.trim()).replace(/\s*\/\s*/g, "/");
   if (!raw)
     throw new ToolError(
       "empty-input",
@@ -76,12 +104,7 @@ export function parseNetwork(text: string): Network {
     const prefix = maskToken.includes(".")
       ? netmaskToPrefixV4(maskToken)
       : parsePrefixToken(maskToken, 32);
-    if (prefix === null)
-      throw new ToolError(
-        "bad-prefix",
-        `"${tokens[1]}" is not a valid contiguous IPv4 subnet mask.`,
-        "Use a mask like 255.255.255.0.",
-      );
+    if (prefix === null) throw badMask(maskToken);
     return makeNetwork(4, ip, prefix);
   }
   if (tokens.length !== 1)
@@ -100,12 +123,7 @@ export function parseNetwork(text: string): Network {
   const maskPart = token.slice(slash + 1);
   if (version === 4 && maskPart.includes(".")) {
     const prefix = netmaskToPrefixV4(maskPart);
-    if (prefix === null)
-      throw new ToolError(
-        "bad-prefix",
-        `"${maskPart}" is not a valid contiguous IPv4 subnet mask.`,
-        "Use a mask like 255.255.255.0.",
-      );
+    if (prefix === null) throw badMask(maskPart);
     return makeNetwork(4, value, prefix);
   }
   return makeNetwork(version, value, parsePrefixToken(maskPart, bitsOf(version)));
@@ -390,7 +408,8 @@ export interface Membership {
 
 /** Whether an address belongs to a network, with its position inside the block. */
 export function checkMembership(net: Network, text: string): Membership {
-  const { version, value } = parseAddress(text);
+  // Someone checking "10.20.5.77/24" means the address; the prefix is noise here.
+  const { version, value } = parseAddress(text.trim().replace(/\s*\/\s*\d+$/, ""));
   if (version !== net.version)
     return {
       inside: false,

@@ -2,6 +2,13 @@ import { ToolError, type ToolLogic } from "../types";
 import { findJsonError, type JsonSyntaxError } from "./locate";
 import { repairJson, type RepairChange } from "./repair";
 import { sortKeysDeep } from "./tree";
+import {
+  describeFidelity,
+  emitLossless,
+  inspectLossless,
+  parseLossless,
+  type LosslessNode,
+} from "./lossless";
 
 export type JsonToolsMode =
   | "format"
@@ -64,10 +71,18 @@ function describeParseError(err: unknown, source: string): ParseFailure {
   return { reason, position, line, column };
 }
 
-const JSON_FIX =
-  "Check for a trailing comma, a missing comma or brace, unquoted keys, or single quotes where JSON requires double quotes.";
-
-export type ParsedDocument = { ok: true; value: unknown } | { ok: false; error: JsonSyntaxError };
+export type ParsedDocument =
+  | {
+      ok: true;
+      value: unknown;
+      /**
+       * False when the text is valid JSON but the engine could not build a
+       * value for it (nesting past its depth limit). Formatting still works,
+       * because it never needs the value; the tree and the stats do not.
+       */
+      hasValue: boolean;
+    }
+  | { ok: false; error: JsonSyntaxError };
 
 /**
  * Parses a document without throwing. The engine's own parser does the work
@@ -76,30 +91,59 @@ export type ParsedDocument = { ok: true; value: unknown } | { ok: false; error: 
  * wording that does not change between browsers.
  */
 export function parseDocument(source: string): ParsedDocument {
+  // A byte order mark is not JSON, but files saved by Windows tools carry
+  // one, and it is invisible: read past it rather than reject the file.
+  const text = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
   try {
-    return { ok: true, value: JSON.parse(source) };
-  } catch (err) {
+    return { ok: true, value: JSON.parse(text), hasValue: true };
+  } catch {
     const located = findJsonError(source);
     if (located) return { ok: false, error: located };
-    // The scanner accepted what the engine refused (for example nesting past
-    // the engine's depth limit): fall back to the engine's own description.
-    const f = describeParseError(err, source);
-    const offset = f.position ?? 0;
-    return {
-      ok: false,
-      error: {
-        kind: "unexpected",
-        reason: f.reason.replace(/\.$/, ""),
-        hint: JSON_FIX,
-        offset,
-        line: f.line ?? 1,
-        column: f.column ?? 1,
-        lineText: "",
-        caret: 0,
-        repairable: false,
-      },
-    };
+    // The scanner accepted what the engine refused: valid JSON, nested deeper
+    // than the engine will parse.
+    return { ok: true, value: undefined, hasValue: false };
   }
+}
+
+/** The indent unit a format option names. */
+function indentUnitOf(indent: string | undefined): string {
+  const value = indentOf(indent);
+  return typeof value === "number" ? " ".repeat(value) : value;
+}
+
+export interface LosslessDocument {
+  /** The document as raw lexemes, for `formatLossless`. */
+  tree: LosslessNode;
+  /** One sentence per way a parsed view (the tree, Copy value) differs from the source. */
+  notes: string[];
+  duplicateKeys: number;
+  lossyNumbers: number;
+}
+
+/** Reads already validated JSON text for lossless formatting. */
+export function readLossless(source: string): LosslessDocument {
+  const tree = parseLossless(source);
+  const report = inspectLossless(tree);
+  return {
+    tree,
+    notes: describeFidelity(report),
+    duplicateKeys: report.duplicateKeys,
+    lossyNumbers: report.lossyNumbers,
+  };
+}
+
+/**
+ * Format or minify without touching a single value: number text, string
+ * escapes, key order and duplicate keys all come out exactly as they went in.
+ * Sorting keys reorders them (duplicates stay adjacent, in source order) and
+ * changes nothing else.
+ */
+export function formatLossless(tree: LosslessNode, options: FormatOptions): string {
+  return emitLossless(tree, {
+    style: options.style,
+    indentUnit: options.style === "format" ? indentUnitOf(options.indent) : undefined,
+    sortKeys: options.sortKeys,
+  });
 }
 
 /** The one line form of a syntax error, shared by the API and the validate mode. */
@@ -381,16 +425,23 @@ export function validateJson(source: string): Record<string, string> {
     out.Fix = e.hint;
     return out;
   }
-  const parsed = result.value;
+  const doc = readLossless(source);
+  const root = doc.tree;
 
   const out: Record<string, string> = {
     Valid: "yes",
-    "Root type": rootTypeOf(parsed),
+    "Root type":
+      typeof root === "string" ? rootTypeOf(result.hasValue ? result.value : null) : root.kind,
   };
-  if (Array.isArray(parsed)) out.Items = String(parsed.length);
-  else if (parsed !== null && typeof parsed === "object")
-    out["Top-level keys"] = String(Object.keys(parsed as object).length);
-  out["Minified size"] = `${JSON.stringify(parsed).length} characters`;
+  if (typeof root !== "string") {
+    if (root.kind === "array") out.Items = String(root.items.length);
+    else out["Top-level keys"] = String(root.keys.length);
+  }
+  out["Minified size"] = `${emitLossless(root, { style: "minify" }).length} characters`;
+  // Valid, but worth knowing: things most parsers will quietly change.
+  if (doc.duplicateKeys > 0) out["Duplicate keys"] = String(doc.duplicateKeys);
+  if (doc.lossyNumbers > 0) out["Numbers beyond double precision"] = String(doc.lossyNumbers);
+  if (doc.notes.length > 0) out.Warnings = doc.notes.join(" ");
   return out;
 }
 
@@ -416,13 +467,18 @@ export function run(input: string, opts: JsonToolsOpts): JsonToolsResult {
     case "format":
       // Validate the indent first so a bad option is reported even on bad JSON.
       indentOf(opts.indent);
-      return formatValue(parseJson(raw), {
+      parseJson(raw);
+      return formatLossless(parseLossless(raw), {
         style: "format",
         indent: opts.indent,
         sortKeys: wantsSortedKeys(opts),
       });
     case "minify":
-      return formatValue(parseJson(raw), { style: "minify", sortKeys: wantsSortedKeys(opts) });
+      parseJson(raw);
+      return formatLossless(parseLossless(raw), {
+        style: "minify",
+        sortKeys: wantsSortedKeys(opts),
+      });
     case "repair":
       return formatValue(repairJson(raw).value, {
         style: "format",

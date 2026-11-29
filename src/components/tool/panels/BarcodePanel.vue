@@ -206,8 +206,15 @@ const previewSrc = computed(() =>
 /* URL fragment: shareable state (rule 6, never localStorage)                */
 /* -------------------------------------------------------------------------- */
 
+/** Shown on a plain first visit so the preview is a barcode, not an empty box. */
+const EXAMPLE_VALUE = "TOOLS-2026-0042";
+/** True while the box still holds the untouched example; it stays out of the URL. */
+let exampleShown = false;
+
 function persist() {
   if (!mounted.value) return;
+  if (exampleShown && inputText.value === EXAMPLE_VALUE) return;
+  exampleShown = false;
   writeFragment({
     input: inputText.value,
     opts: Object.fromEntries(Object.entries(opts.value).map(([k, v]) => [k, String(v)])),
@@ -220,6 +227,10 @@ watch(opts, persist, { deep: true });
 onMounted(() => {
   const frag = readFragment();
   if (frag.input !== undefined) inputText.value = frag.input;
+  else if (Object.keys(frag.opts).length === 0 && inputText.value === "") {
+    exampleShown = true;
+    inputText.value = EXAMPLE_VALUE;
+  }
   for (const spec of props.meta.options ?? []) {
     const raw = frag.opts[spec.id];
     if (raw === undefined) continue;

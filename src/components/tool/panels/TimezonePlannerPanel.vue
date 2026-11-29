@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, X } from "lucide-vue-next";
 import type { ToolMeta } from "@/tools/types";
 import { fieldsIn, offsetLabel, offsetOf, type Zone } from "@/tools/timezone-planner/index";
 import {
+  anchorInstant,
   bestOverlaps,
   buildZoneSpec,
   cityOf,
@@ -189,32 +190,90 @@ function addZone(id: string): void {
   if (!zone) return;
   const key = zoneId(zone);
   if (zoneIds.value.includes(key) || zoneIds.value.length >= MAX_ZONES) return;
-  zoneIds.value = [...zoneIds.value, key];
+  setZones([...zoneIds.value, key]);
+}
+
+const rootEl = ref<HTMLElement | null>(null);
+
+/**
+ * Replaces the row list while keeping the selected instant. The first row
+ * owns the date and the strip, so when a different place ends up on top the
+ * same moment has to be written again on that place's calendar: Tokyo's
+ * Wednesday 02:00 is Chicago's Tuesday noon, a different date.
+ */
+function setZones(next: string[]): void {
+  const instant = meetingMs.value;
+  const hadReference = reference.value !== null;
+  const firstChanged = next[0] !== zoneIds.value[0];
+  zoneIds.value = next;
+  if (!hadReference || !firstChanged) return;
+  const first = next[0] ? zoneFromId(next[0]) : null;
+  if (!first) return;
+  const anchored = anchorInstant(first, instant);
+  dateText.value = anchored.date;
+  setStart(anchored.startMin);
 }
 
 function removeZone(index: number): void {
-  zoneIds.value = zoneIds.value.filter((_, i) => i !== index);
+  setZones(zoneIds.value.filter((_, i) => i !== index));
+  // The button that had focus is gone; hand focus to its neighbor, or to the
+  // picker when the list is empty, so Tab does not restart from the page top.
+  void nextTick(() => {
+    const buttons = rootEl.value?.querySelectorAll<HTMLElement>("[data-tz-remove]") ?? [];
+    const target =
+      buttons[Math.min(index, buttons.length - 1)] ??
+      rootEl.value?.querySelector<HTMLElement>("[data-tz-add] button");
+    target?.focus();
+  });
 }
 
 function moveZone(index: number, delta: number): void {
   const target = index + delta;
   if (target < 0 || target >= zoneIds.value.length) return;
-  // The first row owns the date and the strip, so keep the same instant
-  // selected when a different place moves to the top.
-  const instant = meetingMs.value;
   const next = [...zoneIds.value];
   [next[index], next[target]] = [next[target], next[index]];
-  zoneIds.value = next;
-  void nextTick(() => {
-    setStart((instant - stripStart.value) / 60_000);
-  });
+  setZones(next);
+  void nextTick(revealCursor);
 }
 
-function onHour(which: "start" | "end", raw: string | number): void {
-  const n = Math.round(Number(raw));
-  if (!Number.isFinite(n) || raw === "") return;
-  if (which === "start") dayStart.value = Math.min(Math.max(0, n), dayEnd.value - 1);
-  else dayEnd.value = Math.max(Math.min(24, n), dayStart.value + 1);
+/*
+ * The two hour boxes hold what is being typed and only commit on change
+ * (blur or Enter). Committing per keystroke clamped "20" to "16" halfway
+ * through typing it.
+ */
+const startDraft = ref("9");
+const endDraft = ref("17");
+const hoursNote = ref("");
+
+watch(
+  [dayStart, dayEnd],
+  () => {
+    startDraft.value = String(dayStart.value);
+    endDraft.value = String(dayEnd.value);
+  },
+  { immediate: true },
+);
+
+function commitHours(): void {
+  const start = Number(startDraft.value);
+  const end = Number(endDraft.value);
+  const whole = (n: number, raw: string) => raw.trim() !== "" && Number.isInteger(n);
+  if (!whole(start, startDraft.value) || !whole(end, endDraft.value)) {
+    hoursNote.value = "Working hours are whole hours, such as 9 and 17.";
+  } else if (start < 0 || start > 23 || end < 1 || end > 24) {
+    hoursNote.value = "The day starts between 0 and 23 and ends between 1 and 24.";
+  } else if (start >= end) {
+    hoursNote.value =
+      "The working day has to start before it ends. Overnight shifts are not supported yet.";
+  } else {
+    hoursNote.value = "";
+    dayStart.value = start;
+    dayEnd.value = end;
+    return;
+  }
+  // Put the boxes back to the hours still in effect.
+  startDraft.value = String(dayStart.value);
+  endDraft.value = String(dayEnd.value);
 }
 
 function setToday(): void {
@@ -352,9 +411,11 @@ onMounted(() => {
 
   const frag = readFragment();
   const plan = planFromFragment(frag.input, frag.opts);
-  const shared = Boolean(plan.zones?.length);
+  // An explicit empty list is a shared plan too: it opens empty, not on the
+  // starter rows.
+  const shared = plan.zones !== undefined;
 
-  if (plan.zones?.length) {
+  if (plan.zones !== undefined) {
     zoneIds.value = plan.zones;
   } else {
     // A first visit shows a working plan instead of an empty table: here,
@@ -391,10 +452,15 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-5 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] sm:p-6">
+  <!-- The min height is the mounted size of the default three place plan,
+       held from the first paint so the page below does not jump. -->
+  <div
+    ref="rootEl"
+    class="flex min-h-[860px] flex-col gap-5 rounded-[18px] border bg-card p-5 shadow-[var(--sh-sm)] sm:min-h-[790px] sm:p-6"
+  >
     <!-- controls -->
     <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      <div class="flex flex-col gap-1.5 sm:col-span-2">
+      <div class="flex flex-col gap-1.5 sm:col-span-2" data-tz-add>
         <Label id="tz-add-label" class="text-xs text-muted-foreground">Add a place</Label>
         <SearchableSelect
           :spec="zoneSpec"
@@ -435,8 +501,9 @@ onMounted(() => {
             max="23"
             step="1"
             inputmode="numeric"
-            :model-value="dayStart"
-            @update:model-value="onHour('start', $event)"
+            :model-value="startDraft"
+            @update:model-value="startDraft = String($event)"
+            @change="commitHours"
           />
           <span class="text-xs text-muted-foreground">to</span>
           <Input
@@ -447,10 +514,12 @@ onMounted(() => {
             max="24"
             step="1"
             inputmode="numeric"
-            :model-value="dayEnd"
-            @update:model-value="onHour('end', $event)"
+            :model-value="endDraft"
+            @update:model-value="endDraft = String($event)"
+            @change="commitHours"
           />
         </div>
+        <p v-if="hoursNote" class="text-xs text-destructive" role="alert">{{ hoursNote }}</p>
       </div>
     </div>
 
@@ -503,7 +572,7 @@ onMounted(() => {
                   row.offset
                 }}</span>
               </div>
-              <div class="flex shrink-0 flex-col">
+              <div class="tz-label-actions">
                 <button
                   type="button"
                   class="tz-icon"
@@ -522,15 +591,16 @@ onMounted(() => {
                 >
                   <ArrowDown class="size-3.5" aria-hidden="true" />
                 </button>
+                <button
+                  type="button"
+                  class="tz-icon"
+                  data-tz-remove
+                  :aria-label="`Remove ${row.zone.label}`"
+                  @click="removeZone(index)"
+                >
+                  <X class="size-3.5" aria-hidden="true" />
+                </button>
               </div>
-              <button
-                type="button"
-                class="tz-icon"
-                :aria-label="`Remove ${row.zone.label}`"
-                @click="removeZone(index)"
-              >
-                <X class="size-3.5" aria-hidden="true" />
-              </button>
             </div>
 
             <div class="flex py-1" aria-hidden="true">
@@ -653,21 +723,37 @@ onMounted(() => {
 
 <style scoped>
 .tz-label {
-  width: 8.5rem;
+  width: 6.5rem;
+  flex-direction: column;
+  align-items: stretch;
+}
+.tz-label-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
 }
 @media (min-width: 640px) {
   .tz-label {
-    width: 11rem;
+    flex-direction: row;
+    align-items: center;
+  }
+  .tz-label-actions {
+    flex-shrink: 0;
+  }
+}
+@media (min-width: 640px) {
+  .tz-label {
+    width: 12rem;
   }
 }
 .tz-track {
-  left: 8.5rem;
+  left: 6.5rem;
   touch-action: pan-x pan-y;
   cursor: pointer;
 }
 @media (min-width: 640px) {
   .tz-track {
-    left: 11rem;
+    left: 12rem;
   }
 }
 .tz-cell {
@@ -676,7 +762,7 @@ onMounted(() => {
   flex-shrink: 0;
   align-items: flex-end;
   justify-content: center;
-  height: 2.75rem;
+  min-height: 2.75rem;
   padding-bottom: 0.3rem;
   font-size: 11px;
   line-height: 1;
@@ -700,8 +786,9 @@ onMounted(() => {
 .tz-day {
   position: absolute;
   top: 0.2rem;
-  left: 0.2rem;
-  z-index: 1;
+  left: 0.25rem;
+  z-index: 11;
+  pointer-events: none;
   font-size: 10px;
   font-weight: 600;
   white-space: nowrap;
@@ -721,8 +808,8 @@ onMounted(() => {
 .tz-icon {
   display: grid;
   place-items: center;
-  width: 1.375rem;
-  height: 1.375rem;
+  width: 1.75rem;
+  height: 1.75rem;
   border-radius: 6px;
   color: var(--muted-foreground);
   outline: none;

@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+import { analyzeHeaders } from "./index";
+import { meta } from "./meta";
+import { ToolError } from "../types";
+
+const SAMPLE = `Received: from mx.dest.example (mx.dest.example [203.0.113.44])
+  by mbox.dest.example (Postfix) with ESMTPS id 5E5E5E
+  for <bob@example.net>; Tue, 5 Aug 2025 12:01:06 +0000
+Received: from mail.origin.example (mail.origin.example [198.51.100.9])
+  by mx.dest.example (Postfix) with ESMTPS id 2B2B2B; Tue, 5 Aug 2025 12:00:02 +0000
+Authentication-Results: mx.dest.example;
+  spf=pass smtp.mailfrom=bounce@lists.example.org;
+  dkim=pass header.d=mail.example.com header.s=selector1;
+  dmarc=pass header.from=example.com
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=mail.example.com; s=selector1; bh=abc; b=def
+From: Alice <alice@example.com>
+Reply-To: help@other.example
+Return-Path: <bounce@lists.example.org>
+To: bob@example.net
+Subject: Hello
+Date: Tue, 5 Aug 2025 12:00:00 +0000
+Message-ID: <1@example.com>
+X-Mailer: TestMailer 1.0`;
+
+describe("analyzeHeaders", () => {
+  it("lists the key fields in reading order", () => {
+    const a = analyzeHeaders(SAMPLE);
+    expect(a.fields.map((f) => f.label)).toEqual([
+      "From",
+      "To",
+      "Subject",
+      "Date",
+      "Message-ID",
+      "Reply-To",
+      "Return-Path",
+    ]);
+    expect(a.fromDomain).toBe("example.com");
+    expect(a.extras).toEqual([{ label: "X-Mailer", value: "TestMailer 1.0" }]);
+    expect(a.headers.length).toBe(12);
+  });
+
+  it("flags a Reply-To swap as a warning and a Return-Path mismatch as info", () => {
+    const flags = analyzeHeaders(SAMPLE).flags;
+    expect(flags.find((f) => f.text.startsWith("Reply-To"))?.tone).toBe("warning");
+    expect(flags.find((f) => f.text.startsWith("Return-Path"))?.tone).toBe("info");
+  });
+
+  it("reads recorded verdicts with domains and alignment", () => {
+    const a = analyzeHeaders(SAMPLE);
+    expect(a.authServers).toEqual(["mx.dest.example"]);
+    expect(a.auth.map((v) => `${v.method}=${v.result}`)).toEqual([
+      "spf=pass",
+      "dkim=pass",
+      "dmarc=pass",
+    ]);
+    const [spf, dkim, dmarc] = a.auth;
+    expect(spf.domain).toBe("lists.example.org");
+    expect(spf.aligned).toBe(false);
+    expect(spf.explanation).toMatch(/does not vouch/);
+    expect(dkim.domain).toBe("mail.example.com");
+    expect(dkim.aligned).toBe(true);
+    expect(dmarc.tone).toBe("pass");
+    expect(dmarc.aligned).toBeNull();
+    expect(a.dkimSignatures).toEqual([
+      { domain: "mail.example.com", selector: "selector1", algorithm: "rsa-sha256" },
+    ]);
+    expect(a.authNote).toMatch(/never re-verifies/);
+  });
+
+  it("maps failing and inconclusive results to tones and adds a DMARC flag", () => {
+    const a = analyzeHeaders(
+      `From: a@example.com\nAuthentication-Results: mx; spf=softfail smtp.mailfrom=x@evil.test; dkim=none; dmarc=fail header.from=example.com`,
+    );
+    expect(a.auth.map((v) => v.tone)).toEqual(["fail", "neutral", "fail"]);
+    expect(a.flags[0].text).toMatch(/DMARC failed/);
+  });
+
+  it("orders hops oldest first with delays, the slowest marked, and a total", () => {
+    const a = analyzeHeaders(SAMPLE);
+    expect(a.hops.length).toBe(2);
+    expect(a.hops[0].by).toBe("mx.dest.example");
+    expect(a.hops[0].delayText).toBe("start");
+    expect(a.hops[0].protocol).toBe("ESMTPS");
+    expect(a.hops[1].delayMs).toBe(64000);
+    expect(a.hops[1].delayText).toBe("1m 4s");
+    expect(a.hops[1].slowest).toBe(true);
+    expect(a.hops[1].share).toBe(1);
+    expect(a.totalTransitText).toBe("1m 4s");
+    expect(a.originHost).toBe("mail.origin.example");
+    expect(a.originIp).toBe("198.51.100.9");
+  });
+
+  it("copes with no Received and no Authentication-Results", () => {
+    const a = analyzeHeaders("Subject: hi\nFrom: a@b.example");
+    expect(a.hops).toEqual([]);
+    expect(a.totalTransitMs).toBeNull();
+    expect(a.hasAuthResults).toBe(false);
+    expect(a.auth).toEqual([]);
+  });
+
+  it("falls back to ARC results when the live header is missing", () => {
+    const a = analyzeHeaders(
+      "From: a@example.com\nARC-Authentication-Results: i=1; mx.example; spf=pass smtp.mailfrom=a@example.com",
+    );
+    expect(a.auth.length).toBe(1);
+    expect(a.auth[0].fromArc).toBe(true);
+    expect(a.auth[0].aligned).toBe(true);
+  });
+
+  it("rejects empty and header-less input like run()", () => {
+    expect(() => analyzeHeaders("  ")).toThrow(ToolError);
+    expect(() => analyzeHeaders("just some words")).toThrow(/No email headers/);
+  });
+
+  it("analyzes the shipped example", () => {
+    const example = meta.examples?.[0]?.input ?? "";
+    const a = analyzeHeaders(example);
+    expect(a.hops.length).toBeGreaterThan(0);
+    expect(a.auth.length).toBeGreaterThan(0);
+  });
+});

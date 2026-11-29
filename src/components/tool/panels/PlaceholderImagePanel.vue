@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { Download, ImageIcon, Link2, Lock, LockOpen } from "lucide-vue-next";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import {
@@ -119,10 +119,25 @@ const result = computed(() => {
   }
 });
 
-const svg = computed(() => result.value.out?.["SVG markup"] ?? "");
-const dataUri = computed(() => result.value.out?.["Data URI"] ?? "");
-const imgTag = computed(() => result.value.out?.["HTML img tag"] ?? "");
-const cssBackground = computed(() => result.value.out?.["CSS background"] ?? "");
+/**
+ * The last image that built. A hex color passes through invalid states while
+ * it is being typed ("#e", "#e2"), and swapping the preview for an error on
+ * each keystroke would jump the page, so the preview and the copy rows keep
+ * showing this until the settings are valid again.
+ */
+const lastOut = shallowRef<Record<string, string> | null>(null);
+watch(
+  result,
+  (r) => {
+    if (r.out) lastOut.value = r.out;
+  },
+  { immediate: true },
+);
+
+const svg = computed(() => lastOut.value?.["SVG markup"] ?? "");
+const dataUri = computed(() => lastOut.value?.["Data URI"] ?? "");
+const imgTag = computed(() => lastOut.value?.["HTML img tag"] ?? "");
+const cssBackground = computed(() => lastOut.value?.["CSS background"] ?? "");
 const apiUrl = computed(() => `${origin.value}${apiQuery(opts.value)}`);
 
 /** Native color inputs only accept 6 digit hex; anything else shows black. */
@@ -142,6 +157,22 @@ function setWidth(event: Event): void {
   width.value = clampSize(Number(el.value), width.value);
   if (locked.value) height.value = lockedHeight(width.value, ratio);
   el.value = String(width.value);
+}
+
+/**
+ * Follows typing while the box holds a usable size, without rewriting the box
+ * (that is left to the change handlers above and below, on blur or Enter).
+ */
+function liveSize(which: "width" | "height", event: Event): void {
+  const n = Number((event.target as HTMLInputElement).value);
+  if (!Number.isInteger(n) || n < 1 || n > 4000) return;
+  if (which === "width") {
+    width.value = n;
+    if (locked.value) height.value = lockedHeight(n, ratio);
+  } else {
+    height.value = n;
+    if (locked.value) width.value = lockedWidth(n, ratio);
+  }
 }
 
 function setHeight(event: Event): void {
@@ -182,7 +213,8 @@ function setFontSize(value: number[] | undefined): void {
 
 watch(autoFit, (on) => {
   // Start manual sizing from what auto-fit was showing, not from a stale value.
-  if (!on) fontSize.value = fitFontSize(width.value, height.value, shownLabel.value);
+  // Not while a link is being restored: that would overwrite the size it carries.
+  if (!on && ready.value) fontSize.value = fitFontSize(width.value, height.value, shownLabel.value);
 });
 
 /* ---------------------------------------------------------------- */
@@ -260,10 +292,15 @@ async function copyImage(): Promise<void> {
   }
 }
 
+const MEASURE_MAX_PIXELS = 2_100_000;
+
 /** Reports the encoded file size for the chosen format, debounced with the rest. */
 async function measure(): Promise<void> {
   const id = ++sizeRun;
-  if (!svg.value) {
+  // Encoding a very large canvas just to print its byte size janks the page
+  // on every slider step, so big raster sizes go unmeasured.
+  const tooBig = format.value !== "svg" && width.value * height.value > MEASURE_MAX_PIXELS;
+  if (!svg.value || tooBig) {
     rasterSize.value = "";
     return;
   }
@@ -315,8 +352,12 @@ onMounted(() => {
   canCopyImage.value =
     typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function";
   loadFragment();
-  ready.value = true;
-  void measure();
+  // After the watchers queued by loadFragment have run, so restoring a link
+  // neither rewrites the address bar nor trips the auto-fit watcher.
+  void nextTick(() => {
+    ready.value = true;
+    void measure();
+  });
 });
 
 watch([width, height, background, foreground, label, autoFit, fontSize, format], () => {
@@ -359,6 +400,7 @@ const outputs = computed(() => [
                 max="4000"
                 :value="width"
                 class="font-mono tabular-nums"
+                @input="(e: Event) => liveSize('width', e)"
                 @change="setWidth"
               />
             </div>
@@ -383,6 +425,7 @@ const outputs = computed(() => [
                 max="4000"
                 :value="height"
                 class="font-mono tabular-nums"
+                @input="(e: Event) => liveSize('height', e)"
                 @change="setHeight"
               />
             </div>
@@ -427,7 +470,7 @@ const outputs = computed(() => [
               </div>
             </div>
             <div class="flex min-w-0 flex-col gap-1.5">
-              <Label for="ph-fg" class="text-xs text-muted-foreground">Text</Label>
+              <Label for="ph-fg" class="text-xs text-muted-foreground">Text color</Label>
               <div class="flex gap-2">
                 <input
                   type="color"
@@ -453,7 +496,7 @@ const outputs = computed(() => [
         </fieldset>
 
         <div class="flex flex-col gap-1.5">
-          <Label for="ph-label" class="text-xs text-muted-foreground">Text</Label>
+          <Label for="ph-label" class="text-xs text-muted-foreground">Label</Label>
           <Input
             id="ph-label"
             v-model="label"
@@ -490,7 +533,7 @@ const outputs = computed(() => [
       <div class="flex min-w-0 flex-col gap-3">
         <ErrorBanner v-if="result.error" :message="result.error.message" :hint="result.error.fix" />
         <div
-          v-else
+          v-if="svg"
           class="grid min-h-48 place-items-center overflow-hidden rounded-[10px] bg-secondary p-4 shadow-[var(--sh-inset)]"
         >
           <img

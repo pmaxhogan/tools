@@ -124,8 +124,8 @@ function setPrefix(prefix: number): void {
 
 const hostsPrefix = computed(() => {
   const n = net.value;
-  const count = Number(hostsNeeded.value.replace(/[,_\s]/g, ""));
-  if (!n || !hostsNeeded.value.trim() || !Number.isFinite(count) || count < 1) return null;
+  const count = Number(hostsText.value.replace(/[,_\s]/g, ""));
+  if (!n || !hostsText.value.trim() || !Number.isFinite(count) || count < 1) return null;
   const prefix = prefixForHosts(n.version, BigInt(Math.floor(count)));
   return prefix < 0 ? null : prefix;
 });
@@ -138,11 +138,21 @@ function applyHosts(): void {
 /* planning tools                                                    */
 /* ---------------------------------------------------------------- */
 
+/**
+ * The split count as text. An Input can hand back a number rather than a
+ * string (it does for type="number"), and calling a string method on that
+ * took the whole panel down, so nothing reads the ref directly.
+ */
+const splitText = computed(() => String(splitCount.value ?? "").trim());
+const splitAsked = computed(() => Math.floor(Number(splitText.value)));
+const hostsText = computed(() => String(hostsNeeded.value ?? ""));
+const netVersion = computed(() => net.value?.version ?? 4);
+
 const splitResult = computed(() => {
   const n = net.value;
   if (!n) return null;
-  const count = Number(splitCount.value);
-  if (!splitCount.value.trim() || !Number.isFinite(count)) return null;
+  const count = Number(splitText.value);
+  if (!splitText.value || !Number.isFinite(count)) return null;
   return attempt(() => splitEqual(n, Math.floor(count), SPLIT_LIMIT));
 });
 
@@ -150,7 +160,7 @@ const splitResult = computed(() => {
 const splitRounded = computed(() => {
   const result = splitResult.value;
   if (!result?.ok) return false;
-  const asked = Math.floor(Number(splitCount.value));
+  const asked = splitAsked.value;
   return asked >= 1 && result.value.total !== BigInt(asked);
 });
 
@@ -221,8 +231,13 @@ watch([input, tab, splitCount, hostList, aggregateList, probe], () => {
   clearTimeout(debounce);
   debounce = setTimeout(() => {
     if (!mounted.value || exampleActive.value) return;
+    // Nothing entered and nothing changed: leave the address bar clean.
+    if (!input.value && tab.value === "split" && splitText.value === "4") {
+      writeFragment({ opts: {} });
+      return;
+    }
     const opts: Record<string, string> = { tab: tab.value };
-    if (tab.value === "split") opts.split = splitCount.value;
+    if (tab.value === "split") opts.split = splitText.value;
     if (tab.value === "vlsm" && hostList.value.length <= 1000) opts.hosts = hostList.value;
     if (tab.value === "aggregate" && aggregateList.value.length <= 1000)
       opts.list = aggregateList.value;
@@ -256,7 +271,7 @@ const WELL = "rounded-[10px] bg-secondary shadow-[var(--sh-inset)]";
 const TH = "py-1 pr-3 font-sans font-semibold text-muted-foreground";
 const TD = "py-1.5 pr-3";
 const CIDR_LINK =
-  "rounded-[6px] text-left font-mono underline decoration-dotted underline-offset-2 outline-none hover:text-primary focus-visible:ring-3 focus-visible:ring-ring/50";
+  "rounded-[6px] py-1 text-left font-mono underline decoration-dotted underline-offset-2 outline-none hover:text-primary focus-visible:ring-3 focus-visible:ring-ring/50";
 </script>
 
 <template>
@@ -274,7 +289,7 @@ const CIDR_LINK =
           <button
             type="button"
             aria-label="Clear example"
-            class="grid size-5 place-items-center rounded-full text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            class="grid size-6 place-items-center rounded-full text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
             @click="clearExample"
           >
             <X class="size-3.5" aria-hidden="true" />
@@ -424,290 +439,299 @@ const CIDR_LINK =
         </div>
         <KeyValueGrid :record="details" :rich="false" />
       </div>
+    </template>
 
-      <!-- planning tools -->
-      <div class="flex flex-col gap-3">
-        <Segmented v-model="tab" :options="TABS" label="Planning tool" />
+    <!--
+      Planning tools sit outside the network block: Aggregate works on its own
+      list, so it has to stay reachable while the Network box is empty or wrong.
+    -->
+    <div class="flex flex-col gap-3">
+      <Segmented v-model="tab" :options="TABS" label="Planning tool" />
+      <p v-if="!net && tab !== 'aggregate'" class="text-sm text-muted-foreground">
+        This tool works on the network above, so enter one first. Aggregate takes its own list and
+        works without it.
+      </p>
 
-        <!-- split -->
-        <template v-if="tab === 'split'">
-          <div class="flex flex-wrap items-end gap-3">
-            <div class="flex flex-col gap-1">
-              <label for="subnet-split" :class="LABEL">Number of subnets</label>
-              <Input
-                id="subnet-split"
-                v-model="splitCount"
-                type="number"
-                min="1"
-                inputmode="numeric"
-                class="h-9 w-32 font-mono text-sm"
-              />
-            </div>
-            <p v-if="splitResult?.ok" class="pb-2 text-sm text-muted-foreground">
-              {{ formatCount(splitResult.value.total) }} subnets of /{{
-                splitResult.value.newPrefix
-              }}, {{ splitResult.value.rows[0]?.usable }} usable hosts each.
-              <span v-if="splitRounded">
-                You asked for {{ splitCount }}, and a network only divides into a power of two, so
-                it was rounded up.
-              </span>
-            </p>
-          </div>
-          <ErrorBanner
-            v-if="splitResult && !splitResult.ok"
-            :message="splitResult.error.message"
-            :hint="splitResult.error.fix"
-          />
-          <p
-            v-if="splitResult?.ok && splitResult.value.truncated"
-            class="text-xs text-muted-foreground"
-          >
-            Showing the first {{ SPLIT_LIMIT.toLocaleString("en-US") }} of
-            {{ formatCount(splitResult.value.total) }}.
-          </p>
-        </template>
-
-        <!-- vlsm -->
-        <template v-else-if="tab === 'vlsm'">
+      <!-- split -->
+      <template v-if="tab === 'split'">
+        <div class="flex flex-wrap items-end gap-3">
           <div class="flex flex-col gap-1">
-            <label for="subnet-hostlist" :class="LABEL">Subnets needed, one per line</label>
-            <Textarea
-              id="subnet-hostlist"
-              v-model="hostList"
-              spellcheck="false"
-              aria-describedby="subnet-hostlist-hint"
-              placeholder="Sales 50"
-              class="max-h-60 min-h-28 rounded-[10px] border-0 bg-secondary px-3 py-2.5 font-mono text-sm shadow-[var(--sh-inset)] dark:bg-secondary"
+            <label for="subnet-split" :class="LABEL">Number of subnets</label>
+            <Input
+              id="subnet-split"
+              v-model="splitCount"
+              inputmode="numeric"
+              autocomplete="off"
+              class="h-9 w-32 font-mono text-sm"
             />
-            <p id="subnet-hostlist-hint" class="text-xs text-muted-foreground">
-              A host count, optionally after a name. Each gets the smallest block that fits, largest
-              first.
-            </p>
           </div>
-          <ErrorBanner
-            v-if="vlsmResult && !vlsmResult.ok"
-            :message="vlsmResult.error.message"
-            :hint="vlsmResult.error.fix"
-          />
-        </template>
-
-        <!-- shared subnet table for split and vlsm -->
-        <div v-if="tableRows.length" :class="WELL">
-          <div class="flex flex-wrap items-center justify-between gap-2 px-3 pt-2">
-            <span :class="LABEL"
-              >{{ tableRows.length.toLocaleString("en-US") }}
-              {{ tableRows.length === 1 ? "subnet" : "subnets" }}</span
-            >
-            <div class="flex items-center gap-1">
-              <CopyButton :text="tableRows.map((r) => r.cidr).join('\n')" label="Copy CIDRs" />
-              <CopyButton :text="rowsToCsv(tableRows)" label="Copy CSV" />
-              <Button variant="ghost" size="sm" @click="downloadTable">Download CSV</Button>
-            </div>
-          </div>
-          <div
-            class="max-h-[26rem] overflow-auto px-3 py-2"
-            tabindex="0"
-            role="region"
-            aria-label="Subnet table"
-          >
-            <table class="w-full min-w-[560px] border-collapse text-left font-mono text-xs">
-              <thead>
-                <tr>
-                  <th v-if="tab === 'vlsm'" :class="TH">Name</th>
-                  <th v-if="tab === 'vlsm'" :class="TH" class="text-right">Needed</th>
-                  <th :class="TH">Subnet</th>
-                  <th :class="TH">First host</th>
-                  <th :class="TH">Last host</th>
-                  <th v-if="net.version === 4" :class="TH">Broadcast</th>
-                  <th :class="TH" class="text-right">Usable</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="row in tableRows" :key="row.cidr" class="border-t">
-                  <td v-if="tab === 'vlsm'" :class="TD" class="font-sans">
-                    {{ "name" in row ? row.name : "" }}
-                  </td>
-                  <td v-if="tab === 'vlsm'" :class="TD" class="text-right tabular-nums">
-                    {{ "hosts" in row ? row.hosts.toLocaleString("en-US") : "" }}
-                  </td>
-                  <td :class="TD">
-                    <button
-                      type="button"
-                      :class="CIDR_LINK"
-                      :title="`Calculate ${row.cidr}`"
-                      @click="goTo(row.cidr)"
-                    >
-                      {{ row.cidr }}
-                    </button>
-                  </td>
-                  <td :class="TD">{{ row.first }}</td>
-                  <td :class="TD">{{ row.last }}</td>
-                  <td v-if="net.version === 4" :class="TD">{{ row.broadcast }}</td>
-                  <td :class="TD" class="text-right tabular-nums">{{ row.usable }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p
-            v-if="tab === 'vlsm' && vlsmResult?.ok"
-            class="border-t px-3 py-2 font-mono text-xs break-words text-muted-foreground"
-          >
-            <span class="font-sans">Left over: </span>
-            {{
-              vlsmResult.value.free.length
-                ? vlsmResult.value.free.join(", ")
-                : "nothing, the network is fully allocated"
-            }}
+          <p v-if="splitResult?.ok" class="pb-2 text-sm text-muted-foreground">
+            {{ formatCount(splitResult.value.total) }}
+            {{ splitResult.value.total === 1n ? "subnet" : "subnets" }} of /{{
+              splitResult.value.newPrefix
+            }}, {{ splitResult.value.rows[0]?.usable }} usable
+            {{ splitResult.value.rows[0]?.usable === "1" ? "host" : "hosts" }} each.
+            <span v-if="splitRounded">
+              You asked for {{ splitAsked }}, and a network only divides into a power of two, so it
+              was rounded up.
+            </span>
           </p>
         </div>
+        <ErrorBanner
+          v-if="splitResult && !splitResult.ok"
+          :variant="splitAsked >= 1 ? 'info' : 'error'"
+          :message="splitResult.error.message"
+          :hint="splitResult.error.fix"
+        />
+        <p
+          v-if="splitResult?.ok && splitResult.value.truncated"
+          class="text-xs text-muted-foreground"
+        >
+          Showing the first {{ SPLIT_LIMIT.toLocaleString("en-US") }} of
+          {{ formatCount(splitResult.value.total) }}.
+        </p>
+      </template>
 
-        <!-- aggregate -->
-        <template v-if="tab === 'aggregate'">
-          <div class="flex flex-col gap-1">
-            <label for="subnet-aggregate" :class="LABEL">Networks to merge</label>
-            <Textarea
-              id="subnet-aggregate"
-              v-model="aggregateList"
-              spellcheck="false"
-              aria-describedby="subnet-aggregate-hint"
-              placeholder="10.0.0.0/24&#10;10.0.1.0/24&#10;10.0.2.0/23"
-              class="max-h-60 min-h-28 rounded-[10px] border-0 bg-secondary px-3 py-2.5 font-mono text-sm shadow-[var(--sh-inset)] dark:bg-secondary"
-            />
-            <p id="subnet-aggregate-hint" class="text-xs text-muted-foreground">
-              CIDRs separated by lines, spaces, or commas. Overlapping and touching blocks merge
-              into the fewest routes that cover exactly the same addresses. This list is independent
-              of the network above.
-            </p>
-          </div>
-          <ErrorBanner
-            v-if="aggregateResult && !aggregateResult.ok"
-            :message="aggregateResult.error.message"
-            :hint="aggregateResult.error.fix"
+      <!-- vlsm -->
+      <template v-else-if="tab === 'vlsm'">
+        <div class="flex flex-col gap-1">
+          <label for="subnet-hostlist" :class="LABEL">Subnets needed, one per line</label>
+          <Textarea
+            id="subnet-hostlist"
+            v-model="hostList"
+            spellcheck="false"
+            aria-describedby="subnet-hostlist-hint"
+            placeholder="Sales 50"
+            class="max-h-60 min-h-28 rounded-[10px] border-0 bg-secondary px-3 py-2.5 font-mono text-sm shadow-[var(--sh-inset)] dark:bg-secondary"
           />
-          <div v-else-if="aggregateResult?.ok" :class="WELL">
-            <div class="flex items-center justify-between px-3 pt-2">
-              <span :class="LABEL">
-                {{ aggregateResult.value.inputs }} in, {{ aggregateResult.value.cidrs.length }} out
-              </span>
-              <CopyButton :text="aggregateResult.value.cidrs.join('\n')" label="Copy" />
-            </div>
-            <ul
-              class="max-h-80 overflow-auto px-3 py-2 font-mono text-sm"
-              tabindex="0"
-              aria-label="Aggregated networks"
-            >
-              <li v-for="cidr in aggregateResult.value.cidrs" :key="cidr">
-                <button
-                  type="button"
-                  :class="CIDR_LINK"
-                  :title="`Calculate ${cidr}`"
-                  @click="goTo(cidr)"
-                >
-                  {{ cidr }}
-                </button>
-              </li>
-            </ul>
-          </div>
-        </template>
+          <p id="subnet-hostlist-hint" class="text-xs text-muted-foreground">
+            A host count, optionally after a name. Each gets the smallest block that fits, largest
+            first.
+          </p>
+        </div>
+        <ErrorBanner
+          v-if="vlsmResult && !vlsmResult.ok"
+          :message="vlsmResult.error.message"
+          :hint="vlsmResult.error.fix"
+        />
+      </template>
 
-        <!-- contains -->
-        <template v-if="tab === 'contains'">
-          <div class="flex flex-col gap-1">
-            <label for="subnet-probe" :class="LABEL"
-              >Address to check against {{ formatCidr(net) }}</label
-            >
-            <Input
-              id="subnet-probe"
-              v-model="probe"
-              spellcheck="false"
-              autocapitalize="off"
-              placeholder="192.168.1.77"
-              class="h-9 max-w-sm font-mono text-sm"
-            />
+      <!-- shared subnet table for split and vlsm -->
+      <div v-if="tableRows.length" :class="WELL">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3 pt-2">
+          <span :class="LABEL"
+            >{{ tableRows.length.toLocaleString("en-US") }}
+            {{ tableRows.length === 1 ? "subnet" : "subnets" }}</span
+          >
+          <div class="flex flex-wrap items-center gap-1">
+            <CopyButton :text="tableRows.map((r) => r.cidr).join('\n')" label="Copy CIDRs" />
+            <CopyButton :text="rowsToCsv(tableRows)" label="Copy CSV" />
+            <Button variant="ghost" size="sm" @click="downloadTable">Download CSV</Button>
           </div>
-          <ErrorBanner
-            v-if="membership && !membership.ok"
-            :message="membership.error.message"
-            :hint="membership.error.fix"
-          />
-          <div v-else-if="membership?.ok" :class="WELL" class="px-3 py-2.5 text-sm" role="status">
-            <span
-              class="mr-2 rounded-[6px] border bg-card px-1.5 py-0.5 text-xs font-semibold"
-              :class="membership.value.inside ? 'text-[color:var(--positive)]' : 'text-destructive'"
-            >
-              {{ membership.value.inside ? "Inside" : "Outside" }}
-            </span>
-            {{ membership.value.detail }}
-          </div>
-        </template>
-
-        <!-- neighbors -->
+        </div>
         <div
-          v-if="tab === 'neighbors' && neighbors"
-          :class="WELL"
-          class="overflow-x-auto px-3 py-2"
+          class="max-h-[26rem] overflow-auto px-3 py-2"
           tabindex="0"
           role="region"
-          aria-label="Neighboring networks"
+          aria-label="Subnet table"
         >
-          <table class="w-full min-w-[520px] border-collapse text-left font-mono text-xs">
+          <table class="w-full min-w-[560px] border-collapse text-left font-mono text-xs">
             <thead>
               <tr>
-                <th :class="TH"></th>
+                <th v-if="tab === 'vlsm'" :class="TH">Name</th>
+                <th v-if="tab === 'vlsm'" :class="TH" class="text-right">Needed</th>
                 <th :class="TH">Subnet</th>
                 <th :class="TH">First host</th>
                 <th :class="TH">Last host</th>
+                <th v-if="netVersion === 4" :class="TH">Broadcast</th>
                 <th :class="TH" class="text-right">Usable</th>
               </tr>
             </thead>
             <tbody>
-              <template
-                v-for="entry in [
-                  { label: 'Previous', row: neighbors.previous },
-                  { label: 'This one', row: neighbors.current },
-                  { label: 'Next', row: neighbors.next },
-                ]"
-                :key="entry.label"
-              >
-                <tr class="border-t">
-                  <td :class="TD" class="font-sans text-muted-foreground">{{ entry.label }}</td>
-                  <template v-if="entry.row">
-                    <td :class="TD">
-                      <button
-                        type="button"
-                        :class="CIDR_LINK"
-                        :title="`Calculate ${entry.row.cidr}`"
-                        @click="goTo(entry.row.cidr)"
-                      >
-                        {{ entry.row.cidr }}
-                      </button>
-                    </td>
-                    <td :class="TD">{{ entry.row.first }}</td>
-                    <td :class="TD">{{ entry.row.last }}</td>
-                    <td :class="TD" class="text-right tabular-nums">{{ entry.row.usable }}</td>
-                  </template>
-                  <td v-else :class="TD" colspan="4" class="font-sans text-muted-foreground">
-                    None: this is the edge of the address space.
-                  </td>
-                </tr>
-              </template>
-              <tr v-if="neighbors.parent" class="border-t">
-                <td :class="TD" class="font-sans text-muted-foreground">Parent</td>
-                <td :class="TD" colspan="4">
+              <tr v-for="row in tableRows" :key="row.cidr" class="border-t">
+                <td v-if="tab === 'vlsm'" :class="TD" class="font-sans">
+                  {{ "name" in row ? row.name : "" }}
+                </td>
+                <td v-if="tab === 'vlsm'" :class="TD" class="text-right tabular-nums">
+                  {{ "hosts" in row ? row.hosts.toLocaleString("en-US") : "" }}
+                </td>
+                <td :class="TD">
                   <button
                     type="button"
                     :class="CIDR_LINK"
-                    :title="`Calculate ${neighbors.parent}`"
-                    @click="goTo(neighbors.parent)"
+                    :title="`Calculate ${row.cidr}`"
+                    @click="goTo(row.cidr)"
                   >
-                    {{ neighbors.parent }}
+                    {{ row.cidr }}
                   </button>
                 </td>
+                <td :class="TD">{{ row.first }}</td>
+                <td :class="TD">{{ row.last }}</td>
+                <td v-if="netVersion === 4" :class="TD">{{ row.broadcast }}</td>
+                <td :class="TD" class="text-right tabular-nums">{{ row.usable }}</td>
               </tr>
             </tbody>
           </table>
         </div>
+        <p
+          v-if="tab === 'vlsm' && vlsmResult?.ok"
+          class="border-t px-3 py-2 font-mono text-xs break-words text-muted-foreground"
+        >
+          <span class="font-sans">Left over: </span>
+          {{
+            vlsmResult.value.free.length
+              ? vlsmResult.value.free.join(", ")
+              : "nothing, the network is fully allocated"
+          }}
+        </p>
       </div>
-    </template>
+
+      <!-- aggregate -->
+      <template v-if="tab === 'aggregate'">
+        <div class="flex flex-col gap-1">
+          <label for="subnet-aggregate" :class="LABEL">Networks to merge</label>
+          <Textarea
+            id="subnet-aggregate"
+            v-model="aggregateList"
+            spellcheck="false"
+            aria-describedby="subnet-aggregate-hint"
+            placeholder="10.0.0.0/24&#10;10.0.1.0/24&#10;10.0.2.0/23"
+            class="max-h-60 min-h-28 rounded-[10px] border-0 bg-secondary px-3 py-2.5 font-mono text-sm shadow-[var(--sh-inset)] dark:bg-secondary"
+          />
+          <p id="subnet-aggregate-hint" class="text-xs text-muted-foreground">
+            CIDRs separated by lines, spaces, or commas. Overlapping and touching blocks merge into
+            the fewest routes that cover exactly the same addresses. This list is independent of the
+            network above.
+          </p>
+        </div>
+        <ErrorBanner
+          v-if="aggregateResult && !aggregateResult.ok"
+          :message="aggregateResult.error.message"
+          :hint="aggregateResult.error.fix"
+        />
+        <div v-else-if="aggregateResult?.ok" :class="WELL">
+          <div class="flex items-center justify-between px-3 pt-2">
+            <span :class="LABEL">
+              {{ aggregateResult.value.inputs }} in, {{ aggregateResult.value.cidrs.length }} out
+            </span>
+            <CopyButton :text="aggregateResult.value.cidrs.join('\n')" label="Copy" />
+          </div>
+          <ul
+            class="max-h-80 overflow-auto px-3 py-2 font-mono text-sm"
+            tabindex="0"
+            aria-label="Aggregated networks"
+          >
+            <li v-for="cidr in aggregateResult.value.cidrs" :key="cidr">
+              <button
+                type="button"
+                :class="CIDR_LINK"
+                :title="`Calculate ${cidr}`"
+                @click="goTo(cidr)"
+              >
+                {{ cidr }}
+              </button>
+            </li>
+          </ul>
+        </div>
+      </template>
+
+      <!-- contains -->
+      <template v-if="tab === 'contains' && net">
+        <div class="flex flex-col gap-1">
+          <label for="subnet-probe" :class="LABEL"
+            >Address to check against {{ net ? formatCidr(net) : "" }}</label
+          >
+          <Input
+            id="subnet-probe"
+            v-model="probe"
+            spellcheck="false"
+            autocapitalize="off"
+            placeholder="192.168.1.77"
+            class="h-9 max-w-sm font-mono text-sm"
+          />
+        </div>
+        <ErrorBanner
+          v-if="membership && !membership.ok"
+          :message="membership.error.message"
+          :hint="membership.error.fix"
+        />
+        <div v-else-if="membership?.ok" :class="WELL" class="px-3 py-2.5 text-sm" role="status">
+          <span
+            class="mr-2 rounded-[6px] border bg-card px-1.5 py-0.5 text-xs font-semibold"
+            :class="membership.value.inside ? 'text-[color:var(--positive)]' : 'text-destructive'"
+          >
+            {{ membership.value.inside ? "Inside" : "Outside" }}
+          </span>
+          {{ membership.value.detail }}
+        </div>
+      </template>
+
+      <!-- neighbors -->
+      <div
+        v-if="tab === 'neighbors' && neighbors"
+        :class="WELL"
+        class="overflow-x-auto px-3 py-2"
+        tabindex="0"
+        role="region"
+        aria-label="Neighboring networks"
+      >
+        <table class="w-full min-w-[520px] border-collapse text-left font-mono text-xs">
+          <thead>
+            <tr>
+              <th :class="TH"></th>
+              <th :class="TH">Subnet</th>
+              <th :class="TH">First host</th>
+              <th :class="TH">Last host</th>
+              <th :class="TH" class="text-right">Usable</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template
+              v-for="entry in [
+                { label: 'Previous', row: neighbors.previous },
+                { label: 'This one', row: neighbors.current },
+                { label: 'Next', row: neighbors.next },
+              ]"
+              :key="entry.label"
+            >
+              <tr class="border-t">
+                <td :class="TD" class="font-sans text-muted-foreground">{{ entry.label }}</td>
+                <template v-if="entry.row">
+                  <td :class="TD">
+                    <button
+                      type="button"
+                      :class="CIDR_LINK"
+                      :title="`Calculate ${entry.row.cidr}`"
+                      @click="goTo(entry.row.cidr)"
+                    >
+                      {{ entry.row.cidr }}
+                    </button>
+                  </td>
+                  <td :class="TD">{{ entry.row.first }}</td>
+                  <td :class="TD">{{ entry.row.last }}</td>
+                  <td :class="TD" class="text-right tabular-nums">{{ entry.row.usable }}</td>
+                </template>
+                <td v-else :class="TD" colspan="4" class="font-sans text-muted-foreground">
+                  None: this is the edge of the address space.
+                </td>
+              </tr>
+            </template>
+            <tr v-if="neighbors.parent" class="border-t">
+              <td :class="TD" class="font-sans text-muted-foreground">Parent</td>
+              <td :class="TD" colspan="4">
+                <button
+                  type="button"
+                  :class="CIDR_LINK"
+                  :title="`Calculate ${neighbors.parent}`"
+                  @click="goTo(neighbors.parent)"
+                >
+                  {{ neighbors.parent }}
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
   </div>
 </template>

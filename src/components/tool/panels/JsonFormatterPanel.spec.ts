@@ -118,4 +118,95 @@ describe("JsonFormatterPanel", () => {
     // No tree for a mode that is not a JSON document.
     expect(wrapper.findAll('[role="radio"]').some((r) => r.text() === "Tree")).toBe(false);
   });
+
+  it("formats without changing numbers, key order or duplicate keys", async () => {
+    const wrapper = mountPanel();
+    await wrapper
+      .get("#json-input")
+      .setValue('{"dup":1,"dup":2,"b":1.0,"10":12345678901234567890,"2":1e400}');
+    await vi.waitFor(() => expect(wrapper.text()).toContain("12345678901234567890"));
+    // The gutter's line numbers are part of the text, so check piece by piece.
+    const region = wrapper.get('[role="region"]').text().replace(/\s+/g, "");
+    expect(region.split('"dup":').length - 1).toBe(2);
+    expect(region).toContain('"dup":1,');
+    expect(region).toContain('"b":1.0,');
+    expect(region).toContain('"10":12345678901234567890,');
+    expect(region).toContain('"2":1e400');
+    expect(region.indexOf('"dup"')).toBeLessThan(region.indexOf('"b"'));
+    expect(region.indexOf('"b"')).toBeLessThan(region.indexOf('"10"'));
+    expect(region.indexOf('"10"')).toBeLessThan(region.indexOf('"2":1e400'));
+    // Nothing changed in the code view, so there is nothing to warn about there.
+    expect(wrapper.text()).not.toContain("duplicate key");
+
+    // The tree is built from parsed values, so it says what differs.
+    const treeTab = wrapper.findAll('[role="radio"]').find((r) => r.text() === "Tree");
+    await treeTab!.trigger("click");
+    await vi.waitFor(() => expect(wrapper.text()).toContain("The Tree view shows parsed values"));
+    expect(wrapper.text()).toContain("1 duplicate key");
+    expect(wrapper.text()).toContain("2 numbers are too large or too precise");
+    expect(wrapper.text()).toContain("number-like keys");
+  });
+
+  it("reads past a byte order mark", async () => {
+    const wrapper = mountPanel();
+    await wrapper.get("#json-input").setValue(String.fromCharCode(0xfeff) + '{"a":1}');
+    await vi.waitFor(() => expect(wrapper.get('[role="region"]').text()).toContain('"a"'));
+    expect(wrapper.text()).not.toContain("Invalid JSON");
+  });
+
+  it("formats 5,000 levels of nesting instead of overflowing the stack", async () => {
+    const wrapper = mountPanel();
+    history.replaceState(null, "", "#mode=minify");
+    await wrapper.get("#json-input").setValue("[".repeat(5000) + "]".repeat(5000));
+    await vi.waitFor(() => expect(wrapper.text()).toContain("Max depth"));
+    expect(wrapper.text()).not.toContain("Maximum call stack");
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  });
+
+  it("exposes the tree as one tab stop with arrow key navigation", async () => {
+    const wrapper = mountPanel();
+    await wrapper.get("#json-input").setValue('{"a":{"":3,"z":4},"b":[1,2]}');
+    await vi.waitFor(() => expect(wrapper.text()).toContain('"a"'));
+    const treeTab = wrapper.findAll('[role="radio"]').find((r) => r.text() === "Tree");
+    await treeTab!.trigger("click");
+    const tree = wrapper.get('[role="tree"]');
+    expect(tree.attributes("tabindex")).toBe("0");
+    // No focusable descendants: rows are reached with the arrow keys.
+    expect(tree.findAll("button, [tabindex]").length).toBe(0);
+
+    const active = () => {
+      const id = wrapper.get('[role="tree"]').attributes("aria-activedescendant");
+      return id ? wrapper.get("#" + id) : null;
+    };
+    await tree.trigger("focus");
+    expect(active()!.attributes("aria-level")).toBe("1");
+    expect(active()!.attributes("aria-expanded")).toBe("true");
+    expect(active()!.attributes("aria-selected")).toBe("true");
+
+    await tree.trigger("keydown", { key: "ArrowDown" });
+    expect(active()!.text()).toContain('"a"');
+    expect(active()!.attributes("aria-level")).toBe("2");
+    expect(wrapper.get("code").text()).toBe("$.a");
+    // Right opens the node. An empty key is shown quoted, not as nothing.
+    expect(active()!.attributes("aria-expanded")).toBe("false");
+    await tree.trigger("keydown", { key: "ArrowRight" });
+    expect(active()!.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.get('[role="tree"]').text()).toContain('"":3');
+
+    // Left closes it again; Right twice opens it and steps inside.
+    await tree.trigger("keydown", { key: "ArrowLeft" });
+    expect(active()!.attributes("aria-expanded")).toBe("false");
+    expect(wrapper.get('[role="tree"]').text()).not.toContain('"":3');
+    await tree.trigger("keydown", { key: "ArrowRight" });
+    await tree.trigger("keydown", { key: "ArrowRight" });
+    expect(wrapper.get("code").text()).toBe('$.a[""]');
+    await tree.trigger("keydown", { key: "ArrowLeft" });
+    expect(wrapper.get("code").text()).toBe("$.a");
+
+    await tree.trigger("keydown", { key: "End" });
+    expect(wrapper.get("code").text()).toBe("$.b");
+    expect(active()!.attributes("aria-expanded")).toBe("false");
+    await tree.trigger("keydown", { key: "Home" });
+    expect(wrapper.get("code").text()).toBe("$");
+  });
 });

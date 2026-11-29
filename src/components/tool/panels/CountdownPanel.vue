@@ -373,7 +373,11 @@ function syncTitle(): void {
   const next =
     mode.value === "countdown" && cdRunning.value
       ? `${countdownText.value} ${titleLabel.value}`
-      : baseTitle;
+      : mode.value === "countdown" && cdFinished.value
+        ? // Stays until Reset or the next Start, so the tab that rang can be
+          // found again in a row of tabs.
+          `Done: ${titleLabel.value}`
+        : baseTitle;
   if (next === appliedTitle) return;
   document.title = next;
   appliedTitle = next;

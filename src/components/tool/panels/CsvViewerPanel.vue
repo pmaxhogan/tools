@@ -33,20 +33,27 @@ import {
 import { ToolError, type ToolMeta } from "@/tools/types";
 import {
   DELIMITER_LABELS,
+  ENCODING_LABELS,
   EXPORT_FORMATS,
   MIN_COLUMN_WIDTH,
   autoColumnWidths,
+  columnOffsets,
   columnStats,
   countMatches,
+  decodeBytes,
+  distributeSpareWidth,
   exportView,
   filterRows,
   formatStatNumber,
   highlightSegments,
   inferColumnTypes,
   parseBlob,
+  parseCsv,
   sortOrder,
   splitLegacyFilter,
+  visibleColumnWindow,
   visibleWindow,
+  type EncodingId,
   type ColumnStats,
   type ColumnType,
   type DelimiterId,
@@ -118,8 +125,17 @@ const quoteChoice = ref<"auto" | "double" | "single">("auto");
 
 const table = shallowRef<ParsedTable | null>(null);
 const types = shallowRef<ColumnType[]>([]);
-const encoding = ref("utf-8");
+const encoding = ref<EncodingId>("utf-8");
 const hadBom = ref(false);
+const encodingChoice = ref<"auto" | EncodingId>("auto");
+/**
+ * A small file is decoded into the text box, so the parse that follows only
+ * ever sees a string. These keep the file itself (to decode again when the
+ * encoding is overridden) and what it was decoded as (to report it). Both are
+ * dropped as soon as the visitor edits the text.
+ */
+const smallFile = shallowRef<File | null>(null);
+const textEncoding = shallowRef<{ encoding: EncodingId; bom: boolean } | null>(null);
 
 const error = ref<{ message: string; fix?: string } | null>(null);
 const busy = ref(false);
@@ -144,6 +160,7 @@ let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** View state from a shared link, applied once the first table arrives. */
 let pendingView: {
+  q?: string;
   sort?: string;
   filters?: Record<string, string>;
   hide?: string[];
@@ -193,6 +210,20 @@ function setQuoteChoice(value: string) {
 }
 function setExportFormat(value: string) {
   exportFormat.value = value as ExportFormat;
+}
+function setEncodingChoice(value: string) {
+  encodingChoice.value = value as "auto" | EncodingId;
+}
+
+const ENCODING_OPTIONS: SegmentedOption[] = [
+  { value: "auto", label: "Auto" },
+  { value: "utf-8", label: "UTF-8" },
+  { value: "windows-1252", label: "Windows-1252" },
+  { value: "utf-16le", label: "UTF-16" },
+];
+
+function forcedEncoding(): EncodingId | undefined {
+  return encodingChoice.value === "auto" ? undefined : encodingChoice.value;
 }
 
 /* ---------------------------------------------------------------- */
@@ -252,6 +283,13 @@ function applyPendingView(parsed: ParsedTable) {
   if (!view) return;
   const indexOf = (name: string) => parsed.columns.indexOf(name);
 
+  // The search rides along here, not set directly on mount: the parse that
+  // follows resets the view first, which would blank it again.
+  if (view.q) {
+    searchInput.value = view.q;
+    search.value = view.q;
+  }
+
   if (view.sort) {
     let name = view.sort;
     let direction: SortDirection = "asc";
@@ -291,6 +329,8 @@ async function load(source: Blob, keepView: boolean) {
   try {
     const result = await parseBlob(source, {
       overrides: overrides(),
+      // A string the panel decoded itself is UTF-8 by construction.
+      encoding: source === sourceFile.value ? forcedEncoding() : undefined,
       isCanceled: () => seq !== parseSeq || disposed,
       onProgress: (p) => {
         if (seq === parseSeq && progress.value) progress.value = p;
@@ -312,10 +352,15 @@ async function load(source: Blob, keepView: boolean) {
     }
     table.value = result.table;
     types.value = inferColumnTypes(result.table);
-    encoding.value = result.encoding;
-    hadBom.value = result.bom;
+    encoding.value = textEncoding.value?.encoding ?? result.encoding;
+    hadBom.value = textEncoding.value?.bom ?? result.bom;
     applyPendingView(result.table);
-    if (!sameShape) void nextTick(() => scroller.value?.scrollTo({ top: 0, left: 0 }));
+    if (!sameShape) {
+      void nextTick(() => {
+        scroller.value?.scrollTo({ top: 0, left: 0 });
+        fitWidths();
+      });
+    }
   } catch (e) {
     if (seq !== parseSeq || disposed) return;
     clearTable();
@@ -341,6 +386,27 @@ function reparse(keepView: boolean) {
   }
 }
 
+/*
+ * The worked example is parsed right here in setup, synchronously, and not in
+ * onMounted. The server render and the first client render then both contain
+ * the full grid, so nothing below the panel moves when the island hydrates.
+ * (Built in onMounted, the grid appeared a frame late and pushed the page
+ * copy down by about 560px.) A shared link or a dismissed example replaces
+ * this state after mount, where the fragment can be read.
+ */
+if (example) {
+  try {
+    const parsed = parseCsv(example);
+    text.value = example;
+    exampleActive.value = true;
+    table.value = parsed;
+    types.value = inferColumnTypes(parsed);
+    widths.value = autoColumnWidths(parsed);
+  } catch {
+    // A broken example is a meta bug, not a reason to fail the panel.
+  }
+}
+
 function setText(value: string) {
   settingText = true;
   text.value = value;
@@ -352,6 +418,9 @@ function setText(value: string) {
 watch(text, (value) => {
   if (exampleActive.value && value !== example) exampleActive.value = false;
   if (settingText) return;
+  // An edit makes the box the source: it is no longer that file's bytes.
+  smallFile.value = null;
+  textEncoding.value = null;
   // Typing replaces a loaded file: whichever input was set last wins.
   if (sourceFile.value && value !== "") dropFile();
   clearTimeout(textTimer);
@@ -366,8 +435,15 @@ watch([delimiterChoice, headerChoice, quoteChoice], () => {
   scheduleFragment();
 });
 
+watch(encodingChoice, () => {
+  if (smallFile.value) void onFiles([smallFile.value]);
+  else if (sourceFile.value) void load(sourceFile.value, false);
+});
+
 function dropFile() {
   sourceFile.value = null;
+  smallFile.value = null;
+  textEncoding.value = null;
   fileName.value = "";
   fileSize.value = 0;
 }
@@ -381,10 +457,21 @@ async function onFiles(files: File[]) {
   fileSize.value = file.size;
   if (file.size <= EDITABLE_BYTES) {
     // Small enough to edit in place: it becomes the text box's content.
+    // Decoded here rather than with file.text(), which assumes UTF-8 and
+    // would turn a Windows-1252 export's accented letters into junk.
     sourceFile.value = null;
     try {
-      setText(await file.text());
+      const decoded = decodeBytes(new Uint8Array(await file.arrayBuffer()), forcedEncoding());
+      smallFile.value = file;
+      textEncoding.value = { encoding: decoded.encoding, bom: decoded.bom };
+      setText(decoded.text);
     } catch (e) {
+      parseSeq++;
+      busy.value = false;
+      smallFile.value = null;
+      textEncoding.value = null;
+      setText("");
+      clearTable();
       error.value = toToolError(e);
       return;
     }
@@ -535,7 +622,11 @@ const TYPE_NAMES: Record<ColumnType, string> = {
 
 const scroller = ref<HTMLElement>();
 const scrollTop = ref(0);
+const scrollLeft = ref(0);
 const viewportHeight = ref(544);
+/** Assumed until measured, and on the server: wide enough for a desktop panel. */
+const DEFAULT_VIEWPORT_WIDTH = 1400;
+const viewportWidth = ref(DEFAULT_VIEWPORT_WIDTH);
 let resizeObserver: ResizeObserver | null = null;
 
 const rowNumberWidth = computed(() => {
@@ -543,11 +634,60 @@ const rowNumberWidth = computed(() => {
   return Math.max(44, digits * 8 + 22);
 });
 
-const totalWidth = computed(() => {
-  let sum = rowNumberWidth.value;
-  for (const c of visibleColumns.value) sum += widths.value[c] ?? MIN_COLUMN_WIDTH;
-  return sum;
+/** Left edge of every visible column, measured from the end of the row numbers. */
+const offsets = computed(() => columnOffsets(widths.value, visibleColumns.value));
+
+const totalWidth = computed(
+  () => rowNumberWidth.value + (offsets.value[visibleColumns.value.length] ?? 0),
+);
+
+/*
+ * Columns are windowed the same way rows are. Without this a 300 column file
+ * put 8,000 cells in the DOM and scrolled at a few frames per second. Cells
+ * and headings are absolutely positioned from `offsets`, so only the columns
+ * that overlap the viewport (plus a little overscan) exist at any moment.
+ */
+const colRange = computed(() =>
+  visibleColumnWindow(
+    offsets.value,
+    scrollLeft.value,
+    Math.max(0, viewportWidth.value - rowNumberWidth.value),
+  ),
+);
+
+interface WindowColumn {
+  /** Column index in the parsed table. */
+  c: number;
+  /** Position among the visible columns, for aria-colindex. */
+  i: number;
+  left: number;
+  width: number;
+}
+
+const windowColumns = computed<WindowColumn[]>(() => {
+  const cols = visibleColumns.value;
+  const { start, end } = colRange.value;
+  const out: WindowColumn[] = [];
+  for (let i = start; i < end; i++) {
+    const c = cols[i] as number;
+    out.push({
+      c,
+      i,
+      left: rowNumberWidth.value + (offsets.value[i] ?? 0),
+      width: widths.value[c] ?? MIN_COLUMN_WIDTH,
+    });
+  }
+  return out;
 });
+
+/** Widens the columns to fill the panel when the table is narrower than it. */
+function fitWidths() {
+  const el = scroller.value;
+  if (!el || !table.value) return;
+  const available = el.clientWidth - rowNumberWidth.value - 1;
+  if (available <= 0) return;
+  widths.value = distributeSpareWidth(widths.value, visibleColumns.value, available);
+}
 
 const stickyTop = computed(() => HEADER_H + (filtersOpen.value ? FILTER_H : 0));
 
@@ -583,7 +723,9 @@ const windowRows = computed<WindowRow[]>(() => {
 
 function onScroll() {
   const el = scroller.value;
-  if (el) scrollTop.value = el.scrollTop;
+  if (!el) return;
+  scrollTop.value = el.scrollTop;
+  scrollLeft.value = el.scrollLeft;
 }
 
 watch(scroller, (el) => {
@@ -591,9 +733,11 @@ watch(scroller, (el) => {
   resizeObserver = null;
   if (!el) return;
   viewportHeight.value = el.clientHeight || 544;
+  viewportWidth.value = el.clientWidth || DEFAULT_VIEWPORT_WIDTH;
   if (typeof ResizeObserver !== "undefined") {
     resizeObserver = new ResizeObserver(() => {
       viewportHeight.value = el.clientHeight || 544;
+      viewportWidth.value = el.clientWidth || DEFAULT_VIEWPORT_WIDTH;
     });
     resizeObserver.observe(el);
   }
@@ -656,11 +800,18 @@ function ensureVisible(p: number, c: number) {
   else if (top + ROW_H > viewBottom)
     el.scrollTop = top + ROW_H - (el.clientHeight - stickyTop.value);
 
-  let left = 0;
-  for (const col of visibleColumns.value) {
-    if (col === c) break;
-    left += widths.value[col] ?? MIN_COLUMN_WIDTH;
-  }
+  ensureColumnVisible(c);
+  // Read the new position now instead of waiting for the scroll event, so
+  // the row and column windows already include the cell on the next render.
+  onScroll();
+}
+
+function ensureColumnVisible(c: number) {
+  const el = scroller.value;
+  if (!el) return;
+  const index = visibleColumns.value.indexOf(c);
+  if (index === -1) return;
+  const left = offsets.value[index] ?? 0;
   const width = widths.value[c] ?? MIN_COLUMN_WIDTH;
   const viewLeft = el.scrollLeft;
   const viewRight = viewLeft + el.clientWidth - rowNumberWidth.value;
@@ -668,6 +819,54 @@ function ensureVisible(p: number, c: number) {
   else if (left + width > viewRight) {
     el.scrollLeft = left + width - (el.clientWidth - rowNumberWidth.value);
   }
+}
+
+/* ---------------------------------------------------------------- */
+/* headings: one tab stop, arrow keys between them                   */
+/* ---------------------------------------------------------------- */
+
+/**
+ * The heading row is a single tab stop with a roving tabindex. Two stops per
+ * column (the sort button and the resize handle) meant 16 presses of Tab to
+ * get past the eight column example, and 100 for a fifty column file. Arrow
+ * keys move between headings, and Alt plus an arrow key resizes the focused
+ * column, which is what the separator's own tab stop used to be for.
+ */
+const headFocus = ref<number | null>(null);
+
+function headTabindex(c: number): 0 | -1 {
+  const cols = windowColumns.value;
+  const wanted = headFocus.value;
+  const target = cols.some((col) => col.c === wanted) ? wanted : cols[0]?.c;
+  return c === target ? 0 : -1;
+}
+
+function focusHeading(c: number) {
+  headFocus.value = c;
+  ensureColumnVisible(c);
+  onScroll();
+  void nextTick(() => {
+    scroller.value?.querySelector<HTMLElement>(`[data-head="${c}"]`)?.focus();
+  });
+}
+
+function onHeadingKey(event: KeyboardEvent, c: number) {
+  const cols = visibleColumns.value;
+  const index = cols.indexOf(c);
+  if (index === -1) return;
+  if (event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+    onResizeKey(event, c);
+    return;
+  }
+  let next: number;
+  if (event.key === "ArrowLeft") next = Math.max(0, index - 1);
+  else if (event.key === "ArrowRight") next = Math.min(cols.length - 1, index + 1);
+  else if (event.key === "Home") next = 0;
+  else if (event.key === "End") next = cols.length - 1;
+  else return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (next !== index) focusHeading(cols[next] as number);
 }
 
 function onGridKeydown(event: KeyboardEvent) {
@@ -734,7 +933,8 @@ const activeDescendant = computed(() => {
   const a = active.value;
   if (!a) return undefined;
   const { start, end } = windowRange.value;
-  return a.p >= start && a.p < end ? `csv-cell-${a.p}-${a.c}` : undefined;
+  const drawn = a.p >= start && a.p < end && windowColumns.value.some((col) => col.c === a.c);
+  return drawn ? `csv-cell-${a.p}-${a.c}` : undefined;
 });
 
 /* ---------------------------------------------------------------- */
@@ -805,6 +1005,7 @@ function exportText(): string {
       // JSON keys and a Markdown header need names either way; a delimited
       // export of a headerless file stays headerless.
       header: t.dialect.header || exportFormat.value === "markdown",
+      types: types.value,
     },
     exportFormat.value,
   );
@@ -826,9 +1027,45 @@ const detectedLine = computed(() => {
     `${DELIMITER_LABELS[t.dialect.delimiter].toLowerCase()} delimiter`,
     t.dialect.quote === "'" ? "single quotes" : "double quotes",
     t.dialect.header ? "first row is a header" : "no header row",
-    hadBom.value ? `${encoding.value.toUpperCase()} with a byte order mark` : "UTF-8",
+    hadBom.value
+      ? `${ENCODING_LABELS[encoding.value]} with a byte order mark`
+      : ENCODING_LABELS[encoding.value],
   ];
   return parts.join(", ");
+});
+
+/** One string, so no template whitespace can land before a comma. */
+const statusLine = computed(() => {
+  const t = table.value;
+  if (!t) return "";
+  const rows = isFiltered.value
+    ? `${displayOrder.value.length.toLocaleString("en-US")} of ${count(t.rows.length, "row", "rows")}`
+    : count(t.rows.length, "row", "rows");
+  let line = `${rows} x ${count(t.columns.length, "column", "columns")}`;
+  if (hidden.value.size > 0) line += ` (${visibleColumns.value.length} shown)`;
+  if (search.value.trim()) {
+    line += `, ${count(matchCount.value, "matching cell", "matching cells")}`;
+  }
+  return line;
+});
+
+/* ---------------------------------------------------------------- */
+/* column chooser                                                    */
+/* ---------------------------------------------------------------- */
+
+const columnQuery = ref("");
+/** The chooser grows a search box once the list is too long to scan. */
+const CHOOSER_SEARCH_AT = 12;
+
+const chooserColumns = computed<{ i: number; name: string }[]>(() => {
+  const t = table.value;
+  if (!t) return [];
+  const needle = columnQuery.value.trim().toLowerCase();
+  const out: { i: number; name: string }[] = [];
+  t.columns.forEach((name, i) => {
+    if (!needle || name.toLowerCase().includes(needle)) out.push({ i, name });
+  });
+  return out;
 });
 
 const raggedMessage = computed(() => {
@@ -881,6 +1118,8 @@ function syncFragment() {
     }
   }
   if (statsOpen.value) opts.view = "stats";
+  if (filtersOpen.value) opts.fo = "1";
+  if (exportFormat.value !== "csv") opts.fmt = exportFormat.value;
   // writeFragment drops an input past its own size cap; a loaded file is
   // never shareable state, so it is simply not written.
   writeFragment({ input: sourceFile.value ? undefined : text.value, opts });
@@ -891,7 +1130,7 @@ function scheduleFragment() {
   fragmentTimer = setTimeout(syncFragment, 250);
 }
 
-watch(statsOpen, scheduleFragment);
+watch([statsOpen, filtersOpen, exportFormat], scheduleFragment);
 
 function parseJson<T>(raw: string | undefined, guard: (value: unknown) => value is T): T | null {
   if (!raw) return null;
@@ -930,28 +1169,30 @@ onMounted(() => {
     delimiterChoice.value = o.d;
   }
   if (o.qc === "double" || o.qc === "single") quoteChoice.value = o.qc;
-  if (o.q) {
-    searchInput.value = o.q;
-    search.value = o.q;
-  }
   if (o.view === "stats") statsOpen.value = true;
+  if (o.fo === "1") filtersOpen.value = true;
+  if (o.fmt === "tsv" || o.fmt === "json" || o.fmt === "markdown") exportFormat.value = o.fmt;
 
   const named = parseJson(o.cf, isStringRecord) ?? {};
   // The legacy single condition, e.g. filter=status=active.
   const legacy = o.filter ? splitLegacyFilter(o.filter) : null;
   if (legacy && named[legacy.column] === undefined) named[legacy.column] = legacy.filter;
-  pendingView = {
-    sort: o.sort || undefined,
-    filters: named,
-    hide: parseJson(o.hide, isStringArray) ?? undefined,
-  };
-
   const hasFragmentInput = frag.input !== undefined && frag.input !== "";
   if (hasFragmentInput) {
+    // A shared link always wins over the example that setup pre-rendered.
+    pendingView = {
+      q: o.q || undefined,
+      sort: o.sort || undefined,
+      filters: named,
+      hide: parseJson(o.hide, isStringArray) ?? undefined,
+    };
     setText(frag.input as string);
     reparse(false);
-  } else if (example && !exampleDismissed) {
-    loadExample();
+  } else if (exampleActive.value && exampleDismissed) {
+    // Cleared earlier in this visit: do not hand the example back.
+    clearInput();
+  } else {
+    void nextTick(fitWidths);
   }
 });
 
@@ -1086,6 +1327,16 @@ onBeforeUnmount(() => {
               @update:model-value="setQuoteChoice"
             />
           </div>
+          <div v-if="sourceFile || smallFile" class="flex flex-wrap items-center gap-2">
+            <span class="text-xs text-muted-foreground">Encoding</span>
+            <Segmented
+              :model-value="encodingChoice"
+              :options="ENCODING_OPTIONS"
+              label="Text encoding"
+              size="sm"
+              @update:model-value="setEncodingChoice"
+            />
+          </div>
         </div>
       </div>
 
@@ -1122,6 +1373,7 @@ onBeforeUnmount(() => {
             variant="outline"
             size="sm"
             :aria-expanded="filtersOpen"
+            aria-controls="csv-filter-row"
             @click="filtersOpen = !filtersOpen"
           >
             <Filter class="size-3.5" />
@@ -1158,15 +1410,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="text-xs text-muted-foreground tabular-nums" role="status" aria-live="polite">
-          <template v-if="isFiltered">
-            {{ displayOrder.length.toLocaleString("en-US") }} of
-            {{ count(table.rows.length, "row", "rows") }}
-          </template>
-          <template v-else>{{ count(table.rows.length, "row", "rows") }}</template>
-          x {{ count(table.columns.length, "column", "columns") }}
-          <span v-if="search.trim()"
-            >, {{ count(matchCount, "matching cell", "matching cells") }}</span
-          >
+          {{ statusLine }}
         </div>
       </div>
 
@@ -1184,9 +1428,23 @@ onBeforeUnmount(() => {
             Show all
           </Button>
         </div>
+        <Input
+          v-if="table.columns.length > CHOOSER_SEARCH_AT"
+          v-model="columnQuery"
+          type="search"
+          placeholder="Find a column"
+          aria-label="Find a column"
+          class="h-8 w-full bg-card text-sm sm:w-64"
+        />
+        <p class="text-xs text-muted-foreground">
+          At least one column stays visible, so the last one cannot be unchecked.
+        </p>
         <div class="flex max-h-40 flex-wrap gap-x-4 gap-y-2 overflow-y-auto">
+          <p v-if="chooserColumns.length === 0" class="text-xs text-muted-foreground">
+            No column name contains that text.
+          </p>
           <div
-            v-for="(name, i) in table.columns"
+            v-for="{ i, name } in chooserColumns"
             :key="`pick-${i}`"
             class="flex items-center gap-2"
           >
@@ -1231,18 +1489,23 @@ onBeforeUnmount(() => {
               #
             </div>
             <div
-              v-for="c in visibleColumns"
+              v-for="{ c, i, left, width } in windowColumns"
               :key="`head-${c}`"
               role="columnheader"
+              :aria-colindex="i + 2"
               :aria-sort="ariaSort(c)"
-              class="relative flex shrink-0 items-center border-r border-border/60"
-              :style="{ width: `${widths[c] ?? MIN_COLUMN_WIDTH}px` }"
+              class="absolute top-0 flex h-full items-center border-r border-border/60"
+              :style="{ left: `${left}px`, width: `${width}px` }"
             >
               <button
                 type="button"
+                :data-head="c"
+                :tabindex="headTabindex(c)"
                 class="flex h-full min-w-0 flex-1 items-center gap-1.5 px-2 text-left outline-none hover:bg-card focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
                 :title="`${table.columns[c]} (${TYPE_NAMES[types[c] ?? 'text']}). Click to sort.`"
                 @click="toggleSort(c)"
+                @focus="headFocus = c"
+                @keydown="onHeadingKey($event, c)"
               >
                 <span
                   class="shrink-0 rounded-[4px] bg-card px-1 font-mono text-[10px] leading-4 text-muted-foreground"
@@ -1260,7 +1523,7 @@ onBeforeUnmount(() => {
               <span
                 role="separator"
                 aria-orientation="vertical"
-                tabindex="0"
+                tabindex="-1"
                 :aria-label="`Resize column ${table.columns[c]}`"
                 :aria-valuenow="widths[c] ?? MIN_COLUMN_WIDTH"
                 :aria-valuemin="MIN_COLUMN_WIDTH"
@@ -1279,6 +1542,7 @@ onBeforeUnmount(() => {
           <!-- Per-column filters -->
           <div
             v-if="filtersOpen"
+            id="csv-filter-row"
             role="row"
             class="sticky z-20 flex border-b bg-secondary"
             :style="{ top: `${HEADER_H}px`, height: `${FILTER_H}px` }"
@@ -1290,11 +1554,11 @@ onBeforeUnmount(() => {
               <Filter class="size-3 text-muted-foreground" aria-hidden="true" />
             </div>
             <div
-              v-for="c in visibleColumns"
+              v-for="{ c, left, width } in windowColumns"
               :key="`filter-${c}`"
               role="gridcell"
-              class="flex shrink-0 items-center border-r border-border/60 px-1"
-              :style="{ width: `${widths[c] ?? MIN_COLUMN_WIDTH}px` }"
+              class="absolute top-0 flex h-full items-center border-r border-border/60 px-1"
+              :style="{ left: `${left}px`, width: `${width}px` }"
             >
               <input
                 v-model="filterInputs[c]"
@@ -1330,22 +1594,23 @@ onBeforeUnmount(() => {
                 {{ row.r + 1 }}
               </div>
               <div
-                v-for="c in visibleColumns"
+                v-for="{ c, i, left, width } in windowColumns"
                 :id="`csv-cell-${row.p}-${c}`"
                 :key="c"
                 role="gridcell"
+                :aria-colindex="i + 2"
                 :data-p="row.p"
                 :data-c="c"
-                class="csv-cell shrink-0 cursor-pointer truncate border-r border-border/40 px-2 font-mono text-xs"
+                class="csv-cell absolute top-0 h-full cursor-pointer truncate border-r border-border/40 px-2 font-mono text-xs"
                 :class="[
                   types[c] === 'number' ? 'text-right tabular-nums' : '',
                   copiedKey === `${row.p}:${c}` ? 'text-[var(--positive)]' : '',
                   active && active.p === row.p && active.c === c ? 'csv-active' : '',
                 ]"
-                :style="{ width: `${widths[c] ?? MIN_COLUMN_WIDTH}px`, lineHeight: `${ROW_H}px` }"
+                :style="{ left: `${left}px`, width: `${width}px`, lineHeight: `${ROW_H}px` }"
               >
                 <template v-if="search.trim()">
-                  <template v-for="(seg, i) in cellSegments(row.cells[c])" :key="i">
+                  <template v-for="(seg, si) in cellSegments(row.cells[c])" :key="si">
                     <mark v-if="seg.match" class="csv-mark">{{ seg.text }}</mark>
                     <template v-else>{{ seg.text }}</template>
                   </template>
@@ -1372,7 +1637,9 @@ onBeforeUnmount(() => {
         Click a cell to copy its full value. Click a column heading to sort, again to reverse, and a
         third time for the file's own order. Drag the edge of a heading to resize it. A filter box
         matches text it contains, or takes an operator: =paid, !=paid, &gt;100, &lt;=2024-06-30.
-        With the grid focused, the arrow keys move between cells and Enter copies.
+        With the grid focused, the arrow keys move between cells and Enter copies. With a heading
+        focused, the left and right arrow keys move between headings, and Alt with an arrow key
+        resizes that column.
       </p>
 
       <!-- Column statistics -->

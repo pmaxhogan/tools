@@ -74,4 +74,39 @@ describe("HashGeneratorPanel", () => {
     expect(wrapper.text()).toContain("sha256sum -c SHA256SUMS.txt");
     wrapper.unmount();
   });
+
+  it("drops the example's expected hash when the example text is replaced", async () => {
+    const wrapper = mountPanel();
+    await settle(() => wrapper.text().includes("Match: SHA-256"));
+    await wrapper.find("textarea").setValue("abc");
+    await settle(() => wrapper.text().includes(ABC_SHA256));
+    expect((wrapper.find("#hash-expected").element as HTMLInputElement).value).toBe("");
+    expect(wrapper.text()).not.toContain("No match");
+    // Typed text never reaches the address bar.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(window.location.hash).not.toContain("abc");
+    wrapper.unmount();
+  });
+
+  it("lists a file once when it is added twice", async () => {
+    const wrapper = mountPanel();
+    await flushPromises();
+    const file = new File(["abc"], "abc.txt", { type: "text/plain", lastModified: 1 });
+    (
+      wrapper.findComponent(FileDrop) as unknown as {
+        vm: { $emit: (event: string, files: File[]) => void };
+      }
+    ).vm.$emit("files", [file]);
+    (
+      wrapper.findComponent(FileDrop) as unknown as {
+        vm: { $emit: (event: string, files: File[]) => void };
+      }
+    ).vm.$emit("files", [file]);
+    await settle(() => wrapper.text().includes(ABC_SHA256));
+    expect(wrapper.text()).toContain("1 file");
+    expect(
+      wrapper.findAll("section").filter((s) => s.attributes("aria-label") === "abc.txt"),
+    ).toHaveLength(1);
+    wrapper.unmount();
+  });
 });

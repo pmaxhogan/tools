@@ -182,6 +182,7 @@ const metaRows = computed(() => {
         class="grid gap-3 sm:grid-cols-3"
         :class="isUri ? 'pointer-events-none opacity-55' : undefined"
         :aria-disabled="isUri ? 'true' : undefined"
+        :inert="isUri"
       >
         <OptionControl v-if="algorithmSpec" v-model="opts.algorithm" :spec="algorithmSpec" />
         <OptionControl v-if="digitsSpec" v-model="opts.digits" :spec="digitsSpec" />

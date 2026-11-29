@@ -52,7 +52,7 @@ export const meta: ToolMeta = {
       id: "stationPressure",
       visibleWhen: { option: "mode", equals: "forward" },
       label: "Station pressure",
-      hint: "In the pressure unit picked below. Switching the unit relabels this number, it does not convert it.",
+      hint: "In the pressure unit picked below.",
       default: 1013.25,
       min: 1,
       max: 1100,
@@ -149,7 +149,7 @@ export const meta: ToolMeta = {
   http: { method: "GET", contentType: "application/json" },
   copy: {
     what: "Converts station pressure, field elevation and outside air temperature into pressure altitude, density altitude, an estimated altimeter setting (QNH) and actual air density, all against the ICAO / US Standard Atmosphere 1976 model. Density altitude is computed exactly by inverting the standard atmosphere's density function rather than through the common 120 feet per degree rule of thumb. Switch to reverse mode to read the standard pressure, temperature and density the model predicts at any altitude from 0 to 20 km.",
-    how: "In forward mode, enter the station pressure your barometer reads, the field elevation, and the outside air temperature, in whatever units you have them. In reverse mode, enter just an altitude to see what the standard atmosphere predicts there, the same table every aviation weather briefing and physics textbook opens with. Every pressure, altitude and temperature is shown in both of its supported units at once.",
+    how: "In forward mode, enter the station pressure your barometer reads, the field elevation, and the outside air temperature, in whatever units you have them. Each number has its own unit switch, and switching it converts the number so the reading stays the same. In reverse mode, enter just an altitude to see what the standard atmosphere predicts there, the same table every aviation weather briefing and physics textbook opens with. Every pressure, altitude and temperature is shown in both of its supported units at once.",
     why: "Pilots and flight students usually reach for two separate calculators, one for pressure altitude and a rule of thumb for density altitude; this combines both into one tool, computes density altitude as an exact inversion instead of an approximation, and adds the reverse lookup so a standard atmosphere table does not need a separate reference. It runs entirely in your browser, so your inputs never leave your device.",
     faq: [
       {

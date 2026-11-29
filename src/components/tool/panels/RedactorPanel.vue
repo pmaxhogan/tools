@@ -798,6 +798,49 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable;
 }
 
+/**
+ * The keyboard path for making a region: a rectangle a quarter of the image
+ * wide dropped in the middle, which the arrow keys then move and Shift plus
+ * the arrow keys resize (see onCanvasKeydown). Dragging needs a pointer, and
+ * without this the tool's core job had no keyboard route at all.
+ */
+function addCenterRegion() {
+  const w = Math.max(8, Math.round(imgWidth.value / 4));
+  const h = Math.max(8, Math.round(imgHeight.value / 8));
+  const added = commitRegion({
+    x: Math.round((imgWidth.value - w) / 2),
+    y: Math.round((imgHeight.value - h) / 2),
+    w,
+    h,
+  });
+  if (added) canvas.value?.focus();
+}
+
+/** Arrow keys on the focused canvas move the last region; with Shift, resize it. */
+function onCanvasKeydown(e: KeyboardEvent) {
+  const dx = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+  const dy = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+  if (dx === 0 && dy === 0) return;
+  const last = regions.value[regions.value.length - 1];
+  if (!last) return;
+  e.preventDefault();
+  // A step is about one percent of the image, so a large photo is not a
+  // thousand key presses wide; Alt drops to single pixels for fine placement.
+  const step = e.altKey
+    ? 1
+    : Math.max(1, Math.round(Math.max(imgWidth.value, imgHeight.value) / 100));
+  const rect = e.shiftKey
+    ? { ...last.rect, w: last.rect.w + dx * step, h: last.rect.h + dy * step }
+    : { ...last.rect, x: last.rect.x + dx * step, y: last.rect.y + dy * step };
+  const box = clampRect(rect, imgWidth.value, imgHeight.value);
+  if (!box || box.w < 3 || box.h < 3) return;
+  // Moving keeps the size: a clamp at the edge must not shrink the region.
+  if (!e.shiftKey && (box.w !== last.rect.w || box.h !== last.rect.h)) return;
+  regions.value = [...regions.value.slice(0, -1), { ...last, rect: box }];
+  exportedName.value = "";
+  exportedSize.value = null;
+}
+
 function onKeydown(e: KeyboardEvent) {
   if (!hasImage.value) return;
   if (e.key === "Escape") {
@@ -1063,13 +1106,15 @@ async function downloadExport() {
       <div class="flex flex-col items-center gap-2">
         <canvas
           ref="canvas"
-          class="checker block h-auto max-h-[520px] w-auto max-w-full touch-none rounded-[10px] shadow-[var(--sh-inset)]"
+          class="checker block h-auto max-h-[520px] w-auto max-w-full touch-none rounded-[10px] shadow-[var(--sh-inset)] outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           :class="interaction === 'smart' ? 'cursor-pointer' : 'cursor-crosshair'"
           :aria-label="
             interaction === 'smart'
               ? 'Redaction canvas. Tap a word or object to redact it.'
               : 'Redaction canvas. Drag to draw a rectangle over anything sensitive.'
           "
+          tabindex="0"
+          @keydown="onCanvasKeydown"
           @pointerdown="onPointerDown"
           @pointermove="onPointerMove"
           @pointerup="onPointerUp"
@@ -1081,6 +1126,12 @@ async function downloadExport() {
           <template v-else>Drag on the image to redact.</template>
           Escape cancels a drag, Delete removes the last region.
         </p>
+        <div class="flex flex-wrap items-center justify-center gap-2">
+          <Button variant="outline" size="sm" @click="addCenterRegion">Add a region</Button>
+          <span class="text-xs text-muted-foreground">
+            Then use the arrow keys on the image to move it, Shift plus arrows to resize.
+          </span>
+        </div>
       </div>
 
       <!-- Style -->

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Shuffle, Trash2 } from "lucide-vue-next";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import { getRng, parseDiceNotation, rollDice, shuffle } from "@/tools/random-picker/index";
@@ -61,7 +61,25 @@ const SAMPLE_LIST = "Ada\nGrace\nAlan\nKatherine\nLinus\nBarbara\nDennis";
 
 const mode = ref<Mode>("pick");
 const list = ref("");
-const count = ref(1);
+/**
+ * One count per mode: "2 teams" must not become "pick 2", and Teams starts at
+ * 2 because a single team of everyone is never what was asked for.
+ */
+const COUNT_DEFAULTS: Record<Mode, number> = {
+  pick: 1,
+  shuffle: 1,
+  teams: 2,
+  dice: 1,
+  coin: 1,
+  number: 1,
+};
+const counts = ref<Record<Mode, number>>({ ...COUNT_DEFAULTS });
+const count = computed({
+  get: () => counts.value[mode.value],
+  set: (value: number) => {
+    counts.value[mode.value] = value;
+  },
+});
 const replacement = ref(false);
 const weighted = ref(false);
 const dedupe = ref(false);
@@ -166,7 +184,7 @@ function compute(next: () => number): Omit<Draw, "id" | "source" | "mode"> {
         );
       const values = shuffle(items.value, next);
       return {
-        title: `Shuffled ${values.length} items`,
+        title: `Shuffled ${values.length} ${values.length === 1 ? "item" : "items"}`,
         values,
         text: values.join("\n"),
       };
@@ -178,7 +196,7 @@ function compute(next: () => number): Omit<Draw, "id" | "source" | "mode"> {
           : splitIntoGroups(items.value, n, next);
       const groups = teams.map((members, i) => ({ label: `Team ${i + 1}`, items: members }));
       return {
-        title: `${items.value.length} names in ${groups.length} teams`,
+        title: `${items.value.length} ${items.value.length === 1 ? "name" : "names"} in ${groups.length} ${groups.length === 1 ? "team" : "teams"}`,
         values: [],
         groups,
         text: groups.map((g) => `${g.label}: ${g.items.join(", ")}`).join("\n"),
@@ -210,15 +228,11 @@ function compute(next: () => number): Omit<Draw, "id" | "source" | "mode"> {
       };
     }
     case "number": {
-      const values = pickNumbers(
-        Number(numMin.value),
-        Number(numMax.value),
-        n,
-        !replacement.value,
-        next,
-      ).map(String);
+      const lo = Math.min(Number(numMin.value), Number(numMax.value));
+      const hi = Math.max(Number(numMin.value), Number(numMax.value));
+      const values = pickNumbers(lo, hi, n, !replacement.value, next).map(String);
       return {
-        title: `From ${numMin.value} to ${numMax.value}`,
+        title: `From ${lo} to ${hi}`,
         values,
         text: values.join(", "),
       };
@@ -304,7 +318,7 @@ function commitInt(target: "count" | "numMin" | "numMax", event: Event): void {
 function syncFragment(): void {
   const opts: Record<string, string> = {};
   if (mode.value !== "pick") opts.mode = mode.value;
-  if (count.value !== 1) opts.count = String(count.value);
+  if (count.value !== COUNT_DEFAULTS[mode.value]) opts.count = String(count.value);
   if (replacement.value) opts.rep = "true";
   if (weighted.value) opts.w = "true";
   if (dedupe.value) opts.dd = "true";
@@ -313,17 +327,24 @@ function syncFragment(): void {
   if (numMin.value !== 1) opts.min = String(numMin.value);
   if (numMax.value !== 100) opts.max = String(numMax.value);
   if (seed.value.trim()) opts.seed = seed.value.trim();
-  writeFragment({ input: list.value || undefined, opts });
+  // The untouched sample is the panel's suggestion, not the visitor's list, so
+  // it stays out of the link; a link with no list loads the sample again.
+  const shared = list.value && list.value !== SAMPLE_LIST ? list.value : undefined;
+  writeFragment({ input: shared, opts });
 }
 
+/** Returns true when the link carried a list of its own. */
 function loadFragment(): boolean {
   const frag = readFragment();
   const raw = frag.opts;
-  const hadState = frag.input !== undefined || Object.keys(raw).length > 0;
+  let hadList = false;
   if (raw.mode && MODES.some((m) => m.value === raw.mode)) mode.value = raw.mode as Mode;
   // Links from the generic shell kept dice notation in the main input.
   if (mode.value === "dice" && frag.input && !raw.d) dice.value = frag.input;
-  else if (frag.input !== undefined) list.value = frag.input;
+  else if (frag.input !== undefined) {
+    list.value = frag.input;
+    hadList = true;
+  }
   if (raw.d) dice.value = raw.d;
   const n = Number(raw.count);
   if (Number.isFinite(n) && n >= 1) count.value = Math.floor(n);
@@ -334,14 +355,18 @@ function loadFragment(): boolean {
   if (raw.min !== undefined && Number.isFinite(Number(raw.min))) numMin.value = Number(raw.min);
   if (raw.max !== undefined && Number.isFinite(Number(raw.max))) numMax.value = Number(raw.max);
   if (raw.seed) seed.value = raw.seed;
-  return hadState;
+  return hadList;
 }
 
 onMounted(() => {
-  const hadState = loadFragment();
-  // A first visit gets a list to play with; a shared link is left exactly as sent.
-  if (!hadState) list.value = SAMPLE_LIST;
-  ready.value = true;
+  const hadList = loadFragment();
+  // No list in the link means a list to play with; a shared list is left as sent.
+  if (!hadList) list.value = SAMPLE_LIST;
+  // After the watchers queued by the lines above have run, so restoring state
+  // on load never rewrites the address bar by itself.
+  void nextTick(() => {
+    ready.value = true;
+  });
 });
 
 let debounce: ReturnType<typeof setTimeout> | undefined;
@@ -360,6 +385,9 @@ watch(
   () => {
     drawNumber.value = 0;
   },
+  // Sync, because a preset chip changes the notation and draws in the same
+  // handler: the sequence must restart before that draw, not after it.
+  { flush: "sync" },
 );
 
 watch(mode, () => {
@@ -369,6 +397,8 @@ watch(mode, () => {
 onBeforeUnmount(() => clearTimeout(debounce));
 
 function onKey(event: KeyboardEvent): void {
+  // A box that already handled Enter itself has drawn; do not draw again.
+  if (event.defaultPrevented) return;
   if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
     event.preventDefault();
     draw();
@@ -515,6 +545,7 @@ function onKey(event: KeyboardEvent): void {
             @change="(e: Event) => commitInt('count', e)"
             @keydown.enter="
               (e: Event) => {
+                e.preventDefault();
                 commitInt('count', e);
                 draw();
               }
@@ -600,65 +631,71 @@ function onKey(event: KeyboardEvent): void {
 
           <ErrorBanner v-if="error" :message="error.message" :hint="error.fix" />
 
-          <div
-            v-if="current"
-            :key="revealKey"
-            class="reveal flex flex-col gap-3"
-            role="status"
-            aria-live="polite"
-          >
-            <p class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase">
-              {{ current.title }}
-            </p>
+          <!-- The live region stays mounted; only its content is replaced, so
+               a screen reader announces each new draw. -->
+          <div role="status" aria-live="polite">
+            <div v-if="current" :key="revealKey" class="reveal flex flex-col gap-3">
+              <p class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase">
+                {{ current.title }}
+              </p>
 
-            <div v-if="bigValues" class="flex flex-wrap gap-x-5 gap-y-2">
-              <span
-                v-for="(value, i) in current.values"
-                :key="i"
-                class="font-semibold tracking-[-0.014em] break-words tabular-nums"
-                :class="
-                  current.values.length === 1 ? 'text-4xl sm:text-5xl' : 'text-2xl sm:text-3xl'
-                "
-                >{{ value }}</span
-              >
-            </div>
-
-            <ol
-              v-else-if="current.values.length"
-              class="max-h-80 list-decimal overflow-y-auto pl-8 font-mono text-sm leading-relaxed marker:text-muted-foreground"
-              tabindex="0"
-            >
-              <li v-for="(value, i) in current.values" :key="i" class="break-words">{{ value }}</li>
-            </ol>
-
-            <div v-if="current.groups" class="grid gap-3 sm:grid-cols-2">
-              <div
-                v-for="group in current.groups"
-                :key="group.label"
-                class="rounded-[8px] border bg-card p-3 shadow-[var(--sh-sm)]"
-              >
-                <div class="mb-1 flex items-center justify-between gap-2">
-                  <span class="text-sm font-semibold"
-                    >{{ group.label }}
-                    <span class="font-normal text-muted-foreground tabular-nums"
-                      >({{ group.items.length }})</span
-                    ></span
-                  >
-                  <CopyButton :text="group.items.join('\n')" :aria-label="`Copy ${group.label}`" />
-                </div>
-                <ul class="text-sm leading-relaxed">
-                  <li v-for="member in group.items" :key="member" class="break-words">
-                    {{ member }}
-                  </li>
-                </ul>
+              <div v-if="bigValues" class="flex flex-wrap gap-x-5 gap-y-2">
+                <span
+                  v-for="(value, i) in current.values"
+                  :key="i"
+                  class="font-semibold tracking-[-0.014em] break-words tabular-nums"
+                  :class="
+                    current.values.length === 1 ? 'text-4xl sm:text-5xl' : 'text-2xl sm:text-3xl'
+                  "
+                  >{{ value }}</span
+                >
               </div>
-            </div>
 
-            <p v-if="current.detail" class="font-mono text-sm tabular-nums">{{ current.detail }}</p>
-            <p class="text-xs text-muted-foreground">{{ current.source }}</p>
+              <ol
+                v-else-if="current.values.length"
+                class="max-h-80 list-decimal overflow-y-auto pl-8 font-mono text-sm leading-relaxed marker:text-muted-foreground"
+                tabindex="0"
+                aria-label="Results, scrollable"
+              >
+                <li v-for="(value, i) in current.values" :key="i" class="break-words">
+                  {{ value }}
+                </li>
+              </ol>
+
+              <div v-if="current.groups" class="grid gap-3 sm:grid-cols-2">
+                <div
+                  v-for="group in current.groups"
+                  :key="group.label"
+                  class="rounded-[8px] border bg-card p-3 shadow-[var(--sh-sm)]"
+                >
+                  <div class="mb-1 flex items-center justify-between gap-2">
+                    <span class="text-sm font-semibold"
+                      >{{ group.label }}
+                      <span class="font-normal text-muted-foreground tabular-nums"
+                        >({{ group.items.length }})</span
+                      ></span
+                    >
+                    <CopyButton
+                      :text="group.items.join('\n')"
+                      :aria-label="`Copy ${group.label}`"
+                    />
+                  </div>
+                  <ul class="text-sm leading-relaxed">
+                    <li v-for="(member, m) in group.items" :key="m" class="break-words">
+                      {{ member }}
+                    </li>
+                  </ul>
+                </div>
+              </div>
+
+              <p v-if="current.detail" class="font-mono text-sm tabular-nums">
+                {{ current.detail }}
+              </p>
+              <p class="text-xs text-muted-foreground">{{ current.source }}</p>
+            </div>
           </div>
 
-          <p v-else-if="!error" class="text-sm text-muted-foreground">
+          <p v-if="!current && !error" class="text-sm text-muted-foreground">
             Press {{ drawLabel }} to draw. Nothing is picked until you ask.
           </p>
         </div>
@@ -673,7 +710,11 @@ function onKey(event: KeyboardEvent): void {
               Clear
             </Button>
           </div>
-          <ul class="flex max-h-56 flex-col gap-1 overflow-y-auto text-sm" tabindex="0">
+          <ul
+            class="flex max-h-56 flex-col gap-1 overflow-y-auto text-sm"
+            tabindex="0"
+            aria-label="Earlier draws, scrollable"
+          >
             <li
               v-for="entry in history.slice(1)"
               :key="entry.id"

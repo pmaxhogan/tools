@@ -139,6 +139,44 @@ watch([itemsText, size, freeSpace, freeText, title, count, seedText], () => {
   });
 });
 
+const SAMPLE_ITEMS = [
+  "Someone is on mute",
+  "Can you see my screen?",
+  "Let's take that offline",
+  "Dog barks",
+  "Sorry, go ahead",
+  "Late joiner",
+  "Circle back",
+  "Quick question",
+  "Echo on the line",
+  "Camera off",
+  "Calendar conflict",
+  "You're frozen",
+  "Per my last email",
+  "Low hanging fruit",
+  "Action items",
+  "Hard stop",
+  "Screen share fails",
+  "Coffee refill",
+  "Doorbell rings",
+  "Next slide, please",
+  "Background noise",
+  "Lost connection",
+  "Can everyone hear me?",
+  "Running over time",
+  "Follow up meeting",
+  "Typing loudly",
+  "Wrong link",
+  "Unexpected guest",
+  "Is this recorded?",
+  "Thanks, everyone",
+];
+
+/** Fills the list with thirty items so a board can be seen in one click. */
+function loadSampleList(): void {
+  itemsText.value = SAMPLE_ITEMS.join("\n");
+}
+
 onMounted(() => {
   const frag = readFragment();
   if (frag.input !== undefined) itemsText.value = frag.input;
@@ -385,7 +423,11 @@ async function exportCardPng(index: number) {
       v-if="usableCount === 0"
       title="No board yet"
       hint="Paste a list of items above, one per line, and a board fills in here. Your files and inputs never leave your device."
-    />
+    >
+      <template #actions>
+        <Button variant="ghost" size="sm" @click="loadSampleList">Load a sample list</Button>
+      </template>
+    </EmptyState>
 
     <ErrorBanner
       v-else-if="result.error"

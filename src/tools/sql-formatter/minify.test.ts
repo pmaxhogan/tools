@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { errorPosition, minifySql, run, type SqlFormatOpts } from "./index";
+import { errorPosition, minifySql, recaseOperatorWords, run, type SqlFormatOpts } from "./index";
 
 const baseOpts: SqlFormatOpts = {
   dialect: "sql",
@@ -96,5 +96,53 @@ describe("errorPosition", () => {
 
   it("returns null when the message carries no location", () => {
     expect(errorPosition("Enter a SQL query to format.")).toBeNull();
+  });
+});
+
+describe("MySQL hash comments", () => {
+  const sql = "select `a` from t # mysql comment\nwhere b = 'x -- y' and c = \"it's\";";
+
+  it("strips them for MySQL and MariaDB so the next line is not swallowed", () => {
+    const expected = "select `a` from t where b='x -- y' and c=\"it's\";";
+    expect(minifySql(sql, "mysql")).toBe(expected);
+    expect(minifySql(sql, "mariadb")).toBe(expected);
+    expect(run(sql, { ...baseOpts, dialect: "mysql", mode: "minify" })).toBe(expected);
+  });
+
+  it("leaves a hash alone in other dialects, where it is part of a name", () => {
+    expect(minifySql("select * from #temp where a = 1", "tsql")).toBe(
+      "select*from #temp where a=1",
+    );
+  });
+
+  it("does not treat a hash inside a string as a comment", () => {
+    expect(minifySql("select '#fff' from t", "mysql")).toBe("select '#fff' from t");
+  });
+});
+
+describe("keyword case on word operators", () => {
+  const sql = "select a from x where d like '%is null%' and b is not null";
+
+  it("uppercases LIKE and IS NULL in MySQL, leaving strings alone", () => {
+    const out = run(sql, { ...baseOpts, dialect: "mysql" });
+    expect(out).toContain("d LIKE '%is null%'");
+    expect(out).toContain("b IS NOT NULL");
+  });
+
+  it("lowercases them when asked, and preserves them when asked", () => {
+    const upper = "SELECT a FROM x WHERE b IS NULL";
+    expect(run(upper, { ...baseOpts, dialect: "mysql", keywordCase: "lower" })).toContain(
+      "b is null",
+    );
+    expect(
+      run(upper.replace("IS NULL", "Is Null"), { ...baseOpts, keywordCase: "preserve" }),
+    ).toContain("b Is Null");
+  });
+
+  it("skips comments, quoted names, and qualified names", () => {
+    expect(recaseOperatorWords("a -- is null\n`like` \"not\" t.null 'is'", "upper")).toBe(
+      "a -- is null\n`like` \"not\" t.null 'is'",
+    );
+    expect(recaseOperatorWords("x is null /* like */", "upper")).toBe("x IS NULL /* like */");
   });
 });

@@ -162,7 +162,7 @@ export interface PatternMatch {
   /** End index, exclusive. */
   j: number;
   token: string;
-  kind: "dictionary" | "leet" | "reversed" | "sequence" | "repeat" | "keyboard" | "date";
+  kind: "dictionary" | "leet" | "reversed" | "word" | "sequence" | "repeat" | "keyboard" | "date";
   /** How many guesses reaching this token is estimated to cost. */
   guesses: number;
   /** One sentence a person can act on. */
@@ -232,6 +232,103 @@ function dictionaryMatches(password: string): PatternMatch[] {
             });
           }
         }
+      }
+    }
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Words the bundled list does not carry                               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The most common letter pairs in English text, roughly 150 of the 676
+ * possible. In running English about three pairs in four come from this set;
+ * in a random string of letters about one in five does. That gap is what lets
+ * a run of letters be told apart from noise without shipping a real
+ * dictionary to every visitor.
+ */
+const COMMON_BIGRAMS = new Set(
+  (
+    "th he in er an re on at en nd ti es or te of ed is it al ar st to nt ng se ha as ou io le " +
+    "ve co me de hi ri ro ic ne ea ra ce li ch ll be ma si om ur ca el ta la ns di fo ho pe ec " +
+    "pr no ct us ac ot il tr ly nc et ut ss so rs un lo wa ge ie wh ee wi em ad ol rt po we na " +
+    "ul ni ts mo ow pa im mi ai sh ir su id os iv ia am fi ci vi pl ig tu ev ld ry mp fe bl ab " +
+    "gh ty op wo sa ay ex ke fr oo av ag if ap gr od bo sp rd do uc bu ei ov by rm ep tt oc fa " +
+    "ef cu rn sc gi da yo cr cl du ga qu ue ff ba ey ls va um pp ua up lu go ht ru ug ds lt pi"
+  ).split(" "),
+);
+
+/** Share of a lowercase letter run's adjacent pairs that are common in English. */
+export function bigramScore(run: string): number {
+  if (run.length < 2) return 0;
+  let hits = 0;
+  for (let k = 0; k < run.length - 1; k++) {
+    if (COMMON_BIGRAMS.has(run.slice(k, k + 2))) hits++;
+  }
+  return hits / (run.length - 1);
+}
+
+/** A run of letters reads as a word when most of its letter pairs are English ones. */
+/** Shortest and longest stretch of letters considered as one unlisted word. */
+const MIN_WORD = 4;
+const MAX_WORD = 14;
+
+export function looksLikeWord(run: string, bar = 0.6): boolean {
+  const lower = run.toLowerCase();
+  if (lower.length < 4 || !/^[a-z]+$/.test(lower)) return false;
+  if (!/[aeiouy]/.test(lower)) return false;
+  if (/(.)\1\1/.test(lower)) return false;
+  return bigramScore(lower) >= bar;
+}
+
+/** The size of word list an attacker is assumed to hold. See assumedWordRank. */
+export const ASSUMED_WORDLIST = 250_000;
+
+/**
+ * What a word that is NOT in the small bundled list is assumed to cost. A real
+ * cracking word list holds hundreds of thousands of words, ordered by how
+ * common they are, and short words sit near the front. The rank is unknown
+ * here, so it is estimated from length: about 4 thousand for a four letter
+ * word, doubling per letter, capped at the size of the assumed list. This is
+ * deliberately on the generous side for the attacker.
+ */
+export function assumedWordRank(length: number): number {
+  return Math.min(ASSUMED_WORDLIST, 2000 * 2 ** Math.max(length - 3, 0), 26 ** length);
+}
+
+/**
+ * Runs of letters that read as words but are not in the bundled list. Without
+ * this, "correct" would be costed as seven random characters, which is how a
+ * two word passphrase used to score as very strong.
+ */
+function wordMatches(password: string): PatternMatch[] {
+  const out: PatternMatch[] = [];
+  const re = /[A-Za-z]{4,}/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(password)) !== null) {
+    const run = m[0];
+    // Every stretch of the run is a candidate, not just the whole of it, so
+    // words written without spaces ("quickbrownfox") are still found. The
+    // search in analyze() picks whichever split is cheapest.
+    for (let a = 0; a + MIN_WORD <= run.length; a++) {
+      const longest = Math.min(MAX_WORD, run.length - a);
+      for (let length = MIN_WORD; length <= longest; length++) {
+        const token = run.slice(a, a + length);
+        // A short stretch has few letter pairs, so it has to clear a higher
+        // bar: otherwise random letters would keep passing by chance.
+        const bar = length <= 5 ? 0.75 : 0.6;
+        if (!looksLikeWord(token, bar)) continue;
+        const rank = assumedWordRank(length);
+        out.push({
+          i: m.index + a,
+          j: m.index + a + length,
+          token,
+          kind: "word",
+          guesses: rank * capitalizationFactor(token),
+          detail: `"${token}" is built from letter pairs typical of English words. It is not in the small bundled list, so it is costed like a word from a large cracking list (about ${rank.toLocaleString("en-US")} guesses) rather than as random letters.`,
+        });
       }
     }
   }
@@ -356,6 +453,7 @@ function dateMatches(password: string): PatternMatch[] {
 export function findMatches(password: string): PatternMatch[] {
   return [
     ...dictionaryMatches(password),
+    ...wordMatches(password),
     ...sequenceMatches(password),
     ...repeatMatches(password),
     ...keyboardMatches(password),
@@ -375,6 +473,9 @@ export function findMatches(password: string): PatternMatch[] {
  * the actual cost of the pieces.
  */
 const SPLIT_PENALTY = 10_000;
+
+/** log2 of the dozen or so separators an attacker tries between words. */
+const SEPARATOR_BITS = Math.log2(12);
 
 /** log2(x + y) from log2(x) and log2(y), without ever building x or y. */
 function log2Sum(a: number, b: number): number {
@@ -413,6 +514,8 @@ export interface Analysis {
   sequence: PatternMatch[];
   /** Segments of the password that no pattern explained. */
   bruteforceSegments: string[];
+  /** Tokens that appear more than once, which cost almost nothing the second time. */
+  repeatedTokens: string[];
 }
 
 /**
@@ -478,6 +581,7 @@ export function analyze(password: string): Analysis {
   }
 
   const pieces: Piece[] = [];
+  const costs: number[] = [];
   let at = n;
   let count = bestCount;
   while (at > 0 && count > 0) {
@@ -485,8 +589,53 @@ export function analyze(password: string): Analysis {
     /* c8 ignore next */
     if (!step) break;
     pieces.unshift({ token: password.slice(step.from, at), match: step.match });
+    costs.unshift(step.cost);
     at = step.from;
     count--;
+  }
+
+  /*
+   * Second pass over the chosen cover, for two things the per-piece costs
+   * cannot see. Both only ever lower the estimate.
+   *
+   * A separator: one space or symbol standing between two pieces is a
+   * convention, not a random character. An attacker tries about a dozen of
+   * them, and reusing the same one again is free.
+   *
+   * A repeat: a piece that already appeared earlier ("iloveyou iloveyou")
+   * costs one bit the second time, the choice of whether to repeat at all.
+   */
+  const repeatedTokens: string[] = [];
+  const seenTokens = new Set<string>();
+  const seenSeparators = new Set<string>();
+  let adjusted = 0;
+  let content = 0;
+  pieces.forEach((piece, index) => {
+    let cost = costs[index]!;
+    const isSeparator =
+      piece.match === null &&
+      piece.token.length === 1 &&
+      /[^A-Za-z0-9]/.test(piece.token) &&
+      index > 0 &&
+      index < pieces.length - 1;
+    if (isSeparator) {
+      cost = Math.min(cost, seenSeparators.has(piece.token) ? 0 : SEPARATOR_BITS);
+      seenSeparators.add(piece.token);
+    } else {
+      content++;
+      const key = piece.token.toLowerCase();
+      if (piece.token.length >= 3 && seenTokens.has(key)) {
+        cost = Math.min(cost, 1);
+        if (!repeatedTokens.includes(piece.token)) repeatedTokens.push(piece.token);
+      }
+      seenTokens.add(key);
+    }
+    adjusted += cost;
+  });
+  if (pieces.length > 0) {
+    const ordered = adjusted + logFactorial(content);
+    const total = content <= 1 ? ordered : log2Sum(ordered, (content - 1) * splitBits);
+    if (total < bestBits) bestBits = total;
   }
 
   return {
@@ -495,6 +644,7 @@ export function analyze(password: string): Analysis {
     pieces,
     sequence: pieces.map((p) => p.match).filter((m): m is PatternMatch => m !== null),
     bruteforceSegments: pieces.filter((p) => p.match === null).map((p) => p.token),
+    repeatedTokens,
   };
 }
 
@@ -590,7 +740,24 @@ export interface Score {
   rationale: string;
 }
 
-/** zxcvbn's five bands, which map onto how a password actually fails. */
+/**
+ * Five bands, set by what attack the password survives. The model is an
+ * attacker who holds the stolen hash and guesses offline, because that is the
+ * attack a password actually has to outlast once a site is breached.
+ *
+ *   below 1e3   on every list of common passwords
+ *   below 1e6   gone in under a second offline, and guessable online
+ *   below 1e10  safe from online guessing only: a fast hash falls in about a
+ *               second on one GPU, a bcrypt or argon2 hash in under two weeks
+ *   below 1e15  safe behind a slow hash for thousands of years, but a fast
+ *               hash such as SHA-256 falls to a single GPU in about a day
+ *   1e15 and up roughly 50 bits: a single GPU needs more than a day even on a
+ *               fast hash, and a slow hash is out of reach
+ *
+ * The top band used to start at 1e10, which let a two word passphrase score
+ * 4 of 4. zxcvbn's own cutoffs stop at 1e10 because it targets slow hashes;
+ * this tool reports fast hash times too, so the bar is higher.
+ */
 export function scoreFor(guesses: number): Score {
   if (guesses < 1e3)
     return {
@@ -606,25 +773,25 @@ export function scoreFor(guesses: number): Score {
       rationale:
         "Under a million guesses. Any attacker with a stolen hash file cracks this in well under a second.",
     };
-  if (guesses < 1e8)
+  if (guesses < 1e10)
     return {
       value: 2,
       label: "fair",
       rationale:
-        "Under a hundred million guesses. Good enough against an online login form that rate limits, and not good enough if the hash ever leaks.",
+        "Under ten billion guesses. Good enough against an online login form that rate limits, and not good enough if the hash ever leaks: one GPU gets through a fast hash in about a second.",
     };
-  if (guesses < 1e10)
+  if (guesses < 1e15)
     return {
       value: 3,
       label: "strong",
       rationale:
-        "Under ten billion guesses. This holds up against everyday attacks, but a determined offline attack on a fast hash still gets there.",
+        "Under a quadrillion guesses. This holds for a very long time behind a slow hash such as bcrypt or argon2, but a single GPU working on a fast hash still gets there in about a day.",
     };
   return {
     value: 4,
     label: "very strong",
     rationale:
-      "More than ten billion guesses. Even an offline attack on a fast hash has to work for this one.",
+      "More than a quadrillion guesses, about 50 bits. Even an offline attack on a fast hash needs more than a day per GPU, and a slow hash is out of reach.",
   };
 }
 
@@ -639,6 +806,14 @@ function suggestions(password: string, analysis: Analysis, score: Score): string
   if (kinds.has("dictionary") || kinds.has("leet") || kinds.has("reversed"))
     out.push(
       "Drop the recognizable word. Swapping letters for digits does not hide it: cracking tools apply the same substitutions.",
+    );
+  if (kinds.has("word") && score.value < 4)
+    out.push(
+      "Ordinary words are cheap to guess one at a time. A passphrase needs four or more of them, chosen at random, not a phrase that means something.",
+    );
+  if (analysis.repeatedTokens.length > 0)
+    out.push(
+      "Do not repeat a word or chunk. Saying it twice doubles the length and adds almost no work for an attacker.",
     );
   if (kinds.has("keyboard"))
     out.push(
@@ -726,6 +901,11 @@ export function run(input: string, opts: PasswordStrengthOpts): PasswordStrength
 
   if (boolOption(opts.showPatterns, true)) {
     const findings = analysis.sequence.map((m) => `${m.token}: ${m.detail}`);
+    for (const token of analysis.repeatedTokens) {
+      findings.push(
+        `${token}: appears more than once, so the later copies add almost nothing for an attacker.`,
+      );
+    }
     result.Findings =
       findings.length > 0
         ? findings.join("\n")
@@ -733,7 +913,9 @@ export function run(input: string, opts: PasswordStrengthOpts): PasswordStrength
     result["How it is guessed"] = analysis.pieces
       .map((p) =>
         p.match
-          ? `"${p.token}" as a ${p.match.kind} pattern`
+          ? p.match.kind === "word"
+            ? `"${p.token}" as word-like letters from a large list`
+            : `"${p.token}" as a ${p.match.kind} pattern`
           : `"${p.token}" character by character`,
       )
       .join(", then ");

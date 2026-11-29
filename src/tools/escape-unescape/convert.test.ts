@@ -14,6 +14,7 @@ import {
   normalizeBase64,
   normalizeHex,
   sniffBytes,
+  stripJsonQuotes,
 } from "./convert";
 
 const bytes = (...values: number[]) => new Uint8Array(values);
@@ -227,6 +228,26 @@ describe("locateDecodeError", () => {
     expect(locateDecodeError("json", "a\\u12")).toMatchObject({ index: 1 });
     expect(locateDecodeError("json", "tail\\")).toMatchObject({ index: 4 });
     expect(locateDecodeError("json", "line\nbreak")).toMatchObject({ index: 4 });
+  });
+});
+
+describe("pasted JSON string literals", () => {
+  it("drops one pair of surrounding quotes before decoding", () => {
+    expect(decodeText("json", '"a\\nb"')).toBe("a\nb");
+    expect(decodeText("json", ' "say \\"hi\\"" ')).toBe('say "hi"');
+    expect(decodeText("json", "plain\\ttab")).toBe("plain\ttab");
+  });
+
+  it("does not treat an escaped closing quote as a wrapper", () => {
+    expect(stripJsonQuotes('"a\\"')).toEqual({ text: '"a\\"', offset: 0 });
+    expect(stripJsonQuotes('"a\\\\"')).toEqual({ text: "a\\\\", offset: 1 });
+    expect(stripJsonQuotes('"')).toEqual({ text: '"', offset: 0 });
+  });
+
+  it("reports the real problem inside the quotes, at its pasted position", () => {
+    const loc = locateDecodeError("json", '"abc\\qdef"');
+    expect(loc).toMatchObject({ index: 4, column: 5, length: 2 });
+    expect(loc!.reason).toContain("\\q");
   });
 });
 

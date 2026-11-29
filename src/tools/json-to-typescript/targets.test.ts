@@ -112,3 +112,26 @@ describe("jsonErrorPosition", () => {
     expect(at?.line).toBe(2);
   });
 });
+
+describe("Kotlin keyword property names", () => {
+  it("backticks hard keywords so the class compiles", () => {
+    const out = run('{"class":"a","val":1,"fun":true,"object":{"in":1},"when":[{"x":1}],"ok":1}', {
+      target: "kotlin",
+    });
+    expect(out).toContain("val `class`: String");
+    expect(out).toContain("val `val`: Int");
+    expect(out).toContain("val `fun`: Boolean");
+    expect(out).toContain("val `object`:");
+    expect(out).toContain("val `in`: Int");
+    expect(out).toContain("val `when`:");
+    expect(out).toContain("val ok: Int");
+    expect(out).not.toContain("@SerialName");
+  });
+});
+
+describe("Zod integers outside the safe range", () => {
+  it("drops .int() for a value the check would reject", () => {
+    expect(run('{"big": 12345678901234567890}', { target: "zod" })).toContain("big: z.number(),");
+    expect(run('{"n": 5}', { target: "zod" })).toContain("n: z.number().int(),");
+  });
+});

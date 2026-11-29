@@ -752,4 +752,339 @@ export function run(input: string, opts: EmailHeaderOpts): string {
     .join("\n\n");
 }
 
+/* ------------------------------------------------------------------ *
+ * Structured view (for the page's panel; run() above stays the text report)
+ * ------------------------------------------------------------------ */
+
+export type AuthTone = "pass" | "fail" | "neutral";
+
+export interface AuthView {
+  /** "spf", "dkim", "dmarc", "arc" or whatever method the server recorded. */
+  method: string;
+  /** The recorded result word, lowercased ("pass", "softfail", "none"...). */
+  result: string;
+  tone: AuthTone;
+  /** The domain the verdict is about, when the header names one. */
+  domain?: string;
+  /**
+   * Whether that domain lines up with the From domain (relaxed: same
+   * registrable-looking suffix). Null when either side is missing or the
+   * method has no alignment concept.
+   */
+  aligned: boolean | null;
+  /** Remaining properties, reason and comment, joined for display. */
+  detail: string;
+  /** One plain sentence on what this verdict means. */
+  explanation: string;
+  /** True for entries read from ARC-Authentication-Results. */
+  fromArc: boolean;
+}
+
+export interface HopView {
+  /** 1 for the oldest hop. */
+  index: number;
+  from?: string;
+  fromComment?: string;
+  by?: string;
+  protocol?: string;
+  id?: string;
+  /** ISO timestamp, when one could be parsed. */
+  iso?: string;
+  /** Gap since the previous dated hop, in ms. Undefined for the first hop. */
+  delayMs?: number;
+  /** Human form of delayMs ("4s", "1m 4s"). */
+  delayText: string;
+  /** Size of a backwards clock step that was clamped to zero, in ms. */
+  backwardsMs: number;
+  slowest: boolean;
+  /** delayMs as a 0..1 share of the longest delay, for a bar. */
+  share: number;
+  raw: string;
+}
+
+export interface HeaderFlag {
+  tone: "warning" | "info";
+  text: string;
+}
+
+export interface HeaderAnalysis {
+  fields: { label: string; value: string }[];
+  flags: HeaderFlag[];
+  fromDomain?: string;
+  auth: AuthView[];
+  /** authserv-ids that recorded the verdicts. */
+  authServers: string[];
+  /** The standing caveat that verdicts are read, not re-verified. */
+  authNote: string;
+  hasAuthResults: boolean;
+  dkimSignatures: { domain?: string; selector?: string; algorithm?: string }[];
+  hops: HopView[];
+  totalTransitMs: number | null;
+  totalTransitText: string;
+  originHost?: string;
+  originIp?: string;
+  extras: { label: string; value: string }[];
+  headers: { name: string; value: string }[];
+}
+
+/** Last two labels of a host name: a rough stand-in for the organizational domain. */
+function looseOrgDomain(domain: string): string {
+  const labels = domain.toLowerCase().replace(/\.$/, "").split(".");
+  return labels.slice(-2).join(".");
+}
+
+function authTone(result: string): AuthTone {
+  if (result === "pass" || result === "bestguesspass") return "pass";
+  if (result === "fail" || result === "softfail" || result === "permerror" || result === "hardfail")
+    return "fail";
+  return "neutral";
+}
+
+function explainAuth(method: string, result: string, aligned: boolean | null): string {
+  const tail =
+    aligned === true
+      ? " The domain lines up with the From address."
+      : aligned === false
+        ? " The domain is not the From domain, so this pass does not vouch for the visible sender."
+        : "";
+  if (method === "spf") {
+    if (result === "pass")
+      return `The sending server is on the allow list published by the envelope sender's domain.${tail}`;
+    if (result === "softfail")
+      return "The sending server is not on the domain's allow list, and the domain asks receivers to treat that with suspicion.";
+    if (result === "fail")
+      return "The sending server is not allowed to send for the envelope sender's domain.";
+    if (result === "none") return "The envelope sender's domain publishes no SPF record.";
+    return "The receiver could not reach a definite SPF verdict.";
+  }
+  if (method === "dkim") {
+    if (result === "pass")
+      return `A cryptographic signature from this domain checked out, so the signed parts were not altered in transit.${tail}`;
+    if (result === "fail")
+      return "A signature was present but did not verify. The message was altered after signing, or the signature is forged or stale.";
+    if (result === "none") return "The message carried no DKIM signature.";
+    return "The receiver could not reach a definite DKIM verdict.";
+  }
+  if (method === "dmarc") {
+    if (result === "pass")
+      return "SPF or DKIM passed for a domain that lines up with the From address. This is the check that ties the other two to the visible sender.";
+    if (result === "fail")
+      return "Neither SPF nor DKIM passed for a domain that lines up with the From address. The visible sender is not vouched for.";
+    if (result === "none") return "The From domain publishes no DMARC policy.";
+    return "The receiver could not reach a definite DMARC verdict.";
+  }
+  if (method === "arc") {
+    if (result === "pass")
+      return "A forwarder's sealed record of the earlier checks verified. Useful when a mailing list or forwarder broke SPF or DKIM.";
+    if (result === "fail") return "The chain of forwarder seals did not verify.";
+    return "No usable ARC chain was recorded.";
+  }
+  return "A verdict from a method this tool does not interpret further.";
+}
+
+function toAuthView(entry: AuthEntry, fromDomain: string | undefined, fromArc: boolean): AuthView {
+  const props = entry.props;
+  let domain: string | undefined;
+  if (entry.method === "spf") {
+    domain = addressDomain(props["smtp.mailfrom"]) ?? props["smtp.mailfrom"] ?? props["smtp.helo"];
+  } else if (entry.method === "dkim") {
+    domain = props["header.d"] ?? addressDomain(props["header.i"]);
+  } else if (entry.method === "dmarc") {
+    domain = props["header.from"];
+  } else if (entry.method === "arc") {
+    domain = props["header.d"] ?? props["header.oldest-pass"];
+  }
+  domain = domain ? domain.toLowerCase().replace(/^@/, "") : undefined;
+
+  let aligned: boolean | null = null;
+  if ((entry.method === "spf" || entry.method === "dkim") && domain && fromDomain) {
+    aligned = looseOrgDomain(domain) === looseOrgDomain(fromDomain);
+  }
+
+  const details: string[] = [];
+  for (const [key, value] of Object.entries(props)) details.push(`${key}=${value}`);
+  if (entry.reason) details.push(`reason: ${entry.reason}`);
+  if (entry.comment) details.push(`(${entry.comment})`);
+
+  return {
+    method: entry.method,
+    result: entry.result,
+    tone: authTone(entry.result),
+    domain,
+    aligned,
+    detail: details.join(", "),
+    explanation: explainAuth(entry.method, entry.result, aligned),
+    fromArc,
+  };
+}
+
+/**
+ * Parses a header block into the pieces a page can lay out: key fields, flags
+ * worth a second look, recorded authentication verdicts, and the Received
+ * path oldest first. Throws the same ToolErrors as run() for empty input or
+ * text with no header lines.
+ */
+export function analyzeHeaders(input: string): HeaderAnalysis {
+  const raw = input ?? "";
+  if (!raw.trim())
+    throw new ToolError(
+      "empty-input",
+      "Paste the raw email headers to analyze.",
+      'In Gmail open the message menu and choose "Show original"; in Outlook open Properties and copy the internet headers. A whole .eml file works too.',
+    );
+  const headers = parseHeaders(raw);
+  if (headers.length === 0)
+    throw new ToolError(
+      "no-headers",
+      "No email headers were found in that input.",
+      'Header lines look like "Received: from ..." or "Subject: ...", one field per line. Make sure you pasted the header block and not just the message body.',
+    );
+
+  const fields: { label: string; value: string }[] = [];
+  for (const [label, name] of [
+    ["From", "from"],
+    ["To", "to"],
+    ["Cc", "cc"],
+    ["Subject", "subject"],
+    ["Date", "date"],
+    ["Message-ID", "message-id"],
+    ["Reply-To", "reply-to"],
+    ["Return-Path", "return-path"],
+  ] as const) {
+    const value = first(headers, name);
+    if (value) fields.push({ label, value });
+  }
+
+  const fromDomain = addressDomain(first(headers, "from"));
+  const replyDomain = addressDomain(first(headers, "reply-to"));
+  const returnDomain = addressDomain(first(headers, "return-path"));
+  const flags: HeaderFlag[] = [];
+  if (fromDomain && replyDomain && replyDomain !== fromDomain) {
+    flags.push({
+      tone: "warning",
+      text: `Reply-To (${replyDomain}) is not the From domain (${fromDomain}). Replies go to ${replyDomain}. That is the shape of a reply-address swap, and also of an ordinary support alias.`,
+    });
+  }
+  if (fromDomain && returnDomain && returnDomain !== fromDomain) {
+    flags.push({
+      tone: "info",
+      text: `Return-Path (${returnDomain}) is not the From domain (${fromDomain}). That is normal for mailing lists, ticketing systems and bulk senders; read it together with the SPF and DMARC results.`,
+    });
+  }
+  if (first(headers, "return-path") !== undefined && !returnDomain) {
+    flags.push({
+      tone: "info",
+      text: "Return-Path is the null sender, which bounce messages and some automated reports use.",
+    });
+  }
+
+  const authValues = all(headers, "authentication-results");
+  const parsed = parseAuthResults(authValues);
+  const arcParsed = parseAuthResults(all(headers, "arc-authentication-results"));
+  const auth: AuthView[] = parsed.entries.map((e) => toAuthView(e, fromDomain, false));
+  // ARC copies are only worth showing when the live header recorded nothing.
+  if (auth.length === 0) {
+    auth.push(...arcParsed.entries.map((e) => toAuthView(e, fromDomain, true)));
+  }
+  const order = ["spf", "dkim", "dmarc", "arc"];
+  auth.sort((a, b) => {
+    const ia = order.indexOf(a.method);
+    const ib = order.indexOf(b.method);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  const dmarc = auth.find((a) => a.method === "dmarc");
+  if (dmarc && dmarc.tone === "fail") {
+    flags.unshift({
+      tone: "warning",
+      text: "DMARC failed, so nothing ties this message to the domain in the From line. Treat the visible sender as unverified.",
+    });
+  }
+
+  const dkimSignatures = all(headers, "dkim-signature").map((value) => {
+    const tags = parseDkimSignature(value);
+    return { domain: tags.d, selector: tags.s, algorithm: tags.a };
+  });
+
+  const received = all(headers, "received");
+  const hopsRaw = received.map(parseReceived).reverse();
+  const delays: (number | undefined)[] = [];
+  const backwards: number[] = [];
+  let lastDate: Date | undefined;
+  for (const hop of hopsRaw) {
+    backwards.push(0);
+    if (!hop.date || !lastDate) {
+      delays.push(undefined);
+      if (hop.date) lastDate = hop.date;
+      continue;
+    }
+    const delta = hop.date.getTime() - lastDate.getTime();
+    delays.push(Math.max(0, delta));
+    if (delta < 0) backwards[backwards.length - 1] = -delta;
+    lastDate = hop.date;
+  }
+  const measured = delays.filter((d): d is number => d !== undefined);
+  const maxDelay = measured.length ? Math.max(...measured) : 0;
+  const slowest = maxDelay > 0 ? delays.indexOf(maxDelay) : -1;
+  const hops: HopView[] = hopsRaw.map((hop, i) => ({
+    index: i + 1,
+    from: hop.from,
+    fromComment: hop.fromComment,
+    by: hop.by,
+    protocol: hop.withProto,
+    id: hop.id,
+    iso: hop.date ? hop.date.toISOString() : undefined,
+    delayMs: delays[i],
+    delayText: !hop.date
+      ? "no timestamp"
+      : delays[i] === undefined
+        ? "start"
+        : formatDelay(delays[i]!),
+    backwardsMs: backwards[i],
+    slowest: i === slowest,
+    share: delays[i] !== undefined && maxDelay > 0 ? delays[i]! / maxDelay : 0,
+    raw: hop.raw,
+  }));
+  const dated = hopsRaw.filter((h) => h.date);
+  const totalTransitMs =
+    dated.length >= 2
+      ? Math.max(0, dated[dated.length - 1].date!.getTime() - dated[0].date!.getTime())
+      : null;
+
+  const extras: { label: string; value: string }[] = [];
+  for (const [label, name] of [
+    ["X-Mailer", "x-mailer"],
+    ["User-Agent", "user-agent"],
+    ["List-Unsubscribe", "list-unsubscribe"],
+    ["List-Id", "list-id"],
+    ["X-Spam-Status", "x-spam-status"],
+    ["X-Spam-Score", "x-spam-score"],
+    ["X-Originating-IP", "x-originating-ip"],
+  ] as const) {
+    const value = first(headers, name);
+    if (value) extras.push({ label, value });
+  }
+
+  const originIp =
+    hopsRaw[0]?.fromComment?.match(/\[([0-9A-Fa-f.:]+)\]/)?.[1] ??
+    first(headers, "x-originating-ip")?.replace(/[[\]\s]/g, "");
+
+  return {
+    fields,
+    flags,
+    fromDomain,
+    auth,
+    authServers: parsed.servers,
+    authNote: AUTH_HONESTY_NOTE.replace(/^Note: /, ""),
+    hasAuthResults: authValues.length > 0,
+    dkimSignatures,
+    hops,
+    totalTransitMs,
+    totalTransitText: totalTransitMs === null ? "" : formatDelay(totalTransitMs),
+    originHost: hopsRaw[0]?.from,
+    originIp: originIp || undefined,
+    extras,
+    headers: headers.map((h) => ({ name: h.name, value: h.value })),
+  };
+}
+
 export default { run } satisfies ToolLogic<string, string, EmailHeaderOpts>;

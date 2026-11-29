@@ -16,6 +16,13 @@ export interface SystemdUnitOpts {
   hardening: boolean;
   timer: boolean;
   onCalendar: string;
+  /**
+   * Optional comma separated list of hardening directives ("NoNewPrivileges=true,
+   * PrivateTmp=true"). When present it replaces the fixed block the `hardening`
+   * switch writes, so a form can offer each directive on its own. The API and
+   * the generic options never set it.
+   */
+  hardeningList?: string;
   [key: string]: unknown;
 }
 
@@ -25,7 +32,7 @@ export interface SystemdUnitOpts {
  * read-only, which is why the generator adds a comment pointing at
  * ReadWritePaths= for apps that write outside /var/lib/<service>.
  */
-const HARDENING_LINES = [
+export const HARDENING_LINES = [
   "NoNewPrivileges=true",
   "ProtectSystem=strict",
   "ProtectHome=true",
@@ -140,11 +147,22 @@ export function buildUnit(opts: SystemdUnitOpts): string {
   if (execStop) serviceLines.push(`ExecStop=${execStop}`);
   serviceLines.push(`Restart=${restart}`);
   serviceLines.push(`RestartSec=${restartSec}`);
-  if (opts.hardening) {
-    serviceLines.push(
-      "# Hardening: ProtectSystem=strict may need ReadWritePaths= for apps that write outside /var.",
-    );
-    serviceLines.push(...HARDENING_LINES);
+  const picked =
+    typeof opts.hardeningList === "string"
+      ? opts.hardeningList
+          .split(",")
+          .map((line) => line.trim())
+          .filter((line) => /^[A-Za-z]+=\S+$/.test(line))
+      : opts.hardening
+        ? HARDENING_LINES
+        : [];
+  if (picked.length) {
+    if (picked.some((line) => line.startsWith("ProtectSystem=strict"))) {
+      serviceLines.push(
+        "# Hardening: ProtectSystem=strict may need ReadWritePaths= for apps that write outside /var.",
+      );
+    }
+    serviceLines.push(...picked);
   }
 
   const installLines = ["[Install]", `WantedBy=${wantedBy}`];

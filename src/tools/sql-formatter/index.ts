@@ -45,8 +45,13 @@ const WORD = /[A-Za-z0-9_$@#]/;
  * neighbors are punctuation. String literals, quoted identifiers, and
  * dollar-quoted bodies are copied through untouched, so nothing inside quotes
  * is ever altered. Statements stay separated by their own semicolons.
+ *
+ * MySQL and MariaDB also start a line comment with "#". Those are stripped for
+ * those two dialects only: elsewhere "#" is part of a name (a T-SQL temp table)
+ * or an operator (PostgreSQL), and treating it as a comment would eat code.
  */
-export function minifySql(sql: string): string {
+export function minifySql(sql: string, dialect = "sql"): string {
+  const hashComments = dialect === "mysql" || dialect === "mariadb";
   const out: string[] = [];
   let pendingSpace = false;
   let last = "";
@@ -64,7 +69,7 @@ export function minifySql(sql: string): string {
     const ch = sql[i]!;
     const next = sql[i + 1] ?? "";
 
-    if (ch === "-" && next === "-") {
+    if ((ch === "-" && next === "-") || (hashComments && ch === "#")) {
       const end = sql.indexOf("\n", i);
       i = end === -1 ? n : end;
       pendingSpace = true;
@@ -169,13 +174,92 @@ function needsSpace(last: string, next: string): boolean {
   return false;
 }
 
+/**
+ * Word operators that some sql-formatter dialects (MySQL, MariaDB) classify as
+ * operators rather than keywords, so `keywordCase` skips them and a query comes
+ * out as "WHERE b is null AND c like 'x'". None of them can be a bare
+ * identifier, so recasing them outside quotes and comments is safe.
+ */
+const OPERATOR_WORDS = new Set(["is", "null", "like", "not", "rlike", "regexp"]);
+
+/** Applies the keyword case to OPERATOR_WORDS, skipping strings, quoted names, and comments. */
+export function recaseOperatorWords(sql: string, keywordCase: "upper" | "lower"): string {
+  let out = "";
+  let i = 0;
+  const n = sql.length;
+  while (i < n) {
+    const ch = sql[i]!;
+    if (ch === "'" || ch === '"' || ch === "`") {
+      let j = i + 1;
+      while (j < n) {
+        if (sql[j] === "\\" && j + 1 < n) {
+          j += 2;
+          continue;
+        }
+        if (sql[j] === ch) {
+          if (sql[j + 1] === ch) {
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        j += 1;
+      }
+      out += sql.slice(i, j + 1);
+      i = j + 1;
+      continue;
+    }
+    if ((ch === "-" && sql[i + 1] === "-") || ch === "#") {
+      const end = sql.indexOf("\n", i);
+      const stop = end === -1 ? n : end;
+      out += sql.slice(i, stop);
+      i = stop;
+      continue;
+    }
+    if (ch === "/" && sql[i + 1] === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      const stop = end === -1 ? n : end + 2;
+      out += sql.slice(i, stop);
+      i = stop;
+      continue;
+    }
+    if (ch === "$") {
+      const tag = /^\$[A-Za-z_]*\$/.exec(sql.slice(i, i + 64));
+      const end = tag ? sql.indexOf(tag[0], i + tag[0].length) : -1;
+      if (tag && end !== -1) {
+        out += sql.slice(i, end + tag[0].length);
+        i = end + tag[0].length;
+        continue;
+      }
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i + 1;
+      while (j < n && WORD.test(sql[j]!)) j += 1;
+      const word = sql.slice(i, j);
+      // A name after a dot (t.like) or before a paren is not the operator.
+      const qualified = out.endsWith(".") || sql[j] === ".";
+      out +=
+        !qualified && OPERATOR_WORDS.has(word.toLowerCase())
+          ? keywordCase === "upper"
+            ? word.toUpperCase()
+            : word.toLowerCase()
+          : word;
+      i = j;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 export function run(input: string, opts: SqlFormatOpts): string {
   const raw = input ?? "";
   if (!raw.trim()) {
     throw new ToolError("empty-input", "Enter a SQL query to format.");
   }
 
-  if (opts.mode === "minify") return minifySql(raw);
+  if (opts.mode === "minify") return minifySql(raw, opts.dialect || "sql");
 
   const tabWidth = Number.isFinite(opts.tabWidth) ? opts.tabWidth : 2;
   const linesBetweenQueries = Number.isFinite(opts.linesBetweenQueries)
@@ -184,14 +268,16 @@ export function run(input: string, opts: SqlFormatOpts): string {
   const width = Number(opts.expressionWidth);
   const expressionWidth = Number.isFinite(width) && width > 0 ? Math.floor(width) : 50;
 
+  const keywordCase = opts.keywordCase || "upper";
   try {
-    return format(raw, {
+    const formatted = format(raw, {
       language: (opts.dialect || "sql") as SqlLanguage,
-      keywordCase: opts.keywordCase || "upper",
+      keywordCase,
       tabWidth,
       linesBetweenQueries,
       expressionWidth,
     });
+    return keywordCase === "preserve" ? formatted : recaseOperatorWords(formatted, keywordCase);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     throw new ToolError(

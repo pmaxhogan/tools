@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Download, RefreshCw } from "lucide-vue-next";
 import { ToolError, type ToolMeta } from "@/tools/types";
 import { countText, run } from "@/tools/lorem-ipsum-generator/index";
@@ -119,6 +119,12 @@ function commitCount(event: Event): void {
   el.value = String(count.value);
 }
 
+/** Follows typing while the box holds a usable count; blur or Enter tidies the box. */
+function liveCount(event: Event): void {
+  const n = Number((event.target as HTMLInputElement).value);
+  if (Number.isInteger(n) && n >= 1 && n <= (UNIT_MAX[units.value] ?? 2000)) count.value = n;
+}
+
 function download(): void {
   const ext = isHtml.value ? "html" : format.value === "markdown" ? "md" : "txt";
   downloadText(result.value.text, `lorem-ipsum.${ext}`, isHtml.value ? "text/html" : "text/plain");
@@ -150,14 +156,20 @@ function loadFragment(): void {
 
 let debounce: ReturnType<typeof setTimeout> | undefined;
 
+/** Set a tick after `ready`, so restoring a link never rewrites the address bar. */
+let syncReady = false;
+
 onMounted(() => {
   rollAutoSeed();
   loadFragment();
   ready.value = true;
+  void nextTick(() => {
+    syncReady = true;
+  });
 });
 
 watch([units, count, variant, startWithLorem, format, seed], () => {
-  if (!ready.value) return;
+  if (!syncReady) return;
   clearTimeout(debounce);
   debounce = setTimeout(syncFragment, 200);
 });
@@ -178,6 +190,7 @@ onBeforeUnmount(() => clearTimeout(debounce));
           :max="UNIT_MAX[units]"
           :value="count"
           class="w-28 font-mono tabular-nums"
+          @input="liveCount"
           @change="commitCount"
         />
       </div>
@@ -195,7 +208,7 @@ onBeforeUnmount(() => clearTimeout(debounce));
 
     <div class="flex flex-wrap items-end gap-x-4 gap-y-3">
       <div class="flex flex-col gap-1.5">
-        <span id="lorem-variant-label" class="text-xs text-muted-foreground">Words</span>
+        <span id="lorem-variant-label" class="text-xs text-muted-foreground">Vocabulary</span>
         <Segmented
           v-model="variant"
           :options="VARIANTS"
@@ -254,8 +267,10 @@ onBeforeUnmount(() => clearTimeout(debounce));
       </div>
       <pre
         class="max-h-[32rem] overflow-auto px-3 py-3 text-sm leading-relaxed break-words whitespace-pre-wrap"
-        :class="isHtml ? 'font-mono' : 'font-sans'"
+        :class="[isHtml ? 'font-mono' : 'font-sans', ready ? '' : 'min-h-[30rem]']"
         tabindex="0"
+        role="region"
+        aria-label="Generated text, scrollable"
         data-testid="lorem-output"
         >{{ result.text }}</pre>
     </div>

@@ -199,14 +199,46 @@ function loadLogic(): Promise<MatteLogic> {
 
 let enginePromise: Promise<Engine> | null = null;
 const engine = shallowRef<Engine | null>(null);
-/** True once a `progress_total` tick arrives, which supersedes per file ticks. */
-let sawAggregateProgress = false;
+/** Set once the counting fetch below is installed on the runtime. */
+let countingFetchInstalled = false;
 
-function onModelProgress(info: { status: string; loaded?: number; total?: number }) {
-  if (info.status === "progress_total") sawAggregateProgress = true;
-  else if (info.status !== "progress" || sawAggregateProgress) return;
-  if (typeof info.total === "number" && info.total > 0) downloadTotal.value = info.total;
-  if (typeof info.loaded === "number") downloadedBytes.value = info.loaded;
+type RuntimeFetch = (input: string | URL, init?: unknown) => Promise<Response>;
+
+/**
+ * Wraps the runtime's fetch so the weights download reports its own progress.
+ *
+ * The library's `progress_callback` is deliberately not used. Handing one to
+ * `from_pretrained` makes the library gather file sizes up front, and for a
+ * model served from this origin that probe is a second full GET of the 6.5 MB
+ * weights plus a request for a config.json that is not staged (a 404 on every
+ * visit). Counting the bytes of the one real download gives the same progress
+ * bar with a single request.
+ */
+function countingFetch(base: RuntimeFetch): RuntimeFetch {
+  return async (input, init) => {
+    const response = await base(input, init);
+    if (!String(input).includes(`/models/${MODEL_ID}/`) || !response.ok || !response.body) {
+      return response;
+    }
+    // A compressed response reports its compressed length while the stream
+    // yields decoded bytes, so only trust the header for an identity body.
+    const length = Number(response.headers.get("content-length"));
+    const encoded = response.headers.get("content-encoding");
+    downloadTotal.value = !encoded && Number.isFinite(length) && length > 0 ? length : 0;
+    let loaded = 0;
+    const counter = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        loaded += chunk.byteLength;
+        downloadedBytes.value = Math.min(loaded, downloadTotal.value || MODEL_BYTES);
+        controller.enqueue(chunk);
+      },
+    });
+    return new Response(response.body.pipeThrough(counter), {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
+  };
 }
 
 async function createEngine(): Promise<Engine> {
@@ -221,12 +253,16 @@ async function createEngine(): Promise<Engine> {
   tf.env.localModelPath = "/models/";
   if (tf.env.backends.onnx.wasm) tf.env.backends.onnx.wasm.wasmPaths = "/models/ort/";
 
+  if (!countingFetchInstalled && typeof tf.env.fetch === "function") {
+    tf.env.fetch = countingFetch(tf.env.fetch as RuntimeFetch) as typeof tf.env.fetch;
+    countingFetchInstalled = true;
+  }
+
   const model = await tf.AutoModel.from_pretrained(MODEL_ID, {
     // The staged copy is the weights only, so the config is supplied inline.
     config: { model_type: "modnet" } as never,
     dtype: "q8",
     device: "wasm",
-    progress_callback: onModelProgress,
   });
 
   const callable = model as unknown as (
