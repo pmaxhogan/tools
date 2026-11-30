@@ -53,6 +53,8 @@ interface LoadedFile {
   pageCount: number;
   thumbUrl: string | null;
   error: { message: string; fix?: string } | null;
+  /** Came in as a TIFF: `bytes` is the PDF it was turned into on load. */
+  fromTiff: boolean;
 }
 
 interface ResultFile {
@@ -262,8 +264,9 @@ const rotateCheck = computed(() =>
 /* ---------------------------------------------------------------- */
 
 function baseName(name: string): string {
-  const dot = name.toLowerCase().lastIndexOf(".pdf");
-  return (dot > 0 ? name.slice(0, dot) : name) || "document";
+  // A TIFF keeps its own name in the list, so its extension comes off too:
+  // scan.tif becomes scan.pdf and scan-rotated.pdf, not scan.tif-rotated.pdf.
+  return name.replace(/\.(pdf|tiff?)$/i, "") || "document";
 }
 
 function toToolError(e: unknown): { message: string; fix?: string } {
@@ -420,10 +423,18 @@ async function addFiles(list: File[]) {
         pageCount: 0,
         thumbUrl: null,
         error: null,
+        fromTiff: lib.isTiff(bytes),
       };
       nextId += 1;
       try {
-        const info = await lib.getPdfInfo(bytes);
+        // A TIFF becomes a PDF here, one page per frame, and from then on is
+        // a document like any other: every operation reads `entry.bytes`.
+        if (entry.fromTiff) {
+          busyLabel.value = `Converting ${entry.name} to PDF`;
+          entry.bytes = await lib.tiffToPdf(bytes);
+          busyLabel.value = "Reading files";
+        }
+        const info = await lib.getPdfInfo(entry.bytes);
         entry.pageCount = info.pageCount;
       } catch (e) {
         entry.error = toToolError(e);
@@ -454,23 +465,34 @@ async function loadSample() {
   }
 }
 
-function pdfsFrom(list: readonly File[] | null | undefined): File[] {
+/**
+ * The files this panel can open: PDFs, and TIFFs, which are converted on the
+ * way in. Chosen by name as well as type because browsers frequently report
+ * no type at all for a .tif file.
+ */
+function documentsFrom(list: readonly File[] | null | undefined): File[] {
   if (!list) return [];
   return [...list].filter(
-    (f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf"),
+    (f) =>
+      f.type === "application/pdf" || f.type === "image/tiff" || /\.(pdf|tiff?)$/i.test(f.name),
   );
 }
 
 function onFiles(list: File[]) {
-  const picked = pdfsFrom(list);
+  const picked = documentsFrom(list);
   if (picked.length === 0) {
     error.value = {
-      message: "Nothing in that drop was a PDF file.",
-      fix: "Drop files whose names end in .pdf. This toolbox only edits PDFs.",
+      message: "Nothing in that drop was a PDF or a TIFF file.",
+      fix: "Drop files whose names end in .pdf, .tif or .tiff. Other pictures, such as PNG or JPEG, have to be turned into a PDF first.",
     };
     return;
   }
   void addFiles(picked);
+}
+
+/** Save a converted TIFF as the PDF it became, with nothing else done to it. */
+function saveConverted(file: LoadedFile) {
+  downloadBlob(toPdfBlob(file.bytes), `${baseName(file.name)}.pdf`);
 }
 
 function removeFile(id: number) {
@@ -1198,15 +1220,15 @@ onUnmounted(() => {
     <FileDrop
       bare
       multiple
-      accept="application/pdf,.pdf"
-      label="PDF files"
-      hint="Drop one or more PDF files here, or click to choose them"
+      accept="application/pdf,.pdf,image/tiff,.tif,.tiff"
+      label="PDF or TIFF files"
+      hint="Drop one or more PDF or TIFF files here, or click to choose them"
       @files="onFiles"
     >
       <template #default="{ open }">
         <div class="flex items-center justify-between px-3 pt-2">
           <span class="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase">
-            PDF files
+            PDF or TIFF files
           </span>
           <div class="flex items-center gap-1">
             <Button v-if="files.length" variant="ghost" size="sm" @click="clearAll"> Clear </Button>
@@ -1224,9 +1246,10 @@ onUnmounted(() => {
         </div>
 
         <p v-if="!files.length" class="px-3 pt-1 pb-4 text-sm text-muted-foreground">
-          Drop one or more PDF files here, or click to choose them. Merging uses the order of this
-          list, and every other operation works on the file you select. Everything runs in this tab:
-          your files and inputs never leave your device.
+          Drop one or more PDF files here, or click to choose them. A TIFF scan (.tif or .tiff)
+          works too: it is converted to a PDF as it loads, one page per frame, ready to save or
+          edit. Merging uses the order of this list, and every other operation works on the file you
+          select. Everything runs in this tab: your files and inputs never leave your device.
         </p>
 
         <ul v-else class="divide-y divide-border/60">
@@ -1264,13 +1287,23 @@ onUnmounted(() => {
                 <template v-if="file.error">Could not be read</template>
                 <template v-else>
                   {{ file.pageCount }} {{ file.pageCount === 1 ? "page" : "pages" }},
-                  {{ formatBytes(file.size) }}
+                  {{ formatBytes(file.size) }}{{ file.fromTiff ? ", converted from TIFF" : "" }}
                   <template v-if="file.id === activeId"> (selected)</template>
                 </template>
               </span>
             </button>
 
             <div class="flex shrink-0 items-center gap-0.5">
+              <Button
+                v-if="file.fromTiff && file.error === null"
+                variant="outline"
+                size="sm"
+                class="mr-1"
+                :aria-label="`Save ${file.name} as a PDF`"
+                @click="saveConverted(file)"
+              >
+                Save as PDF
+              </Button>
               <Button
                 variant="ghost"
                 size="icon"
@@ -1345,7 +1378,7 @@ onUnmounted(() => {
               {{ canMerge ? `Merge ${readyFiles.length} files` : "Merge files" }}
             </Button>
             <span v-if="!canMerge" class="text-xs text-muted-foreground">
-              Add a second PDF to merge.
+              Add a second file to merge.
             </span>
           </div>
         </div>
@@ -2019,8 +2052,9 @@ onUnmounted(() => {
     <p class="text-xs text-muted-foreground">
       Every page here is read, edited, and written by your own browser, so your files and inputs
       never leave your device. Large documents are limited by the memory your tab has, not by an
-      upload cap. Password protected PDFs are reported as protected rather than opened: this tool
-      cannot remove a password it does not have.
+      upload cap. A TIFF is converted to a PDF as it loads, at the paper size its resolution gives.
+      Password protected PDFs are reported as protected rather than opened: this tool cannot remove
+      a password it does not have.
     </p>
   </div>
 </template>

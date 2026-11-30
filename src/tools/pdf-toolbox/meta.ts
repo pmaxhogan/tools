@@ -5,7 +5,8 @@ export const meta: ToolMeta = {
   icon: "FileText",
   matrixSlug: "pdf",
   name: "PDF Toolbox",
-  description: "Merge, split, rotate, reorder, watermark, fill and sign PDFs in your browser.",
+  description:
+    "Merge, split, rotate, reorder, watermark, fill and sign PDFs, and turn TIFF scans into PDFs, in your browser.",
   category: "Docs",
   keywords: [
     "merge pdf online free",
@@ -43,12 +44,17 @@ export const meta: ToolMeta = {
     "adobe acrobat alternative",
     "pdf page organizer",
     "free pdf tools no signup",
+    "tiff to pdf",
+    "tif to pdf converter",
+    "convert multipage tiff to pdf",
+    "fax tiff to pdf",
+    "merge tiff files into one pdf",
   ],
   input: "File",
   output: "text/plain",
   copy: {
-    what: "Seven PDF jobs in one panel: merge several files into one, split or extract page ranges like 1-3,7,9-end, rotate pages a quarter turn at a time, reorder or delete pages, stamp a text watermark across every page, fill in interactive form fields, and place a signature on a page. Every file you load gets a first page thumbnail and a page strip so you can see what you are working on before you commit to it. The results come back as ordinary PDF downloads, named for what they contain. The signature is a visual one, a mark you draw, type, or upload that gets flattened into the page like signing a printout, not a cryptographic signature that proves who signed. It does not compress PDFs, because doing that properly needs more than a browser can honestly promise.",
-    how: "Drop one or more PDF files onto the panel, or pick them. Choose an operation from the tabs: merge uses the file list order, so use the arrows to arrange it first. Split and rotate take a page range in the same 1-3,7,9-end shape, checked live against the real page count. Watermark gives you text, size, opacity, angle, color and placement controls. Fill form reads the fields out of the document and renders one input per field, with an option to flatten the values in so they cannot be edited back out. Sign lets you draw a signature with a stylus or a mouse, type your name in a script face, or upload a transparent PNG, then drag it onto the page preview and pull a corner to size it before applying.",
+    what: "Seven PDF jobs in one panel: merge several files into one, split or extract page ranges like 1-3,7,9-end, rotate pages a quarter turn at a time, reorder or delete pages, stamp a text watermark across every page, fill in interactive form fields, and place a signature on a page. It also opens TIFF files, the .tif and .tiff scans that scanners and fax services produce, and converts each one to a PDF with a page for every frame, so a scan can be saved as a PDF or sent through any of those jobs. Every file you load gets a first page thumbnail and a page strip so you can see what you are working on before you commit to it. The results come back as ordinary PDF downloads, named for what they contain. The signature is a visual one, a mark you draw, type, or upload that gets flattened into the page like signing a printout, not a cryptographic signature that proves who signed. It does not compress PDFs, because doing that properly needs more than a browser can honestly promise.",
+    how: "Drop one or more PDF files onto the panel, or pick them. A TIFF dropped the same way is converted as it loads: press Save as PDF beside it to keep the conversion as it is, or carry on and merge several scans into one document. Choose an operation from the tabs: merge uses the file list order, so use the arrows to arrange it first. Split and rotate take a page range in the same 1-3,7,9-end shape, checked live against the real page count. Watermark gives you text, size, opacity, angle, color and placement controls. Fill form reads the fields out of the document and renders one input per field, with an option to flatten the values in so they cannot be edited back out. Sign lets you draw a signature with a stylus or a mouse, type your name in a script face, or upload a transparent PNG, then drag it onto the page preview and pull a corner to size it before applying.",
     why: "The big PDF sites upload your document to their servers to do work a browser can already do. That is a strange trade for the files people actually run through them: contracts, bank statements, tax forms, medical paperwork. Then they meter it, two files an hour unless you subscribe, and stamp their own watermark on the way out. This one does the whole job in the tab: your files and inputs never leave your device. No account, no queue, no daily limit, and no watermark you did not ask for.",
     faq: [
       {
@@ -56,12 +62,16 @@ export const meta: ToolMeta = {
         a: "There is no limit imposed by the tool, but there is a real one imposed by memory. The whole file is held in your tab while it is edited, and a browser tab typically has a couple of gigabytes to work with, so a PDF in the low hundreds of megabytes is comfortable and a very large scanned book may not be. If a file is too big the tab slows down or the operation fails rather than silently truncating anything. Splitting a huge file into ranges first is usually the way through.",
       },
       {
+        q: "How do I convert a TIFF to a PDF?",
+        a: "Drop the .tif or .tiff file onto the panel and press Save as PDF beside its name. A multi page TIFF becomes a PDF with the same number of pages, in the same order, and several TIFFs can be joined into one PDF with Merge. Each page is made the size the scan says the paper was, read from the resolution stored in the file, so a letter page scanned at 300 dpi comes out as a letter page, and a fax with its stretched pixels comes out the right shape. The pixels are kept exactly as they were, not recompressed as JPEG. The usual scanner formats are read, including Group 4 fax, LZW, Deflate, PackBits and JPEG compression. BigTIFF and a few rare compressions are not, and the tool names the problem when it meets one.",
+      },
+      {
         q: "Can it remove a password from a protected PDF?",
         a: "No, and it tells you so instead of pretending. If a PDF is encrypted, the page content is genuinely scrambled and cannot be read without the password, so the tool reports that the file is protected and stops. If you know the password, open the file in a viewer, save an unprotected copy, then load that copy here. A tool that offers to strip passwords from files you cannot open is either uploading them somewhere or guessing.",
       },
       {
         q: "Are my documents uploaded anywhere?",
-        a: "No. Reading, merging, splitting, rotating, watermarking and form filling all run in your browser, so your files and inputs never leave your device. The page also keeps working offline after the first load, which is the easiest way to check the claim: turn off your network and the toolbox still works.",
+        a: "No. Reading, converting, merging, splitting, rotating, watermarking and form filling all run in your browser, so your files and inputs never leave your device. The page also keeps working offline after the first load, which is the easiest way to check the claim: turn off your network and the toolbox still works.",
       },
     ],
   },

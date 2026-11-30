@@ -9,7 +9,11 @@ import {
   PDFSignature,
   PDFTextField,
   StandardFonts,
+  concatTransformationMatrix,
   degrees,
+  drawObject,
+  popGraphicsState,
+  pushGraphicsState,
   rgb,
   type PDFForm,
 } from "pdf-lib";
@@ -1101,6 +1105,333 @@ export async function signPdf(doc: Uint8Array, options: SignatureOptions): Promi
 }
 
 /* ------------------------------------------------------------------ */
+/* TIFF input                                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Largest single TIFF page that will be decoded. The decoder holds a page as
+ * four bytes a pixel, so this is about 400 MB at the limit, which a tab can
+ * still find. A 600 dpi A3 scan is 70 megapixels.
+ */
+const MAX_TIFF_PIXELS = 100_000_000;
+/** PDF's own ceiling on a page side, in points (200 inches). */
+const MAX_PAGE_SIDE = 14400;
+/** Used when a TIFF does not say how big a pixel is: one pixel, one point. */
+const DEFAULT_DPI = 72;
+
+/**
+ * The compression schemes the decoder turns into pixels correctly. Given
+ * anything else it logs and hands back a blank buffer, which would come out
+ * as a solid black page, so everything off this list is refused by name.
+ */
+const TIFF_COMPRESSIONS = new Map<number, string>([
+  [1, "none"],
+  [2, "CCITT RLE"],
+  [3, "CCITT Group 3 fax"],
+  [4, "CCITT Group 4 fax"],
+  [5, "LZW"],
+  [6, "old style JPEG"],
+  [7, "JPEG"],
+  [8, "Deflate"],
+  [32946, "Deflate"],
+  [32773, "PackBits"],
+  [32809, "ThunderScan"],
+]);
+
+const TIFF_COMPRESSION_NAMES = new Map<number, string>([
+  [34712, "JPEG 2000"],
+  [34887, "LERC"],
+  [34925, "LZMA"],
+  [50000, "Zstandard"],
+  [50001, "WebP"],
+  [50002, "JPEG XL"],
+]);
+
+/**
+ * Orientation tag to what has to happen for the picture to read upright:
+ * a mirror across the vertical axis first, then a clockwise turn.
+ */
+const TIFF_ORIENTATIONS: Record<number, { mirror: boolean; turn: 0 | 90 | 180 | 270 }> = {
+  1: { mirror: false, turn: 0 },
+  2: { mirror: true, turn: 0 },
+  3: { mirror: false, turn: 180 },
+  4: { mirror: true, turn: 180 },
+  5: { mirror: true, turn: 270 },
+  6: { mirror: false, turn: 90 },
+  7: { mirror: true, turn: 90 },
+  8: { mirror: false, turn: 270 },
+};
+
+/**
+ * True for TIFF bytes, classic or BigTIFF, in either byte order. Sniffed from
+ * the header because browsers often report no type at all for a .tif file.
+ */
+export function isTiff(bytes: unknown): boolean {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 4) return false;
+  const [a, b, c, d] = bytes;
+  const little = a === 0x49 && b === 0x49 && (c === 0x2a || c === 0x2b) && d === 0;
+  const big = a === 0x4d && b === 0x4d && c === 0 && (d === 0x2a || d === 0x2b);
+  return little || big;
+}
+
+/** First number of a TIFF tag, whichever of the decoder's shapes it is in. */
+function tiffNumber(value: unknown): number | undefined {
+  let v = value;
+  if (Array.isArray(v)) v = v[0];
+  if (Array.isArray(v)) {
+    const [num, den] = v as unknown[];
+    if (typeof num !== "number" || typeof den !== "number" || den === 0) return undefined;
+    return num / den;
+  }
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+}
+
+/**
+ * Page size in points for a TIFF frame, from its resolution tags.
+ *
+ * The two axes are read separately: fax pages are routinely 204 by 98 dpi, and
+ * one shared scale would print them squashed to half height. A frame with no
+ * usable resolution is laid out at one pixel to the point.
+ */
+export function tiffPageSize(
+  width: number,
+  height: number,
+  xResolution?: number,
+  yResolution?: number,
+  unit?: number,
+): { width: number; height: number } {
+  const usable = (n: number | undefined): n is number =>
+    typeof n === "number" && Number.isFinite(n) && n > 0;
+  // Unit 3 is centimeters. Unit 1 is "no absolute unit": the numbers then only
+  // carry the pixel shape, so the page keeps 72 across and takes the ratio.
+  const perInch = unit === 3 ? 2.54 : 1;
+  let xDpi = usable(xResolution) ? xResolution * perInch : undefined;
+  let yDpi = usable(yResolution) ? yResolution * perInch : undefined;
+  if (unit === 1 && xDpi !== undefined && yDpi !== undefined) {
+    yDpi = (DEFAULT_DPI * yDpi) / xDpi;
+    xDpi = DEFAULT_DPI;
+  } else if (unit === 1) {
+    xDpi = undefined;
+    yDpi = undefined;
+  }
+  xDpi ??= yDpi ?? DEFAULT_DPI;
+  yDpi ??= xDpi;
+  let w = (width / xDpi) * 72;
+  let h = (height / yDpi) * 72;
+  const over = Math.max(w, h) / MAX_PAGE_SIDE;
+  if (over > 1) {
+    w /= over;
+    h /= over;
+  }
+  return { width: Math.max(w, 1), height: Math.max(h, 1) };
+}
+
+/** What a decoded frame is stored as inside the PDF. */
+export interface PackedImage {
+  /** DeviceGray at 1 or 8 bits, or DeviceRGB at 8. */
+  colorSpace: "DeviceGray" | "DeviceRGB";
+  bitsPerComponent: 1 | 8;
+  /** Rows top to bottom. 1 bit rows are padded to a whole byte. */
+  data: Uint8Array;
+}
+
+/**
+ * Reduce RGBA pixels to the smallest thing a PDF can show them as.
+ *
+ * Transparency is flattened onto white, since a page is paper. A scan that is
+ * only black and white is packed at one bit a pixel and a gray one at one
+ * byte, which is the difference between a 1 MB and a 26 MB page before
+ * compression even starts.
+ */
+export function packPixels(rgba: Uint8Array, width: number, height: number): PackedImage {
+  const count = width * height;
+  let gray = true;
+  let bilevel = true;
+  for (let i = 0, p = 0; i < count; i++, p += 4) {
+    const a = rgba[p + 3]!;
+    if (a !== 255) {
+      // Composite onto white, in place: the buffer is ours to spend.
+      rgba[p] = Math.round((rgba[p]! * a + 255 * (255 - a)) / 255);
+      rgba[p + 1] = Math.round((rgba[p + 1]! * a + 255 * (255 - a)) / 255);
+      rgba[p + 2] = Math.round((rgba[p + 2]! * a + 255 * (255 - a)) / 255);
+    }
+    const r = rgba[p]!;
+    if (gray) {
+      if (r !== rgba[p + 1] || r !== rgba[p + 2]) {
+        gray = false;
+        bilevel = false;
+      } else if (bilevel && r !== 0 && r !== 255) {
+        bilevel = false;
+      }
+    }
+  }
+
+  if (bilevel) {
+    const stride = Math.ceil(width / 8);
+    const data = new Uint8Array(stride * height);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        // A set bit is white under the default DeviceGray decode.
+        if (rgba[(y * width + x) * 4] !== 0) data[y * stride + (x >> 3)]! |= 0x80 >> (x & 7);
+      }
+    }
+    return { colorSpace: "DeviceGray", bitsPerComponent: 1, data };
+  }
+  if (gray) {
+    const data = new Uint8Array(count);
+    for (let i = 0, p = 0; i < count; i++, p += 4) data[i] = rgba[p]!;
+    return { colorSpace: "DeviceGray", bitsPerComponent: 8, data };
+  }
+  const data = new Uint8Array(count * 3);
+  for (let i = 0, p = 0, o = 0; i < count; i++, p += 4, o += 3) {
+    data[o] = rgba[p]!;
+    data[o + 1] = rgba[p + 1]!;
+    data[o + 2] = rgba[p + 2]!;
+  }
+  return { colorSpace: "DeviceRGB", bitsPerComponent: 8, data };
+}
+
+/**
+ * Turn a TIFF into a PDF with one page per frame, so a scan or a fax can go
+ * through every other operation here like any document.
+ *
+ * Each page is the size the TIFF says the paper was, taken from its resolution
+ * tags, and is turned upright if the file carries an orientation. The pixels
+ * are stored losslessly. The decoder loads on the first TIFF, not with the
+ * rest of the toolbox.
+ */
+export async function tiffToPdf(bytes: Uint8Array): Promise<Uint8Array> {
+  if (!(bytes instanceof Uint8Array)) {
+    throw new ToolError(
+      "not-bytes",
+      "This operation needs the raw bytes of a TIFF file.",
+      "Drop a .tif or .tiff file onto the input instead of typing text.",
+    );
+  }
+  if (bytes.length === 0) {
+    throw new ToolError(
+      "empty-input",
+      "That file is empty, so there is nothing to read.",
+      "Pick a TIFF file that has actual content in it.",
+    );
+  }
+  if (!isTiff(bytes)) {
+    throw new ToolError(
+      "not-a-tiff",
+      "That file does not start the way a TIFF does, whatever its name says.",
+      "Check that it really is a .tif or .tiff file. Other pictures, such as PNG or JPEG, have to be turned into a PDF elsewhere first.",
+    );
+  }
+  if (bytes[2] === 0x2b || bytes[3] === 0x2b) {
+    throw new ToolError(
+      "bigtiff-unsupported",
+      "This is a BigTIFF, the 64 bit variant used for files past 4 GB, and it cannot be read here.",
+      "Re-save it as a classic TIFF from the program that made it, then load that copy.",
+    );
+  }
+
+  const { default: UTIF } = await import("utif2");
+  // An exact ArrayBuffer: the decoder reads offsets from the start of what it
+  // is handed, and `bytes` may be a view into the middle of a larger buffer.
+  const buffer = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+
+  const corrupt = (detail: string) =>
+    new ToolError(
+      "invalid-tiff",
+      `That TIFF could not be read. ${detail}`,
+      "The file may be cut short or damaged. Export it again from the scanner or the program that made it.",
+    );
+
+  let directories: Awaited<ReturnType<typeof UTIF.decode>>;
+  try {
+    directories = UTIF.decode(buffer);
+  } catch (e) {
+    throw corrupt(e instanceof Error ? e.message : String(e));
+  }
+  // A directory without a width is metadata, not a picture. Reduced copies
+  // (bit 0) and transparency masks (bit 2) ride along with a real page and
+  // are not pages themselves.
+  const pictures = directories.filter((ifd) => tiffNumber(ifd.t256) !== undefined);
+  const full = pictures.filter((ifd) => ((tiffNumber(ifd.t254) ?? 0) & 0b101) === 0);
+  const frames = full.length > 0 ? full : pictures;
+  if (frames.length === 0) throw corrupt("No image was found inside it.");
+
+  const out = await PDFDocument.create();
+  for (const [index, ifd] of frames.entries()) {
+    const label = frames.length > 1 ? `Page ${index + 1} of this TIFF` : "This TIFF";
+    const width = tiffNumber(ifd.t256) ?? 0;
+    const height = tiffNumber(ifd.t257) ?? 0;
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
+      throw corrupt(`${label} claims a size of ${width} by ${height} pixels.`);
+    }
+    if (width * height > MAX_TIFF_PIXELS) {
+      throw new ToolError(
+        "tiff-too-large",
+        `${label} is ${width} by ${height} pixels, which is more than a browser tab can hold while it is decoded.`,
+        `Scale it down or re-scan at a lower resolution. The limit is ${MAX_TIFF_PIXELS / 1_000_000} megapixels a page.`,
+      );
+    }
+    const compression = tiffNumber(ifd.t259) ?? 1;
+    if (!TIFF_COMPRESSIONS.has(compression)) {
+      const name = TIFF_COMPRESSION_NAMES.get(compression);
+      throw new ToolError(
+        "unsupported-tiff",
+        `${label} is compressed with ${name ?? "a scheme"} (TIFF compression ${compression}) that cannot be decoded here.`,
+        "Re-save it with LZW, Deflate, or no compression, which every TIFF program offers, then load that copy.",
+      );
+    }
+
+    let rgba: Uint8Array;
+    try {
+      UTIF.decodeImage(buffer, ifd);
+      rgba = UTIF.toRGBA8(ifd);
+    } catch (e) {
+      throw corrupt(`${label} failed to decode: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (ifd.width !== width || ifd.height !== height || rgba.length !== width * height * 4) {
+      throw corrupt(`${label} did not decode to the size it claims.`);
+    }
+    // Let the decoded frame go before the next one is read.
+    (ifd as { data?: Uint8Array }).data = undefined;
+
+    const packed = packPixels(rgba, width, height);
+    const stream = out.context.flateStream(packed.data, {
+      Type: "XObject",
+      Subtype: "Image",
+      Width: width,
+      Height: height,
+      ColorSpace: packed.colorSpace,
+      BitsPerComponent: packed.bitsPerComponent,
+    });
+    const size = tiffPageSize(
+      width,
+      height,
+      tiffNumber(ifd.t282),
+      tiffNumber(ifd.t283),
+      tiffNumber(ifd.t296),
+    );
+    const page = out.addPage([size.width, size.height]);
+    const name = page.node.newXObject("Im", out.context.register(stream));
+    const orientation = TIFF_ORIENTATIONS[tiffNumber(ifd.t274) ?? 1] ?? TIFF_ORIENTATIONS[1]!;
+    page.pushOperators(
+      pushGraphicsState(),
+      // An image fills the unit square, so this matrix is its placement. The
+      // mirrored orientations flip it left to right inside the same box.
+      orientation.mirror
+        ? concatTransformationMatrix(-size.width, 0, 0, size.height, size.width, 0)
+        : concatTransformationMatrix(size.width, 0, 0, size.height, 0, 0),
+      drawObject(name),
+      popGraphicsState(),
+    );
+    if (orientation.turn !== 0) page.setRotation(degrees(orientation.turn));
+  }
+  return out.save();
+}
+
+/* ------------------------------------------------------------------ */
 /* generic shell fallback                                              */
 /* ------------------------------------------------------------------ */
 
@@ -1108,7 +1439,8 @@ const USAGE = [
   "PDF Toolbox works on PDF files, not on typed text.",
   "",
   "Drop a .pdf file onto the input, or pick one, and this panel will report",
-  "what is inside it. The toolbox on the page can then merge several PDFs,",
+  "what is inside it. A .tif or .tiff scan works too: it is turned into a PDF",
+  "first, one page per frame. The toolbox on the page can then merge several PDFs,",
   "split or extract page ranges like 1-3,7,9-end, rotate pages by a quarter",
   "turn, reorder or delete pages, stamp a text watermark across every page,",
   "fill in interactive form fields, and place a signature on a page.",
@@ -1148,11 +1480,16 @@ export function formatPdfInfo(info: PdfInfo): string {
 }
 
 /**
- * Generic entry point. Bytes are reported on; text gets an explanation of what
- * this tool actually takes, because a PDF cannot be typed in.
+ * Generic entry point. Bytes are reported on, a TIFF as the PDF it becomes;
+ * text gets an explanation of what this tool actually takes, because a PDF
+ * cannot be typed in.
  */
 export async function run(input: Uint8Array | string): Promise<string> {
   if (typeof input === "string") return USAGE;
+  if (isTiff(input)) {
+    const info = formatPdfInfo(await getPdfInfo(await tiffToPdf(input)));
+    return `Source: TIFF image, converted to PDF\n${info}`;
+  }
   return formatPdfInfo(await getPdfInfo(input));
 }
 
