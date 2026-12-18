@@ -12,19 +12,23 @@
  * reads come from `ctx.opts` rather than from this component's closure. That
  * keeps the panel honest about the MediaShell contract.
  *
- * Two limitations worth knowing, both deliberate:
+ * Crop is the one operation with a preview of the source. MediaShell's `files`
+ * event carries the File, so the panel shows the GIF and lays a rectangle with
+ * eight handles over it. The rectangle lives in `opts` in source pixels; the
+ * pointer and keyboard handlers only measure a distance and hand it to the pure
+ * `dragCrop` in the logic layer, which does all the clamping.
  *
- *  - There is no preview of the source GIF. MediaShell owns the file picker and
- *    its `files` event carries names and sizes only, never the File itself, so
- *    a panel cannot build an object URL for the input.
+ * One limitation worth knowing, and it is deliberate:
+ *
  *  - Captioning is off. drawtext needs a TrueType or OpenType font inside the
  *    ffmpeg filesystem, this site ships only woff2 fonts, and MediaShell writes
  *    the selected files and nothing else. The planner refuses with that reason
  *    rather than sending a command that would fail in the worker.
  */
-import { computed, reactive, ref } from "vue";
+import { computed, onUnmounted, reactive, ref } from "vue";
 import type { SelectOptionSpec, ToolMeta } from "@/tools/types";
 import { getLogTail, type MediaBuildContext, type MediaBuildResult } from "@/lib/ffmpeg";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -37,7 +41,13 @@ import {
   buildReverse,
   buildSpeed,
   buildSplit,
+  CROP_HANDLES,
+  defaultCrop,
+  dragCrop,
+  fitCrop,
   parseGifInfo,
+  type CropHandle,
+  type CropRect,
   type GifOperation,
   type GifOptions,
 } from "@/tools/gif-editor/index";
@@ -129,6 +139,180 @@ const runLabel = computed(() => RUN_LABELS[operation.value] ?? "Run");
  */
 const captionUnavailable = computed(() => operation.value === "caption");
 
+/* ---------------------------------------------------------------- */
+/* visual crop                                                       */
+/* ---------------------------------------------------------------- */
+
+/** Object URL of the selected GIF, shown under the crop rectangle. */
+const sourceUrl = ref<string | null>(null);
+/** Pixel size of the selected GIF, known once the preview has decoded it. */
+const frame = ref<{ w: number; h: number } | null>(null);
+/** Set when the browser could not decode the selected file as an image. */
+const previewFailed = ref(false);
+const cropSurface = ref<HTMLElement>();
+
+const cropRect = computed<CropRect | null>(() => {
+  const f = frame.value;
+  if (!f) return null;
+  return fitCrop(
+    { x: Number(opts.cropX), y: Number(opts.cropY), w: Number(opts.cropW), h: Number(opts.cropH) },
+    f.w,
+    f.h,
+  );
+});
+
+/** The rectangle as percentages of the frame, which is how the overlay is placed. */
+const cropStyle = computed(() => {
+  const f = frame.value;
+  const r = cropRect.value;
+  if (!f || !r) return {};
+  return {
+    left: `${(r.x / f.w) * 100}%`,
+    top: `${(r.y / f.h) * 100}%`,
+    width: `${(r.w / f.w) * 100}%`,
+    height: `${(r.h / f.h) * 100}%`,
+  };
+});
+
+/**
+ * Crop cannot run until the frame size is known: the rectangle in `opts` is
+ * only a placeholder before that, and could be larger than the GIF.
+ */
+const cropNotReady = computed(() => operation.value === "crop" && !frame.value);
+
+function setCrop(rect: CropRect) {
+  opts.cropX = rect.x;
+  opts.cropY = rect.y;
+  opts.cropW = rect.w;
+  opts.cropH = rect.h;
+}
+
+function resetCrop() {
+  const f = frame.value;
+  if (f) setCrop(defaultCrop(f.w, f.h));
+}
+
+function onPreviewLoad(e: Event) {
+  // The preview is unmounted when another operation is picked and mounted again
+  // on the way back. The size is kept across that, so a rectangle the visitor
+  // already placed is not thrown away by the second load.
+  if (frame.value) return;
+  const img = e.target as HTMLImageElement;
+  if (!img.naturalWidth || !img.naturalHeight) return;
+  frame.value = { w: img.naturalWidth, h: img.naturalHeight };
+  resetCrop();
+}
+
+function onPreviewError() {
+  frame.value = null;
+  previewFailed.value = true;
+}
+
+interface CropDrag {
+  handle: CropHandle;
+  pointerId: number;
+  start: CropRect;
+  clientX: number;
+  clientY: number;
+  /** Source pixels per CSS pixel, per axis, at the moment the drag began. */
+  scaleX: number;
+  scaleY: number;
+}
+let cropDrag: CropDrag | null = null;
+
+function onCropPointerDown(e: PointerEvent, handle: CropHandle) {
+  const f = frame.value;
+  const r = cropRect.value;
+  const surface = cropSurface.value;
+  if (!f || !r || !surface || e.button !== 0) return;
+  const box = surface.getBoundingClientRect();
+  if (!box.width || !box.height) return;
+  e.preventDefault();
+  const target = e.currentTarget as HTMLElement;
+  target.setPointerCapture(e.pointerId);
+  target.focus({ preventScroll: true });
+  cropDrag = {
+    handle,
+    pointerId: e.pointerId,
+    start: r,
+    clientX: e.clientX,
+    clientY: e.clientY,
+    scaleX: f.w / box.width,
+    scaleY: f.h / box.height,
+  };
+}
+
+function onCropPointerMove(e: PointerEvent) {
+  const d = cropDrag;
+  const f = frame.value;
+  if (!d || !f || e.pointerId !== d.pointerId) return;
+  setCrop(
+    dragCrop(
+      d.start,
+      d.handle,
+      (e.clientX - d.clientX) * d.scaleX,
+      (e.clientY - d.clientY) * d.scaleY,
+      f.w,
+      f.h,
+    ),
+  );
+}
+
+function onCropPointerUp(e: PointerEvent) {
+  if (cropDrag && e.pointerId === cropDrag.pointerId) cropDrag = null;
+}
+
+const ARROWS: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
+
+/** Arrow keys nudge the focused handle by one pixel, or ten with Shift held. */
+function onCropKeydown(e: KeyboardEvent, handle: CropHandle) {
+  const dir = ARROWS[e.key];
+  const f = frame.value;
+  const r = cropRect.value;
+  if (!dir || !f || !r) return;
+  e.preventDefault();
+  const step = e.shiftKey ? 10 : 1;
+  setCrop(dragCrop(r, handle, dir[0] * step, dir[1] * step, f.w, f.h));
+}
+
+const HANDLE_LABELS: Record<(typeof CROP_HANDLES)[number], string> = {
+  nw: "Top left corner",
+  n: "Top edge",
+  ne: "Top right corner",
+  e: "Right edge",
+  se: "Bottom right corner",
+  s: "Bottom edge",
+  sw: "Bottom left corner",
+  w: "Left edge",
+};
+
+/** Where each handle sits on the rectangle, and the cursor it shows. */
+const HANDLE_CLASSES: Record<(typeof CROP_HANDLES)[number], string> = {
+  nw: "left-0 top-0 cursor-nwse-resize",
+  n: "left-1/2 top-0 cursor-ns-resize",
+  ne: "left-full top-0 cursor-nesw-resize",
+  e: "left-full top-1/2 cursor-ew-resize",
+  se: "left-full top-full cursor-nwse-resize",
+  s: "left-1/2 top-full cursor-ns-resize",
+  sw: "left-0 top-full cursor-nesw-resize",
+  w: "left-0 top-1/2 cursor-ew-resize",
+};
+
+function releaseSource() {
+  if (sourceUrl.value) URL.revokeObjectURL(sourceUrl.value);
+  sourceUrl.value = null;
+  frame.value = null;
+  previewFailed.value = false;
+  cropDrag = null;
+}
+
+onUnmounted(releaseSource);
+
 /** Number inputs hand back strings, and an empty field should not become NaN. */
 function setNumber(key: keyof GifOptions, value: unknown, fallback: number) {
   const n = Number(typeof value === "string" ? value.trim() : value);
@@ -209,8 +393,11 @@ function onComplete() {
   sourceInfo.value = parts.join(", ");
 }
 
-function onFiles() {
+function onFiles(files: { name: string; size: number; file: File }[]) {
   sourceInfo.value = null;
+  releaseSource();
+  const first = files[0];
+  if (first) sourceUrl.value = URL.createObjectURL(first.file);
 }
 </script>
 
@@ -221,7 +408,7 @@ function onFiles() {
     :opts="opts"
     :build-args="buildArgs"
     :run-label="runLabel"
-    :run-disabled="captionUnavailable"
+    :run-disabled="captionUnavailable || cropNotReady"
     input-label="GIF"
     hint="Drop a .gif here or pick one to get started. Everything runs in this tab: your files and inputs never leave your device."
     @complete="onComplete"
@@ -254,51 +441,82 @@ function onFiles() {
         </div>
 
         <!-- Crop -->
-        <div v-else-if="operation === 'crop'" class="flex flex-wrap items-end gap-3">
-          <div class="flex w-24 flex-col gap-1.5">
-            <Label for="gif-crop-x" class="text-xs text-muted-foreground">Left</Label>
-            <Input
-              id="gif-crop-x"
-              type="number"
-              min="0"
-              :model-value="opts.cropX"
-              class="h-9 bg-card"
-              @update:model-value="(v) => setNumber('cropX', v, 0)"
-            />
-          </div>
-          <div class="flex w-24 flex-col gap-1.5">
-            <Label for="gif-crop-y" class="text-xs text-muted-foreground">Top</Label>
-            <Input
-              id="gif-crop-y"
-              type="number"
-              min="0"
-              :model-value="opts.cropY"
-              class="h-9 bg-card"
-              @update:model-value="(v) => setNumber('cropY', v, 0)"
-            />
-          </div>
-          <div class="flex w-24 flex-col gap-1.5">
-            <Label for="gif-crop-w" class="text-xs text-muted-foreground">Width</Label>
-            <Input
-              id="gif-crop-w"
-              type="number"
-              min="1"
-              :model-value="opts.cropW"
-              class="h-9 bg-card"
-              @update:model-value="(v) => setNumber('cropW', v, 320)"
-            />
-          </div>
-          <div class="flex w-24 flex-col gap-1.5">
-            <Label for="gif-crop-h" class="text-xs text-muted-foreground">Height</Label>
-            <Input
-              id="gif-crop-h"
-              type="number"
-              min="1"
-              :model-value="opts.cropH"
-              class="h-9 bg-card"
-              @update:model-value="(v) => setNumber('cropH', v, 240)"
-            />
-          </div>
+        <div v-else-if="operation === 'crop'" class="flex flex-col items-start gap-2">
+          <p v-if="!sourceUrl" class="text-xs text-muted-foreground">
+            Pick a GIF above and it appears here with a crop rectangle to drag.
+          </p>
+          <p v-else-if="previewFailed" class="text-xs text-muted-foreground">
+            This browser could not show that file as an image, so there is nothing to draw the crop
+            rectangle on. Check that it is a GIF and pick it again.
+          </p>
+          <template v-else>
+            <!-- The wrapper hugs the image exactly, so percentages of it are
+                 percentages of the frame. -->
+            <div
+              ref="cropSurface"
+              class="relative inline-block max-w-full"
+              data-testid="gif-crop-surface"
+              @pointermove="onCropPointerMove"
+              @pointerup="onCropPointerUp"
+              @pointercancel="onCropPointerUp"
+            >
+              <img
+                :src="sourceUrl"
+                alt="The selected GIF, with the crop rectangle drawn over it"
+                draggable="false"
+                class="block h-auto max-h-[420px] min-h-[160px] w-auto max-w-full rounded-[8px] bg-card select-none"
+                @load="onPreviewLoad"
+                @error="onPreviewError"
+                @dragstart.prevent
+              />
+              <template v-if="cropRect">
+                <!-- One oversized shadow dims everything outside the rectangle.
+                     It sits in its own clipped layer so the handles, which hang
+                     over the edge of the image, are not clipped with it. -->
+                <div
+                  class="pointer-events-none absolute inset-0 overflow-hidden rounded-[8px]"
+                  aria-hidden="true"
+                >
+                  <div class="absolute shadow-[0_0_0_9999px_rgb(0_0_0/0.55)]" :style="cropStyle" />
+                </div>
+                <div class="absolute" :style="cropStyle">
+                  <button
+                    type="button"
+                    aria-label="Crop area. Arrow keys move it, Shift moves it ten pixels."
+                    class="absolute inset-0 cursor-move touch-none border border-white outline-none ring-1 ring-black/60 focus-visible:ring-3 focus-visible:ring-ring"
+                    @pointerdown="(e) => onCropPointerDown(e, 'move')"
+                    @keydown="(e) => onCropKeydown(e, 'move')"
+                  />
+                  <button
+                    v-for="handle in CROP_HANDLES"
+                    :key="handle"
+                    type="button"
+                    :aria-label="`${HANDLE_LABELS[handle]}. Arrow keys move it, Shift moves it ten pixels.`"
+                    :data-handle="handle"
+                    class="group absolute grid size-6 -translate-x-1/2 -translate-y-1/2 touch-none place-items-center outline-none"
+                    :class="HANDLE_CLASSES[handle]"
+                    @pointerdown="(e) => onCropPointerDown(e, handle)"
+                    @keydown="(e) => onCropKeydown(e, handle)"
+                  >
+                    <span
+                      class="block size-3 rounded-[3px] border border-black/60 bg-white shadow-[var(--sh-sm)] group-focus-visible:ring-3 group-focus-visible:ring-ring"
+                    />
+                  </button>
+                </div>
+              </template>
+            </div>
+
+            <div v-if="cropRect && frame" class="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <span
+                class="font-mono text-xs text-muted-foreground tabular-nums"
+                data-testid="gif-crop-readout"
+              >
+                Keeping {{ cropRect.w }} x {{ cropRect.h }} of {{ frame.w }} x {{ frame.h }} px,
+                {{ cropRect.x }} from the left, {{ cropRect.y }} from the top
+              </span>
+              <Button variant="ghost" size="sm" @click="resetCrop">Reset</Button>
+            </div>
+          </template>
         </div>
 
         <!-- Optimize -->
@@ -445,8 +663,9 @@ function onFiles() {
           given a new color palette, which is what stops a resized GIF from banding.
         </template>
         <template v-else-if="operation === 'crop'">
-          The rectangle is measured in pixels from the top left corner of the frame. A rectangle
-          that runs past the edge is rejected by ffmpeg, and the log says by how much.
+          Drag the rectangle to move it, or drag a corner or an edge to resize it. Everything inside
+          it is kept and the dimmed border is cut away from every frame. For a pixel exact crop,
+          focus a handle and use the arrow keys.
         </template>
         <template v-else-if="operation === 'optimize'">
           Fewer frames per second and a smaller palette are the two levers ffmpeg has. There is no

@@ -8,7 +8,10 @@ import {
   buildReverse,
   buildSpeed,
   buildSplit,
+  defaultCrop,
+  dragCrop,
   escapeDrawtext,
+  fitCrop,
   isRefusal,
   paletteWrap,
   parseGifInfo,
@@ -167,6 +170,107 @@ describe("buildCrop", () => {
     expect(refusal(buildCrop({ inputName: "a.gif", x: -1, y: 0, w: 10, h: 10 })).error).toContain(
       "offsets",
     );
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* crop geometry                                                       */
+/* ------------------------------------------------------------------ */
+
+describe("fitCrop", () => {
+  it("leaves a rectangle that already fits alone", () => {
+    expect(fitCrop({ x: 10, y: 20, w: 100, h: 50 }, 400, 300)).toEqual({
+      x: 10,
+      y: 20,
+      w: 100,
+      h: 50,
+    });
+  });
+
+  it("shrinks an oversized rectangle to the frame", () => {
+    expect(fitCrop({ x: 0, y: 0, w: 320, h: 240 }, 100, 80)).toEqual({ x: 0, y: 0, w: 100, h: 80 });
+  });
+
+  it("pulls a rectangle that hangs off the edge back inside", () => {
+    expect(fitCrop({ x: 90, y: -5, w: 50, h: 50 }, 100, 100)).toEqual({
+      x: 50,
+      y: 0,
+      w: 50,
+      h: 50,
+    });
+  });
+
+  it("rounds to whole pixels and never returns an empty rectangle", () => {
+    expect(fitCrop({ x: 1.4, y: 2.6, w: 0, h: Number.NaN }, 10, 10)).toEqual({
+      x: 1,
+      y: 3,
+      w: 1,
+      h: 1,
+    });
+  });
+});
+
+describe("defaultCrop", () => {
+  it("trims a tenth from every side", () => {
+    expect(defaultCrop(400, 300)).toEqual({ x: 40, y: 30, w: 320, h: 240 });
+  });
+
+  it("selects the whole frame when it is too small to inset", () => {
+    expect(defaultCrop(5, 1)).toEqual({ x: 0, y: 0, w: 5, h: 1 });
+  });
+});
+
+describe("dragCrop", () => {
+  const start = { x: 40, y: 30, w: 100, h: 80 };
+  const drag = (handle: Parameters<typeof dragCrop>[1], dx: number, dy: number) =>
+    dragCrop(start, handle, dx, dy, 400, 300);
+
+  it("moves the rectangle without resizing it", () => {
+    expect(drag("move", 15, -10)).toEqual({ x: 55, y: 20, w: 100, h: 80 });
+  });
+
+  it("stops a move at the frame edges", () => {
+    expect(drag("move", 9999, 9999)).toEqual({ x: 300, y: 220, w: 100, h: 80 });
+    expect(drag("move", -9999, -9999)).toEqual({ x: 0, y: 0, w: 100, h: 80 });
+  });
+
+  it("moves only the right edge for the east handle", () => {
+    expect(drag("e", 20, 50)).toEqual({ x: 40, y: 30, w: 120, h: 80 });
+  });
+
+  it("moves only the top edge for the north handle", () => {
+    expect(drag("n", 50, 10)).toEqual({ x: 40, y: 40, w: 100, h: 70 });
+  });
+
+  it("moves two edges for a corner handle", () => {
+    expect(drag("nw", -10, -20)).toEqual({ x: 30, y: 10, w: 110, h: 100 });
+    expect(drag("se", 10, 20)).toEqual({ x: 40, y: 30, w: 110, h: 100 });
+    expect(drag("sw", 10, 20)).toEqual({ x: 50, y: 30, w: 90, h: 100 });
+    expect(drag("ne", 10, 20)).toEqual({ x: 40, y: 50, w: 110, h: 60 });
+  });
+
+  it("stops a handle at the frame edge", () => {
+    expect(drag("se", 9999, 9999)).toEqual({ x: 40, y: 30, w: 360, h: 270 });
+    expect(drag("nw", -9999, -9999)).toEqual({ x: 0, y: 0, w: 140, h: 110 });
+  });
+
+  it("stops one pixel short of the opposite edge instead of flipping", () => {
+    expect(drag("w", 9999, 0)).toEqual({ x: 139, y: 30, w: 1, h: 80 });
+    expect(drag("s", 0, -9999)).toEqual({ x: 40, y: 30, w: 100, h: 1 });
+  });
+
+  it("returns whole pixels for a fractional drag", () => {
+    const result = drag("se", 3.7, 2.2);
+    expect(result).toEqual({ x: 40, y: 30, w: 104, h: 82 });
+  });
+
+  it("produces a rectangle buildCrop accepts", () => {
+    const r = dragCrop({ x: 0, y: 0, w: 320, h: 240 }, "nw", 12.5, 7.5, 200, 100);
+    expect(filterOf(buildCrop({ inputName: "a.gif", ...r }))).toContain(
+      `crop=${r.w}:${r.h}:${r.x}:${r.y}`,
+    );
+    expect(r.x + r.w).toBeLessThanOrEqual(200);
+    expect(r.y + r.h).toBeLessThanOrEqual(100);
   });
 });
 

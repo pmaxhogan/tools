@@ -61,7 +61,7 @@
  *
  * Events
  *   complete   MediaFile[]                       a run finished, with its outputs
- *   files      { name: string; size: number }[]  the selected input files changed
+ *   files      { name, size, file: File }[]      the selected input files changed
  *
  * Rendering is inert on the server: no engine work happens until the component
  * is mounted in a browser.

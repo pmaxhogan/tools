@@ -233,6 +233,105 @@ export function buildCrop(input: {
   return gifPlan(input.inputName, paletteWrap(`crop=${w}:${h}:${x}:${y}`));
 }
 
+/* ------------------------------------------------------------------ */
+/* crop geometry                                                       */
+/* ------------------------------------------------------------------ */
+
+/** A crop rectangle in source pixels, measured from the top left corner. */
+export interface CropRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * What a drag is holding: the whole rectangle, or one of its eight handles
+ * named by compass direction (`nw` is the top left corner, `e` the right edge).
+ */
+export type CropHandle = "move" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
+
+/** The eight resize handles, clockwise from the top left corner. */
+export const CROP_HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
+
+function clampInt(value: number, min: number, max: number): number {
+  const n = Number.isFinite(value) ? Math.round(value) : min;
+  return Math.min(Math.max(n, min), Math.max(min, max));
+}
+
+/**
+ * Forces a rectangle onto whole pixels inside a frame, keeping at least one
+ * pixel in each direction. The size is settled first and the offset follows,
+ * so an oversized rectangle shrinks to the frame instead of sliding off it.
+ */
+export function fitCrop(rect: CropRect, frameW: number, frameH: number): CropRect {
+  const fw = Math.max(1, Math.floor(frameW));
+  const fh = Math.max(1, Math.floor(frameH));
+  const w = clampInt(rect.w, 1, fw);
+  const h = clampInt(rect.h, 1, fh);
+  return { x: clampInt(rect.x, 0, fw - w), y: clampInt(rect.y, 0, fh - h), w, h };
+}
+
+/**
+ * The rectangle a freshly loaded GIF starts with: the middle of the frame with
+ * a tenth trimmed from every side, so the handles and the dimmed border are
+ * both visible straight away.
+ */
+export function defaultCrop(frameW: number, frameH: number): CropRect {
+  const fw = Math.max(1, Math.floor(frameW));
+  const fh = Math.max(1, Math.floor(frameH));
+  const insetX = Math.floor(fw / 10);
+  const insetY = Math.floor(fh / 10);
+  return fitCrop({ x: insetX, y: insetY, w: fw - 2 * insetX, h: fh - 2 * insetY }, fw, fh);
+}
+
+/**
+ * Applies a drag to a crop rectangle and returns the new one.
+ *
+ * `dx` and `dy` are the distance traveled since the drag began, in source
+ * pixels, and `start` is the rectangle as it was at that moment. Working from
+ * the start rather than from the previous move event is what keeps rounding
+ * from accumulating over a long drag.
+ *
+ * Moving keeps the size and stops at the frame edge. A handle moves only the
+ * edges it names, each stopping at the frame edge on one side and one pixel
+ * short of the opposite edge on the other, so a rectangle can never be dragged
+ * inside out.
+ */
+export function dragCrop(
+  start: CropRect,
+  handle: CropHandle,
+  dx: number,
+  dy: number,
+  frameW: number,
+  frameH: number,
+): CropRect {
+  const fw = Math.max(1, Math.floor(frameW));
+  const fh = Math.max(1, Math.floor(frameH));
+  const from = fitCrop(start, fw, fh);
+
+  if (handle === "move") {
+    return {
+      x: clampInt(from.x + dx, 0, fw - from.w),
+      y: clampInt(from.y + dy, 0, fh - from.h),
+      w: from.w,
+      h: from.h,
+    };
+  }
+
+  let left = from.x;
+  let right = from.x + from.w;
+  let top = from.y;
+  let bottom = from.y + from.h;
+
+  if (handle.includes("w")) left = clampInt(left + dx, 0, right - 1);
+  if (handle.includes("e")) right = clampInt(right + dx, left + 1, fw);
+  if (handle.includes("n")) top = clampInt(top + dy, 0, bottom - 1);
+  if (handle.includes("s")) bottom = clampInt(bottom + dy, top + 1, fh);
+
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
 export const MIN_COLORS = 4;
 export const MAX_COLORS = 256;
 export const MIN_FPS = 1;
